@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Plug, RadioTower } from 'lucide-react';
+import { Plug, RadioTower, Settings2 } from 'lucide-react';
 import { DEFAULT_LOCAL_AGENT_AVATAR_SEED } from '@/features/canonical/localAgentAvatar';
 import { cloudDefaultAgentPresentation } from '@/features/cloud/cloudAgentIdentity';
 import type { CloudAccount } from '@/features/cloud/cloudIdentityTypes';
@@ -86,13 +86,15 @@ export function PersonalAgentPage({ account }: { account?: CloudAccount | null }
               <SettingsRow key={source.connectorId} title={providerName(source.provider)}
                 icon={knownProvider(source.provider) ? <ConnectorLogo providerId={source.provider} /> : <Plug className="h-4 w-4" aria-hidden="true" />} />
             ))}
-            <SettingsRow title="Manage connectors" onClick={openConnectorsSettings} chevron />
+            <SettingsRow title="Manage connectors" onClick={openConnectorsSettings} chevron
+              icon={<Settings2 className="h-4 w-4 text-[color:var(--utility-muted-text)]" aria-hidden="true" />} />
           </SettingsSection>
           {status.recent.length > 0 ? (
             <SettingsSection title="Recent" size="compact">
               {status.recent.map((entry) => (
-                <SettingsRow key={`${entry.at}:${entry.text}`} title={entry.text}
-                  icon={<time className="app-personal-agent-page-time" dateTime={entry.at}>{timeLabel(entry.at)}</time>}
+                <SettingsRow key={`${entry.at}:${entry.text}`} className="app-personal-agent-page-recent"
+                  title={<span className="app-personal-agent-page-recent-text">{entry.text}</span>}
+                  control={<time className="app-personal-agent-page-time" dateTime={entry.at}>{timeLabel(entry.at)}</time>}
                   onClick={defaultEntry ? () => openPersonalAgentSession(defaultEntry.sessionId) : undefined}
                   chevron={Boolean(defaultEntry)} />
               ))}
