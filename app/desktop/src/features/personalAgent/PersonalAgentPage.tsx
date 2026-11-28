@@ -7,7 +7,9 @@ import { ConnectorLogo } from '@/features/connectors/ConnectorLogo';
 import { connectorCatalog, type ConnectorProviderId } from '@/features/connectors/connectorsModel';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
 import { SettingsRow, SettingsSection, SettingsSwitch } from '@/kordi-app/components';
+import { settingsType } from '@/kordi-app/components/settingsType';
 import { formatDesktopLastActiveLabel } from '@/lib/time';
+import { cn } from '@/lib/utils';
 import { openPersonalAgentSession } from './personalAgentPageState';
 import { defaultPersonalAgentId } from './personalAgentEntries';
 import { usePersonalAgentEntries } from './personalAgentStore';
@@ -81,18 +83,30 @@ export function PersonalAgentPage({ account }: { account?: CloudAccount | null }
             <span aria-hidden="true" />{personalAgentPageStatus(status)}
           </p>
           {error ? <p role="alert" className="app-personal-agent-page-error">{error}</p> : null}
-          <SettingsSection title="Watching" size="compact" className={status.proactive ? undefined : 'is-off'}>
-            {status.sources.map((source) => (
-              <SettingsRow key={source.connectorId} title={providerName(source.provider)}
-                icon={knownProvider(source.provider) ? <ConnectorLogo providerId={source.provider} /> : <Plug className="h-4 w-4" aria-hidden="true" />} />
-            ))}
-            <SettingsRow title="Manage connectors" onClick={openConnectorsSettings} chevron />
-          </SettingsSection>
+          {/* The compact settings heading with a Manage action, then one wrapping
+              row of source chips in the chat Sources chip style. */}
+          <section className="app-settings-section pt-5" aria-label="Watching">
+            <div className="app-personal-agent-page-section-head">
+              <h2 className={cn('m-0', settingsType.label)}>Watching</h2>
+              <button type="button" className="app-personal-agent-page-manage" aria-label="Manage connectors" onClick={openConnectorsSettings}>
+                Manage
+              </button>
+            </div>
+            <ul className={cn('app-message-event-sources app-personal-agent-page-sources', status.proactive ? undefined : 'is-off')} aria-label="Watching">
+              {status.sources.map((source) => (
+                <li key={source.connectorId} className="app-message-event-source">
+                  {knownProvider(source.provider) ? <ConnectorLogo providerId={source.provider} size={15} /> : <Plug size={15} className="shrink-0" aria-hidden="true" />}
+                  <span>{providerName(source.provider)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
           {status.recent.length > 0 ? (
             <SettingsSection title="Recent" size="compact">
               {status.recent.map((entry) => (
-                <SettingsRow key={`${entry.at}:${entry.text}`} title={entry.text}
-                  icon={<time className="app-personal-agent-page-time" dateTime={entry.at}>{timeLabel(entry.at)}</time>}
+                <SettingsRow key={`${entry.at}:${entry.text}`} className="app-personal-agent-page-recent"
+                  title={<span className="app-personal-agent-page-recent-text">{entry.text}</span>}
+                  control={<time className="app-personal-agent-page-time" dateTime={entry.at}>{timeLabel(entry.at)}</time>}
                   onClick={defaultEntry ? () => openPersonalAgentSession(defaultEntry.sessionId) : undefined}
                   chevron={Boolean(defaultEntry)} />
               ))}

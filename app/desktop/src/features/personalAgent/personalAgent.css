@@ -50,12 +50,58 @@
 .app-personal-agent-page-title span { overflow: hidden; color: var(--utility-muted-text); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
 .app-personal-agent-page-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 28px 28px; }
 .app-personal-agent-page-body > .app-settings-section { max-width: 640px; }
-.app-personal-agent-page-body > .app-settings-section.is-off .app-settings-row:not(.app-settings-row-button) { opacity: 0.55; }
+/* Watching: the compact settings heading with a quiet Manage action whose text
+   ends on the Recent chevrons' right edge, then the connectors as chips in the
+   chat Sources chip style (message-event-sources.css), dimmed while off. The
+   chips' own 6px top margin follows the heading's 2px. */
+.app-personal-agent-page-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+.app-personal-agent-page-manage {
+  margin: -3px -8px -3px 0;
+  padding: 3px 8px;
+  border-radius: 6px;
+  color: var(--app-quiet-control-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.app-personal-agent-page-manage:hover { color: var(--app-quiet-control-hover-text); }
+.app-personal-agent-page-sources .app-message-event-source { height: 28px; padding: 0 10px 0 8px; font-size: 12.5px; }
+.app-personal-agent-page-sources.is-off { opacity: 0.55; }
 .app-personal-agent-page-status { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--utility-muted-text); font-size: 12px; }
 .app-personal-agent-page-status > span { width: 7px; height: 7px; border-radius: 50%; background: var(--utility-muted-text); opacity: 0.6; }
 .app-personal-agent-page-status[data-on] > span { background: rgb(52 199 89); opacity: 1; }
 .app-personal-agent-page-error { margin: 8px 0 0; color: rgb(220 38 38); font-size: 12px; }
-.app-personal-agent-page-time { color: var(--utility-muted-text); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* Recent rows: the message wraps to two lines in its own column; the time and
+   chevron trail it on its first line. Wrapping lets align-content center the
+   single flex line, so a one-line row stays centered as a whole; the message
+   grows from a zero basis, so the line never actually wraps. */
+button.app-personal-agent-page-recent,
+div.app-personal-agent-page-recent > :first-child {
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: baseline;
+}
+.app-personal-agent-page-recent .app-settings-row-chevron { align-self: flex-start; margin-top: 3px; }
+.app-personal-agent-page-recent-text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.app-personal-agent-page-time {
+  color: var(--utility-muted-text);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+  white-space: nowrap;
+}
 .app-personal-agent-page-empty {
   display: flex;
   flex: 1;

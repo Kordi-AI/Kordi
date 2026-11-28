@@ -35,6 +35,19 @@ test('Personal agent entry, its agent rows, and its page states', async ({ page 
   await personal.getByRole('switch').click();
   await expect(personal).toContainText('Watching 3 sources');
   await expect(page.getByTestId('personal-agent-entry')).toContainText('Watching 3 sources');
+  // Watching is one line of source chips under its heading's Manage action.
+  const watching = personal.getByRole('list', { name: 'Watching' }).getByRole('listitem');
+  await expect(watching).toHaveCount(3);
+  const chipTops = await Promise.all((await watching.all()).map(async (chip) => (await chip.boundingBox())!.y));
+  expect(new Set(chipTops).size).toBe(1);
+  await expect(personal.getByRole('button', { name: 'Manage connectors', exact: true })).toBeVisible();
+  // Each Recent time trails its message in its own column and never overlaps it.
+  const recent = personal.locator('.app-personal-agent-page-recent');
+  await expect(recent).toHaveCount(2);
+  for (const row of await recent.all()) {
+    const text = (await row.locator('.app-personal-agent-page-recent-text').boundingBox())!;
+    expect((await row.locator('time').boundingBox())!.x).toBeGreaterThanOrEqual(text.x + text.width);
+  }
 
   // A reach-out opens the agent's chat; its row is the selected one.
   await personal.getByRole('button', { name: /Lab sync moved/ }).click();
