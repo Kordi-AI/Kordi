@@ -52,27 +52,25 @@
 .app-personal-agent-page-body > .app-settings-section { max-width: 640px; }
 /* Watching: the compact settings heading with a quiet Manage action whose text
    ends on the Recent chevrons' right edge, then the connectors as chips in the
-   chat Sources chip style (message-event-sources.css), dimmed while off. */
+   chat Sources chip style (message-event-sources.css), dimmed while off. The
+   chips' own 6px top margin follows the heading's 2px. */
 .app-personal-agent-page-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding-bottom: 4px;
+  padding-bottom: 2px;
 }
 .app-personal-agent-page-manage {
   margin: -3px -8px -3px 0;
   padding: 3px 8px;
-  border: 0;
   border-radius: 6px;
-  background: transparent;
   color: var(--app-quiet-control-text);
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
 }
 .app-personal-agent-page-manage:hover { color: var(--app-quiet-control-hover-text); }
-.app-personal-agent-page-sources.app-message-event-sources { gap: 6px; margin: 4px 0 0; }
 .app-personal-agent-page-sources .app-message-event-source { height: 28px; padding: 0 10px 0 8px; font-size: 12.5px; }
 .app-personal-agent-page-sources.is-off { opacity: 0.55; }
 .app-personal-agent-page-status { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--utility-muted-text); font-size: 12px; }
@@ -83,7 +81,7 @@
    chevron trail it on its first line. Wrapping lets align-content center the
    single flex line, so a one-line row stays centered as a whole; the message
    grows from a zero basis, so the line never actually wraps. */
-.app-personal-agent-page-recent.app-settings-row-button,
+button.app-personal-agent-page-recent,
 div.app-personal-agent-page-recent > :first-child {
   flex-wrap: wrap;
   align-content: center;

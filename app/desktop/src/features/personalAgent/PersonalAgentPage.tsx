@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plug, RadioTower } from 'lucide-react';
 import { DEFAULT_LOCAL_AGENT_AVATAR_SEED } from '@/features/canonical/localAgentAvatar';
 import { cloudDefaultAgentPresentation } from '@/features/cloud/cloudAgentIdentity';
@@ -40,7 +40,6 @@ export function PersonalAgentPage({ account }: { account?: CloudAccount | null }
   const entries = usePersonalAgentEntries();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const watchingHeadingId = useId();
   useEffect(() => {
     const timer = window.setInterval(() => { void refreshPersonalAgentStatus(); }, REFRESH_MS);
     const onFocus = () => { void refreshPersonalAgentStatus(); };
@@ -86,9 +85,9 @@ export function PersonalAgentPage({ account }: { account?: CloudAccount | null }
           {error ? <p role="alert" className="app-personal-agent-page-error">{error}</p> : null}
           {/* The compact settings heading with a Manage action, then one wrapping
               row of source chips in the chat Sources chip style. */}
-          <section className="app-settings-section app-personal-agent-page-watching pt-5" aria-labelledby={watchingHeadingId}>
+          <section className="app-settings-section pt-5" aria-label="Watching">
             <div className="app-personal-agent-page-section-head">
-              <h2 id={watchingHeadingId} className={cn('m-0', settingsType.label)}>Watching</h2>
+              <h2 className={cn('m-0', settingsType.label)}>Watching</h2>
               <button type="button" className="app-personal-agent-page-manage" aria-label="Manage connectors" onClick={openConnectorsSettings}>
                 Manage
               </button>
