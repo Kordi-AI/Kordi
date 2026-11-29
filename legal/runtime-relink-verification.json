@@ -3,12 +3,12 @@
   "status": "verified",
   "targetTriple": "aarch64-apple-darwin",
   "bunVersion": "1.4.2",
-  "workerSourceSha256": "6de8e8b44836400bac0f3559a061a82531b0df37401b7caf0cfb369eb4896f8c",
+  "workerSourceSha256": "343201623346f872c61ea0e19ce281fe99e5fa6cfcec315091115bc53146bc88",
   "sourcePinsSha256": "19b23dc48c6e5f1ae535454bc46350f7530d1a653ae12b00bddb7d07b688c11e",
   "binarySha256": {
-    "baselineWorker": "f7afbe537a52fea7f76d1dbd3ac34f08f0b8118e150c4ba8d901b2186b0ec844",
-    "modifiedWorker": "c9ba8907766fe7520a92045deefb35b7a30a7db5e84c5da890e4cfb3e137736e",
-    "modifiedBun": "3b776a7ebb068e4614f722f5d98138aac2ff304ae7d62ecccde30a225c54fd26"
+    "baselineWorker": "d83345c1980d553dd36e174f95d640f86e7ec8a68f816c0e8af9fef66f0eae3e",
+    "modifiedWorker": "c3912bb2233e1e9f8cb90546f2939efc00f852859f643a1331ba5ef648cd460f",
+    "modifiedBun": "0096267e963548550fc5aa83e5c4f0a4ca4a770b9cc541070660d2b73714f6db"
   },
   "checks": {
     "baseline": {
