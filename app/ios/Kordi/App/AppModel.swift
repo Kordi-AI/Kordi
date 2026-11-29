@@ -8373,6 +8373,24 @@ final class AppModel: ObservableObject {
         conversations = fixture.conversations
         messagesByConversation = fixture.messagesByConversation
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-deleted-account-chat") {
+            let peerID = "acct_preview_deleted"
+            var chat = ConversationSummary(
+                id: "person:\(peerID)", kind: .person, peerAccountId: peerID, agentId: nil,
+                ownerDisplayName: KordiDeletedAccount.displayName, displayName: KordiDeletedAccount.displayName,
+                lastMessage: "See you next week.", lastActivityAt: now.addingTimeInterval(-90_000),
+                unreadCount: 0, avatarSource: nil, agentActivity: nil,
+                sessionId: "session:direct-person:\(fixture.account.accountId):\(peerID)"
+            )
+            chat.peerAccountDeleted = true
+            conversations.append(chat)
+            messagesByConversation[chat.id] = [ChatMessage(
+                id: "preview-deleted-account-message", conversationId: chat.id,
+                author: .person, authorName: chat.displayName, text: chat.lastMessage,
+                createdAt: chat.lastActivityAt, deliveryState: .sent, errorMessage: nil, requestMessageId: nil
+            )]
+            markSessionsClosed([chat.sessionId], persists: false)
+        }
         if ProcessInfo.processInfo.arguments.contains("--preview-composer-stop") {
             let requestID = "preview-composer-running-request"
             let conversationID = "group:mobile"
