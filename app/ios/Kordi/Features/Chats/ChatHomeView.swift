@@ -35,7 +35,7 @@ struct ChatHomeView: View {
     @State private var showingArchivedChats = false
     @State private var groupManagementPresentation: GroupManagementPresentation?
     @State private var channelDissolveTarget: ChannelDissolveTarget?
-    @State private var closedDeleteTarget: ClosedChatDeleteTarget?
+    @State private var closedDeleteRequest: (rowID: String, target: ClosedChatDeleteTarget)?
     /// Previews open the sheet at full height so every section shows.
     @State private var groupManagementDetent: PresentationDetent =
         ProcessInfo.processInfo.arguments.contains("--preview-group-management") ? .large : .medium
@@ -286,7 +286,6 @@ struct ChatHomeView: View {
         } message: { _ in
             Text("Everyone keeps the history. No one can send messages.")
         }
-        .closedChatDeleteConfirmation($closedDeleteTarget)
         .task {
             // `--preview-channel-dissolve`: the confirmation for the sample group's second channel.
             guard ProcessInfo.processInfo.arguments.contains("--preview-channel-dissolve") else { return }
@@ -434,6 +433,7 @@ struct ChatHomeView: View {
             }
             .accessibilityHint("Double-tap to show channels. Touch and hold to create a channel or manage the group.")
             .chatHomeRow(separatorLeading: 71)
+            .closedChatDeleteConfirmation(closedDeleteTarget(forRow: "group:\(space.id)"))
         case let .groupSession(session):
             sessionActionRow(for: session) {
                 GroupSessionRow(
@@ -458,7 +458,7 @@ struct ChatHomeView: View {
         }
         Divider()
         Button(role: .destructive) {
-            closedDeleteTarget = .group(space)
+            closedDeleteRequest = ("group:\(space.id)", .group(space))
         } label: {
             Label("Delete chat", systemImage: "trash")
         }
@@ -669,13 +669,14 @@ struct ChatHomeView: View {
         }
         .accessibilityAction(named: "Delete chat") {
             if model.isConversationClosed(conversation) {
-                closedDeleteTarget = model.closedChatDeleteTarget(for: conversation)
+                requestClosedChatDelete(conversation)
             } else {
                 requestDelete(conversation)
             }
         }
         .accessibilityHint("Double-tap to open. Swipe right to pin. Swipe left to mute, delete, or archive.")
         .chatHomeRow(separatorLeading: 71)
+        .closedChatDeleteConfirmation(closedDeleteTarget(forRow: conversation.sessionId))
     }
 
     private func agentSessionActionRow(_ item: AgentSessionListItem, nested: Bool = false) -> some View {
@@ -740,6 +741,7 @@ struct ChatHomeView: View {
         }
         .accessibilityHint("Double-tap to open. Swipe right to pin. Swipe left to mute, delete, or archive.")
         .chatHomeRow(separatorLeading: 16, verticalPadding: 0)
+        .closedChatDeleteConfirmation(closedDeleteTarget(forRow: item.conversation.sessionId))
     }
 
     private func agentSessionButton(_ item: AgentSessionListItem, nested: Bool = false, showsMetadata: Bool = true) -> some View {
@@ -808,7 +810,7 @@ struct ChatHomeView: View {
         let isMuted = model.mutedSessionIds.contains(conversation.sessionId)
         if model.isConversationClosed(conversation) {
             return [ChatCircularSwipeAction(id: "delete", label: "Delete chat", systemImage: "trash", color: .red, role: .destructive) {
-                closedDeleteTarget = model.closedChatDeleteTarget(for: conversation)
+                requestClosedChatDelete(conversation)
             }]
         }
         return [
@@ -844,7 +846,7 @@ struct ChatHomeView: View {
     ) -> [ChatCircularSwipeAction] {
         if model.isGroupSpaceClosed(space) {
             return [ChatCircularSwipeAction(id: "delete", label: "Delete chat", systemImage: "trash", color: .red, role: .destructive) {
-                closedDeleteTarget = .group(space)
+                closedDeleteRequest = ("group:\(space.id)", .group(space))
             }]
         }
         return [
@@ -855,6 +857,21 @@ struct ChatHomeView: View {
                 toggleGroupMuted(space)
             }
         ]
+    }
+
+    private func requestClosedChatDelete(_ conversation: ConversationSummary) {
+        // A channel row can request deletion of its group. Anchor to the initiating row.
+        closedDeleteRequest = (conversation.sessionId, model.closedChatDeleteTarget(for: conversation))
+    }
+
+    private func closedDeleteTarget(forRow rowID: String) -> Binding<ClosedChatDeleteTarget?> {
+        Binding(
+            get: { closedDeleteRequest?.rowID == rowID ? closedDeleteRequest?.target : nil },
+            set: { target in
+                guard closedDeleteRequest?.rowID == rowID else { return }
+                closedDeleteRequest = target.map { (rowID, $0) }
+            }
+        )
     }
 
     private func dismissActiveSwipeActions() -> Bool {
@@ -875,7 +892,7 @@ struct ChatHomeView: View {
             }
             Divider()
             Button(role: .destructive) {
-                closedDeleteTarget = model.closedChatDeleteTarget(for: conversation)
+                requestClosedChatDelete(conversation)
             } label: {
                 Label("Delete chat", systemImage: "trash")
             }
