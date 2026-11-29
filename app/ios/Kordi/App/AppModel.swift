@@ -1603,8 +1603,7 @@ final class AppModel: ObservableObject {
             return account.modelHint?.nonEmpty
         }
         return account.modelHint?.nonEmpty
-            // The pinned catalog's ChatGPT default predates the newest model.
-            ?? (account.provider == "openai-codex" ? AgentModelPicker.modelNamesByProvider["openai"]?.first : nil)
+            ?? ProviderAuthenticationDefinition.curatedModels(for: account.provider)?.first
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.kordiDefaultModel
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.models.first
             ?? provider.defaultModel?.nonEmpty

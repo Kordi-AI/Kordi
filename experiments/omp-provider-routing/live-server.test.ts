@@ -1,12 +1,30 @@
 import { expect, test } from 'bun:test';
 import { bundledProviderCatalog, catalogResponseBody, createWorkerFetch, hasWorkerBearer, runLiveHostedTurn } from './live-server';
 import { LoginSessionManager, ompLoginRegistry } from './login-sessions';
+import { providerModel } from './provider-models';
 import { documentationAsPublic } from './network-test-fixtures';
 
 test('catalog exposes OMP provider IDs and model IDs', () => {
   const catalog = bundledProviderCatalog();
+  for (const id of ['openai', 'openai-codex']) {
+    expect(catalog.find((provider) => provider.id === id)?.models).toContain('gpt-6.2-astra');
+  }
+  expect(catalog.find((provider) => provider.id === 'anthropic')?.models).toContain('claude-fable-5-2');
   expect(catalog.length).toBeGreaterThan(60);
   expect(catalog.find((provider) => provider.id === 'openai-codex')?.models).toContain('gpt-5.6-sol');
+});
+
+test('Astra and Fable resolve to their account transports', () => {
+  for (const [provider, id, api] of [
+    ['openai', 'gpt-6.2-astra', 'openai-responses'],
+    ['openai-codex', 'gpt-6.2-astra', 'openai-codex-responses'],
+    ['anthropic', 'claude-fable-5-2', 'anthropic-messages'],
+  ]) {
+    const model = providerModel(provider, id);
+    expect(model).toMatchObject({ provider, id, api });
+    expect(model?.thinking?.efforts).toContain('high');
+  }
+  expect(providerModel('openai-codex', 'gpt-6.2-astra')?.baseUrl).toBe('https://chatgpt.com/backend-api');
 });
 
 test('live worker rejects material from a different saved account before provider access', async () => {

@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { getBundledModels, getSupportedEfforts, type GeneratedProvider } from '@oh-my-pi/pi-catalog';
+import { getSupportedEfforts } from '@oh-my-pi/pi-catalog';
+import { providerModels } from './provider-models';
 import { bundledProviderCatalog } from './live-server';
 import type { ProviderLoginPolicy } from './login-policy';
 
@@ -123,7 +124,7 @@ function sanitizeLoginPolicy(login: ProviderLoginPolicy, fallbackId: string): Pr
 function modelThinkingFor(providerId: string, models: string[]): Record<string, OmpThinkingProfile> {
   const listed = new Set(models);
   const result: Record<string, OmpThinkingProfile> = {};
-  for (const model of getBundledModels(providerId as GeneratedProvider)) {
+  for (const model of providerModels(providerId)) {
     if (!listed.has(model.id)) continue;
     const efforts = getSupportedEfforts(model);
     if (efforts.length === 0) continue;

@@ -40,6 +40,26 @@ export type WhatsNewRuntime = {
 };
 
 const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.11': [
+    {
+      category: 'Models',
+      title: 'GPT-6.2 Astra and Claude Fable 5.2',
+      detail: 'Choose Astra with ChatGPT or an OpenAI key, or Fable with Anthropic.',
+      kind: 'general',
+    },
+    {
+      category: 'Web',
+      title: 'Work with your agent in the browser',
+      detail: 'Send a message, choose a project, or connect another account.',
+      kind: 'collaboration',
+    },
+    {
+      category: 'Grounding',
+      title: 'Build a card from your focus',
+      detail: 'Start with the focus you wrote for your profile. Each profile has its own build allowance.',
+      kind: 'general',
+    },
+  ],
   '0.0.2-beta.10': [
     {
       category: 'Grounding',

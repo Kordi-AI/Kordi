@@ -26,33 +26,8 @@ struct AgentModelPicker: View {
     @State private var manualModelID = ""
 
     static let modelNamesByProvider = [
-        "openai": [
-            "gpt-6.1-sol",
-            "gpt-6-astra",
-            "gpt-6-sol",
-            "gpt-6-luna",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-            "gpt-5.5",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gpt-5.3-codex-spark",
-        ],
-        "anthropic": [
-            "claude-sonnet-5-5",
-            "claude-opus-5-5",
-            "claude-fable-5-2",
-            "claude-haiku-5-5",
-            "claude-fable-5-1",
-            "claude-opus-5",
-            "claude-sonnet-5",
-            "claude-opus-4-8",
-            "claude-opus-4-7",
-            "claude-opus-4-6",
-            "claude-sonnet-4-6",
-            "claude-haiku-4-5",
-        ],
+        "openai": ProviderAuthenticationDefinition.chatGPTModels,
+        "anthropic": ProviderAuthenticationDefinition.claudeModels,
         "google": ["gemini-3.1-pro"],
         "groq": ["llama-3.3-70b-versatile"],
         "openrouter": ["openai/gpt-5"],
@@ -65,7 +40,7 @@ struct AgentModelPicker: View {
             return ["default"] + efforts.filter { $0 != "default" }
         }
         switch model.split(separator: "/").last.map(String.init) {
-        case "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
+        case "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
             return ["default", "low", "medium", "high", "xhigh", "max"]
         case "claude-fable-5-2", "claude-fable-5-1":
             return ["default", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -442,21 +417,20 @@ struct AgentModelPicker: View {
         let catalogProvider = selectedAccount?.provider == "openai-codex" ? "openai-codex" : canonicalProvider
         let catalogModels = model.ompProviderCatalog
             .first { $0.id == catalogProvider }?.models ?? []
-        // Long catalogs are capped, so the current models listed above come first.
-        // The pinned catalog may not list the newest ChatGPT model yet, and its
-        // internal daybreak models are never offered.
         let listed = Self.modelNamesByProvider[canonicalProvider] ?? []
-        let preferred = listed.filter {
-            catalogModels.contains($0) || (canonicalProvider == "openai" && !catalogModels.isEmpty && $0 == listed.first)
+        let names: [String]
+        if let curated = ProviderAuthenticationDefinition.curatedModels(for: canonicalProvider) {
+            names = curated
+        } else if catalogModels.isEmpty {
+            let fallback = model.authenticationProviderDefinitions.first {
+                ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider
+            }?.defaultModel
+            names = listed.isEmpty ? [fallback].compactMap { $0 } : listed
+        } else {
+            let preferred = listed.filter(catalogModels.contains)
+            names = Array((preferred + catalogModels.filter { !preferred.contains($0) })
+                .filter { !$0.localizedCaseInsensitiveContains("daybreak") }.prefix(30))
         }
-        let ordered = (preferred + catalogModels.filter { !preferred.contains($0) })
-            .filter { !$0.localizedCaseInsensitiveContains("daybreak") }
-        let names = (catalogModels.isEmpty ? nil : Array(ordered.prefix(30)))
-            ?? Self.modelNamesByProvider[canonicalProvider]
-            ?? model.authenticationProviderDefinitions
-                .first(where: { ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider })?
-                .defaultModel.map { [$0] }
-            ?? []
         let suggested = names.map { name in
             "\(provider)/\(name)"
         }
