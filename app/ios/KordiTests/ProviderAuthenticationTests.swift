@@ -99,9 +99,8 @@ final class ProviderAuthenticationTests: XCTestCase {
 
         let pinned = ProviderAuthenticationDefinition.merged(catalog: OMPProviderCatalog.pinned, savedProviderIDs: [])
         let pinnedOpenAI = try XCTUnwrap(pinned.first { $0.id == "openai" })
-        let ompOpenAI = try XCTUnwrap(OMPProviderCatalog.pinned.first { $0.id == "openai" })
-        XCTAssertEqual(pinnedOpenAI.models, ompOpenAI.models)
-        XCTAssertEqual(pinnedOpenAI.defaultModel, ompOpenAI.defaultModel)
+        XCTAssertEqual(pinnedOpenAI.models, ProviderAuthenticationDefinition.chatGPTModels)
+        XCTAssertEqual(pinnedOpenAI.defaultModel, "gpt-6.2-sol")
     }
 
     func testAnthropicOffersSignInAndAPIKeyWhileTokenVariablesDoNotEnableKeys() throws {
@@ -118,7 +117,7 @@ final class ProviderAuthenticationTests: XCTestCase {
         XCTAssertEqual(anthropic.defaultModel, "claude-sonnet-5-5")
         XCTAssertEqual(OMPProviderCatalog.pinned.first { $0.id == "anthropic" }?.kordiDefaultModel, "claude-sonnet-5-5")
         let older = OMPProviderCatalogEntry(id: "anthropic", defaultModel: "claude-opus-4-8", models: ["claude-opus-4-8"])
-        XCTAssertEqual(older.kordiDefaultModel, "claude-opus-4-8", "a catalog without Sonnet 5.5 keeps its default")
+        XCTAssertEqual(older.kordiDefaultModel, "claude-sonnet-5-5", "the curated default also applies with an older worker catalog")
 
         let tokenOnly = OMPProviderAuthPolicy(
             kind: "custom",
@@ -250,15 +249,12 @@ struct ModelReleaseTests {
     }
 
     @Test func releasedModelsSortFirstAndNormalizeThinking() {
-        #expect(AgentModelPicker.modelNamesByProvider["openai"]?.contains("gpt-6-astra") == true)
-        #expect(AgentModelPicker.modelNamesByProvider["anthropic"]?.contains("claude-fable-5-1") == true)
-        #expect(AgentModelPicker.modelNamesByProvider["openai"]?.prefix(7) == [
-            "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+        #expect(AgentModelPicker.modelNamesByProvider["openai"] == [
+            "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
+            "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
         ])
-        #expect(AgentModelPicker.modelNamesByProvider["openai"]?.first == "gpt-6.1-sol")
-        #expect(AgentModelPicker.modelNamesByProvider["openai"]?.contains(where: { $0.contains("daybreak") }) == false)
-        #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "openai" })?.defaultModel == "gpt-6.1-sol")
-        #expect(AgentModelPicker.modelNamesByProvider["anthropic"]?.prefix(4) == [
+        #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "openai" })?.defaultModel == "gpt-6.2-sol")
+        #expect(AgentModelPicker.modelNamesByProvider["anthropic"] == [
             "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5",
         ])
         for route in ["gpt-6-astra", "openai/gpt-6-astra", "openai-codex/gpt-6-astra", "openai/gpt-6-sol", "openai-codex/gpt-6-luna",

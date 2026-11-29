@@ -56,7 +56,7 @@ final class ProviderAccountTests: XCTestCase {
         XCTAssertEqual(route.defaultAuthChoice, "ios-codex:preview-work")
         // ChatGPT sign-ins start on Kordi's ChatGPT default, not the catalog's alphabetical default.
         let expectedModel = try XCTUnwrap(AgentModelPicker.modelNamesByProvider["openai"]?.first)
-        XCTAssertEqual(expectedModel, "gpt-6.1-sol")
+        XCTAssertEqual(expectedModel, "gpt-6.2-sol")
         XCTAssertEqual(route.defaultModel, "openai-codex/\(expectedModel)")
 
         let groq = try XCTUnwrap(model.authenticationProviderDefinitions.first { $0.id == "groq" })

@@ -49,6 +49,20 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
     /// catalog names Opus 5.5 as Anthropic's default; Kordi uses Sonnet 5.5.
     static let claudeDefaultModel = "claude-sonnet-5-5"
 
+    static let chatGPTModels = [
+        "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
+    ]
+    static let claudeModels = [claudeDefaultModel, "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
+
+    static func curatedModels(for provider: String) -> [String]? {
+        switch canonicalID(provider) {
+        case "openai": return chatGPTModels
+        case "anthropic": return claudeModels
+        default: return nil
+        }
+    }
+
     /// OMP may report `acceptsApiKey: false` for a provider that still reads a key
     /// from an `*_API_KEY` environment variable. `*_TOKEN` variables hold
     /// vendor-issued tokens, not API keys, and do not enable key entry.
@@ -64,7 +78,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
             systemImage: "circle.hexagongrid.fill",
             runtime: .cloudAPI,
             baseURL: "https://api.openai.com/v1",
-            defaultModel: "gpt-6.1-sol"
+            defaultModel: chatGPTModels.first
         ),
         .init(
             id: "anthropic",
@@ -157,6 +171,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
         let acceptsAPIKey = entry.login != nil || entry.auth != nil
             ? entry.loginPolicy.acceptsAPIKeyMethod
             : local?.acceptsAPIKey ?? !entry.models.isEmpty
+        let models = entry.models.isEmpty ? [] : Self.curatedModels(for: entry.id) ?? entry.models
         return ProviderAuthenticationDefinition(
             id: entry.id,
             name: entry.auth?.name?.nonEmpty ?? entry.name?.nonEmpty ?? derivedName(entry.id),
@@ -165,7 +180,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
                 acceptsAPIKey: acceptsAPIKey,
                 supportsChatGPT: supportsChatGPT,
                 signInStyles: ProviderLoginMethod.methods(for: entry).map(\.style).filter { $0 != .apiKey },
-                modelCount: entry.models.count
+                modelCount: models.count
             ),
             systemImage: local?.systemImage ?? "sparkles",
             runtime: acceptsAPIKey || supportsChatGPT ? .cloudAPI : .mac,
@@ -173,7 +188,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
             defaultModel: entry.kordiDefaultModel ?? entry.models.first,
             authKind: entry.auth?.kind,
             acceptsAPIKey: acceptsAPIKey,
-            models: entry.models
+            models: models
         )
     }
 
@@ -271,11 +286,10 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
 }
 
 extension OMPProviderCatalogEntry {
-    /// The model Kordi opens this provider on: Claude Sonnet 5.5 for Claude
-    /// when OMP lists it, otherwise OMP's default.
     var kordiDefaultModel: String? {
-        let claude = ProviderAuthenticationDefinition.claudeDefaultModel
-        if id == "anthropic" && models.contains(claude) { return claude }
+        if !models.isEmpty, let curated = ProviderAuthenticationDefinition.curatedModels(for: id) {
+            return curated.first
+        }
         return defaultModel?.nonEmpty
     }
 }

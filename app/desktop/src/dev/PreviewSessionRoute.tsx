@@ -50,11 +50,14 @@ export function PreviewSessionRoute({ providers, initialAuthChoice, initialAuthP
       }))),
     ...hostedProviderOptions(hostedAccounts, routeRunsOnKordiCloud(route) ? route.authChoice : null),
   ];
-  const modelOptions = [
+  const localModels = [
     { value: 'openai-codex/gpt-6.2-sol', label: 'gpt-6.2-sol', provider: 'openai-codex' },
     { value: 'openai/gpt-6.2-sol', label: 'gpt-6.2-sol', provider: 'openai' },
-    ...hostedModelOptions(hostedAccounts),
   ];
+  const hostedModels = hostedModelOptions(hostedAccounts, hosted.catalog);
+  const modelOptions = [...hostedModels, ...localModels.filter(
+    (local) => !hostedModels.some((hosted) => hosted.value === local.value),
+  )];
   const unavailable = isRouteAccountUnavailable(route, providerOptions);
   return (
     <SettingsSection title="Agent session" className="mb-6">
