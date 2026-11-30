@@ -29,5 +29,10 @@ export function toOmpMessage(message: JsonObject, api: string, model?: { provide
   return result;
 }
 export function toKordiMessage(message: JsonObject): JsonObject {
-  return mapKeys(message, Object.fromEntries(Object.entries(fields).map(([a, b]) => [b, a])));
+  const result = mapKeys(message, Object.fromEntries(Object.entries(fields).map(([a, b]) => [b, a])));
+  // OMP can emit plain-text user and custom messages. Kordi's hooks and history use blocks.
+  if ((result.role === 'custom' || result.role === 'user') && typeof result.content === 'string') {
+    result.content = [{ type: 'text', text: result.content }];
+  }
+  return result;
 }

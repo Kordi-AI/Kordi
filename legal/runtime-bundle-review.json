@@ -3,7 +3,7 @@
   "targetTriple": "aarch64-apple-darwin",
   "bunVersion": "1.4.4",
   "ompVersion": "19.4.0",
-  "workerSourceSha256": "83c444ee82d0b7b7d3f3b5658f69d0e45daf6c01d5699797a618b5bbe3cae142",
+  "workerSourceSha256": "6ed98d7cfa846fa297272fb5956b2e58798eec5f4513c3896dfa3f78359c176f",
   "inputCount": 5011,
   "optionalLibvips": {
     "present": false,
