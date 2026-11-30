@@ -78,6 +78,7 @@ struct CommonGroundKordiSources: View {
     let showsConnectors: Bool
     let showsMemory: Bool
     @Binding var memoryOn: Bool
+    @Binding var includeConnectedAccounts: Bool
     let onSetUp: (ConnectorProviderId) -> Void
     @State private var confirming: ConnectorProviderId?
 
@@ -86,6 +87,12 @@ struct CommonGroundKordiSources: View {
     var body: some View {
         CommonGroundSection(title: "Connectors") {
             if showsConnectors {
+                if sources.connectedCount > 0 {
+                    Toggle("Use connected accounts for this build", isOn: $includeConnectedAccounts)
+                        .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
+                        .frame(minHeight: SessionDetailMetrics.rowMinHeight)
+                    SessionDetailSeparator(leading: Self.separatorInset)
+                }
                 ForEach(Array(CommonGroundBuildCopy.connectorIds.enumerated()), id: \.element) { index, id in
                     if index > 0 { SessionDetailSeparator(leading: Self.separatorInset) }
                     connectorRow(id)

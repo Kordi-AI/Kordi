@@ -223,7 +223,7 @@ struct CommonGroundCardDetail: View {
                 }
             }
             Spacer(minLength: 0)
-            actionButton("Delete", "trash", palette, color: palette.danger) { confirmsDelete = true }
+            actionButton(model.profilesEnabled && profile != nil ? "Delete profile" : "Delete", "trash", palette, color: palette.danger) { confirmsDelete = true }
         }
         .padding(.horizontal, 16)
         .padding(.top, 20)

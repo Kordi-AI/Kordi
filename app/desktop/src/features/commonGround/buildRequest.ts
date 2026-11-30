@@ -42,9 +42,9 @@ export function commonGroundBuildRequest(choices: CgBuildChoices): CgBuildReques
   return request;
 }
 
-export function canBuildProfile(choices: CgBuildChoices): boolean {
+export function canBuildProfile(choices: CgBuildChoices, focus?: string | null): boolean {
   const request = commonGroundBuildRequest(choices);
-  return request.memory || request.connectors || Boolean(request.agents) || request.device.length > 0
+  return Boolean(focus?.trim()) || request.memory || request.connectors || Boolean(request.agents) || request.device.length > 0
     || Boolean(choices.documents?.length) || request.links.trim().length > 0 || request.notes.trim().length > 0;
 }
 

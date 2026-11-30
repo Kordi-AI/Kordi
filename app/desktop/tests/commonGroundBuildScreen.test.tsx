@@ -101,6 +101,28 @@ test('build screen: the error shows only after Build and clears when a source ch
   });
 });
 
+test('an unbuilt second profile can build from its focus or be deleted by name', async () => {
+  const second = profile('cgp_field', 'custom', 'Field research', false, { focus: 'Field interviews' });
+  const { store, calls } = storeWith({
+    'DELETE profiles/cgp_field': { status: 204 },
+    'GET profiles': { status: 200, body: { profiles: [work] } },
+    'GET card?profile=cgp_work': { status: 200, body: owner({ card: null, profile: work }) },
+  });
+  store.set({ profiles: [work, second], profileId: second.profileId, owner: owner({ card: null, profile: second }) });
+  await mount(createElement(Screen, { store, host: hostWith() }), async (root) => {
+    assert.equal(buttonNamed(root, 'Build')?.disabled, false);
+    await click(buttonNamed(root, 'Delete profile'));
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Delete Field research/);
+    await click(buttonNamed(document, 'Cancel'));
+    assert.equal(calls.some((call) => call.method === 'DELETE'), false);
+    await click(buttonNamed(root, 'Delete profile'));
+    await click(buttonNamed(document, 'Delete'));
+    assert.deepEqual(calls.filter((call) => call.method === 'DELETE').map((call) => new URL(call.url).pathname),
+      ['/v1/cloud/common-ground/profiles/cgp_field']);
+    assert.equal(store.getSnapshot().profileId, work.profileId);
+  });
+});
+
 function deviceWith(request: CgDeviceAccess['request']): CgDeviceAccess {
   return {
     status: async () => ({ calendar: 'not_determined', reminders: 'not_determined' }),

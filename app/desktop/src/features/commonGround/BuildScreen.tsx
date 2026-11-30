@@ -1,6 +1,6 @@
 import { requireAiConsent } from '@/features/aiConsent/aiConsentStore';
 import { useEffect, useRef, useState } from 'react';
-import { Brain, Monitor } from 'lucide-react';
+import { Brain, Monitor, Trash2 } from 'lucide-react';
 
 import { SettingsSwitch } from '@/kordi-app/components/settingsLayout';
 import { ConnectorsSection } from './BuildConnectors';
@@ -12,6 +12,7 @@ import {
 import { DEVICE_SOURCES } from './deviceAccess';
 import type { CgHost } from './host';
 import { CgAvatar, CgBack, CgGroup, CgHero, CgIcon, CgNotice, CgProgress, CgRow, CgSection, CgUnreadLinks } from './parts';
+import { DeleteProfileDialog } from './ProfileDialogs';
 import { buildTitle } from './profiles';
 import { currentProfile, type CgState, type CommonGroundStore } from './store';
 import type { CgAgentFile } from './types';
@@ -41,6 +42,7 @@ export function BuildScreen({ state, store, host }: { state: CgState; store: Com
   const [blocked, setBlocked] = useState<CgDeviceBlocked>({});
   // Errors show after Build here (or the card's last failed build on opening) and clear with the next change to the sources.
   const [phase, setPhase] = useState<'opened' | 'attempted' | 'edited'>('opened');
+  const [deleting, setDeleting] = useState(false);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const change: typeof savePicks = (update) => {
     setPhase('edited');
@@ -97,7 +99,26 @@ export function BuildScreen({ state, store, host }: { state: CgState; store: Com
   return (
     <>
       {state.stack.length > 1 ? <CgBack onBack={() => store.back()} /> : null}
-      <CgHero avatar={<CgAvatar person={host.self} size={72} isSelf />} title={buildTitle(profile)} line={profile?.focus || undefined} />
+      <CgHero avatar={<CgAvatar person={host.self} size={72} isSelf />} title={buildTitle(profile)} line={profile?.focus || undefined}>
+        {profile ? (
+          <button type="button" className="cg-mbtn is-ghost is-danger" disabled={state.busy === 'profile'} onClick={() => setDeleting(true)}>
+            <Trash2 className="h-[13px] w-[13px]" aria-hidden="true" />Delete profile
+          </button>
+        ) : null}
+      </CgHero>
+      {deleting && profile ? (
+        <DeleteProfileDialog
+          profile={profile}
+          busy={state.busy === 'profile'}
+          onCancel={() => setDeleting(false)}
+          onDelete={() => {
+            void store.deleteProfile(profile.profileId).then((deleted) => {
+              setDeleting(false);
+              if (!deleted) setPhase('attempted');
+            });
+          }}
+        />
+      ) : null}
       {memoryRow || documentsRow ? <CgSection title="Kordi"><CgGroup className="cg-docs-group">{memoryRow}{documentsRow}</CgGroup></CgSection> : null}
       <ConnectorsSection
         access={host.connectors}
@@ -129,7 +150,7 @@ export function BuildScreen({ state, store, host }: { state: CgState; store: Com
       </CgSection>
       <div className="cg-actions-center">
         <CgNotice text={notice} />
-        <button type="button" data-help-target="grounding-build" className="cg-build-pill" disabled={!canBuildProfile(choices)} onClick={() => {
+        <button type="button" data-help-target="grounding-build" className="cg-build-pill" disabled={!canBuildProfile(choices, profile?.focus) || state.busy === 'profile'} onClick={() => {
           if (!requireAiConsent()) return;
           setPhase('attempted');
           void store.build(commonGroundBuildRequest(choices));
