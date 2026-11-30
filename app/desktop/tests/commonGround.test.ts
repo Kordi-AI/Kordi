@@ -260,6 +260,8 @@ test('build request sends agents only with the switch on and connectors when one
   const base: CgBuildChoices = { memory: false, connectors: [], useAgents: false, agentFiles: files, device: [], links: '', notes: '' };
   assert.deepEqual(commonGroundBuildRequest(base), { memory: false, connectors: false, device: [], links: '', notes: '' });
   assert.equal(canBuildProfile(base), false);
+  assert.equal(canBuildProfile(base, '  '), false);
+  assert.equal(canBuildProfile(base, 'Field interviews'), true);
   const withAgents = commonGroundBuildRequest({ ...base, useAgents: true });
   assert.deepEqual(withAgents.agents, files);
   assert.equal(withAgents.connectors, false);

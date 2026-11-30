@@ -172,7 +172,7 @@ test('wallet: the card page shows the header, references and sources', () => {
   // An owner view without `autoRebuild` (an older server) shows no switch.
   assert.doesNotMatch(html, /Rebuild automatically/);
   assert.match(html, />Rename</);
-  assert.match(html, />Delete</);
+  assert.match(html, />Delete profile</);
   assert.match(html, /class="cg-cardpage-focus">Agent memory research</);
   assert.match(html, /class="cg-cardpage-meta">1 line · built/);
   assert.match(html, /aria-label="Background and icon"/);

@@ -621,7 +621,7 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertEqual(profile.evidence(for: "Agents").map(\.id), ["e1", "e3"])
     }
 
-    func testCanBuildOnlyWhenSomethingIsSent() {
+    func testCanBuildWithSavedFocusOrSelectedSources() {
         var choices = CommonGroundBuildChoices(memoryOn: true, memoryCount: 0)
         XCTAssertFalse(choices.canBuild, "memory on with no memories sends nothing")
         choices.memoryCount = nil
@@ -639,6 +639,8 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertTrue(CommonGroundBuildChoices(links: "https://example.com").canBuild)
         XCTAssertTrue(CommonGroundBuildChoices(connectedCount: 1).canBuild)
         XCTAssertFalse(CommonGroundBuildChoices().canBuild)
+        XCTAssertFalse(CommonGroundBuildChoices(profileFocus: "  \n ").canBuild)
+        XCTAssertTrue(CommonGroundBuildChoices(profileFocus: "Field interviews").canBuild)
     }
 
     func testBuildRequestSendsConnectorsOnlyWhenConnected() throws {

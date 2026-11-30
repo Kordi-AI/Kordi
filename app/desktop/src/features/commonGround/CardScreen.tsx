@@ -150,7 +150,7 @@ export function CardScreen({ state, store, memoryRouting = false, memoryCards = 
           </button>
         ) : null}
         <button type="button" className="cg-mbtn is-ghost is-danger" onClick={() => setConfirming(true)}>
-          <Trash2 className="h-[13px] w-[13px]" aria-hidden="true" />Delete
+          <Trash2 className="h-[13px] w-[13px]" aria-hidden="true" />{profile ? 'Delete profile' : 'Delete'}
         </button>
         <button type="button" className="cg-mbtn is-primary" onClick={() => store.open({ name: 'build', memory: true })}>
           <RefreshCw className="h-[13px] w-[13px]" aria-hidden="true" />Rebuild
