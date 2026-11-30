@@ -22,8 +22,7 @@ class ProviderUITestCase: XCTestCase {
 
     func replace(_ field: XCUIElement, with text: String, in app: XCUIApplication) {
         XCTAssertTrue(reveal(field, in: app))
-        // Tap the trailing edge so the cursor lands after the suggested name.
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        field.tap()
         let existing = (field.value as? String) ?? ""
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count) + text)
     }

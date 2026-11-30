@@ -79,6 +79,41 @@ func modelSubsessionIdentityAndStateRemainIndependentOfDisplayNames(status: Stri
 }
 
 final class CloudMessageCodecTests: XCTestCase {
+    func testCardOnlyMessagePreviewIncludesPlanStateAndTitle() throws {
+        let cases: [(String, String?, String)] = [
+            ("confirmed", "event", "Plan confirmed: Coffee with Maya"),
+            ("canceled", "event", "Plan canceled: Coffee with Maya"),
+            ("awaiting_confirmation", "event", "Plan awaiting confirmation: Coffee with Maya"),
+            ("polling", "vote", "Vote: Coffee with Maya"),
+            ("future_state", nil, "Plan: Coffee with Maya")
+        ]
+        for (state, view, expected) in cases {
+            var payload: [String: Any] = ["eventId": "plan-preview", "revision": 1,
+                                          "state": state, "title": "  Coffee with Maya  "]
+            if let view { payload["view"] = view }
+            let card = try JSONDecoder().decode(PlanCard.self, from: JSONSerialization.data(withJSONObject: payload))
+            let message = CloudMessageDTO(messageId: "card", fromAccountId: "acct_peer", toAccountId: "acct_me",
+                body: " ", createdAt: "2026-10-26T10:00:00Z", deliveredAt: nil, readAt: nil,
+                direction: "incoming", sessionId: "session", messageKind: KordiSystemIdentity.messageKind, planCard: card)
+            XCTAssertEqual(CloudMessageCodec.previewText(message), expected)
+        }
+    }
+
+    func testPlanPreviewKeepsTextAndAttachmentPrecedenceAndHandlesUntitledCards() throws {
+        let card = try JSONDecoder().decode(PlanCard.self, from: Data(#"{"eventId":"plan-preview","revision":1,"state":"confirmed","title":"  "}"#.utf8))
+        func message(text: String, attachments: [CloudMessageAttachment] = []) -> CloudMessageDTO {
+            CloudMessageDTO(messageId: "card", fromAccountId: "acct_peer", toAccountId: "acct_me",
+                body: text, createdAt: "2026-10-26T10:00:00Z", deliveredAt: nil, readAt: nil,
+                direction: "incoming", sessionId: "session", attachments: attachments, planCard: card)
+        }
+        XCTAssertEqual(CloudMessageCodec.previewText(message(text: "Meet at the north entrance")), "Meet at the north entrance")
+        XCTAssertEqual(CloudMessageCodec.previewText(message(text: "", attachments: [
+            CloudMessageAttachment(attachmentId: "photo", name: "map.png", kind: "image", mimeType: "image/png",
+                sizeBytes: 100, downloadUrl: nil, previewUrl: nil)
+        ])), "Photo")
+        XCTAssertEqual(CloudMessageCodec.previewText(message(text: "")), "Plan confirmed")
+    }
+
     func testDirectEnvelopeDecodesMacRuntimeRouteFieldNames() throws {
         let json = #"{"schemaVersion":1,"kind":"message","text":"Switched model to openai/gpt-5.6-luna","agentRuntimeRoute":{"model":"openai/gpt-5.6-luna","authProvider":"openai-codex","authChoice":"local-active-oauth","thinking":"max"}}"#
         let encoded = Data(json.utf8).base64EncodedString()
@@ -194,7 +229,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "You",
             text: "Original update",
             createdAt: Date(timeIntervalSince1970: 1_786_000_000),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageAction: .forward(source)
@@ -248,7 +283,7 @@ final class CloudMessageCodecTests: XCTestCase {
                 authorName: "Maya",
                 text: "",
                 createdAt: Date(timeIntervalSince1970: 1_786_000_000),
-                deliveryState: .delivered,
+                deliveryState: .sent,
                 errorMessage: nil,
                 requestMessageId: nil,
                 attachments: [attachment],
@@ -583,7 +618,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "processing...",
             createdAt: Date(timeIntervalSince1970: 1),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: "request-1"
         )
@@ -594,7 +629,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Done",
             createdAt: Date(timeIntervalSince1970: 2),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: "request-1"
         )
@@ -609,7 +644,7 @@ final class CloudMessageCodecTests: XCTestCase {
             ChatMessage(id: id, conversationId: "group:fixture", author: .agent,
                 authorName: "Kordi", senderOwnerName: "Same display name",
                 text: text, createdAt: Date(timeIntervalSince1970: 1),
-                deliveryState: .delivered, errorMessage: nil, requestMessageId: "shared-request")
+                deliveryState: .sent, errorMessage: nil, requestMessageId: "shared-request")
         }
         let first = response("first-agent-response", text: "Working")
         let second = response("second-agent-response", text: "Done")
@@ -645,7 +680,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "You",
             text: "Hello",
             createdAt: Date(timeIntervalSince1970: 2),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )
@@ -684,7 +719,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "You",
             text: "",
             createdAt: Date(timeIntervalSince1970: 1),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             attachments: []
@@ -705,7 +740,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Switched model to openai/gpt-5.6-sol",
             createdAt: Date(timeIntervalSince1970: 2),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: ChatMessage.agentModelChangeMessageKind
@@ -717,7 +752,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Stale",
             createdAt: Date(timeIntervalSince1970: 3),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )
@@ -728,7 +763,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Current",
             createdAt: Date(timeIntervalSince1970: 4),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )
@@ -751,7 +786,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Switched model to openai/gpt-5.6-sol",
             createdAt: Date(timeIntervalSince1970: 2),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: ChatMessage.agentModelChangeMessageKind
@@ -763,7 +798,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "You",
             text: local.text,
             createdAt: local.createdAt.addingTimeInterval(1),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: ChatMessage.agentModelChangeMessageKind
@@ -799,7 +834,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "Maya",
             text: "Later",
             createdAt: Date(timeIntervalSince1970: 3),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )
@@ -835,7 +870,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "You",
             text: failed.text,
             createdAt: failed.createdAt,
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )
@@ -867,7 +902,7 @@ final class CloudMessageCodecTests: XCTestCase {
             authorName: "My Kordi",
             text: "Cached response",
             createdAt: Date(timeIntervalSince1970: 1),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil
         )

@@ -266,7 +266,7 @@ test('message edit and delete actions are limited to durable human cloud message
   assert.match(ownMarkup, /data-message-context-menu-action="edit"/);
   assert.match(ownMarkup, /data-message-context-menu-action="delete"/);
   assert.match(canonicalOwnMarkup, /data-message-context-menu-action="edit"/);
-  assert.match(ownMarkup, /app-transient-flat-action-danger/);
+  assert.match(ownMarkup, /app-dense-menu-danger/);
   assert.doesNotMatch(peerMarkup, /data-message-context-menu-action="edit"/);
   assert.match(peerMarkup, /data-message-context-menu-action="delete"/);
   assert.doesNotMatch(agentMarkup, /data-message-context-menu-action="(?:edit|delete)"/);
@@ -438,7 +438,7 @@ test('short agent messages shrink-wrap the row so hover time stays beside the bu
 
   const markup = renderToStaticMarkup(createElement(MessageBubble, { msg: message }));
 
-  assert.match(markup, /flex items-end w-fit max-w-full gap-2/);
+  assert.match(markup, /flex w-fit max-w-full items-end gap-2/);
   assert.doesNotMatch(markup, /flex items-end w-full gap-2/);
   assert.match(markup, /app-message-hover-time/);
 });

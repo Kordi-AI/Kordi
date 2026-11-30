@@ -12,6 +12,7 @@ struct CommonGroundBuildChoices: Equatable {
     var device: [CommonGroundDeviceItems] = []
     var links = ""
     var notes = ""
+    var profileFocus: String?
 
     var memoryUsable: Bool { (memoryCount ?? 0) > 0 }
 
@@ -25,10 +26,11 @@ struct CommonGroundBuildChoices: Equatable {
         )
     }
 
-    /// True only when the request carries something to read.
+    /// The server also reads the selected profile's saved focus.
     var canBuild: Bool {
         let request = request
-        return request.memory || request.connectors || !request.device.isEmpty
+        return !(profileFocus ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || request.memory || request.connectors || !request.device.isEmpty
             || !request.links.isEmpty || !request.notes.isEmpty
     }
 }

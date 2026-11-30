@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import React, { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModelEffortPicker, type ModelEffortPickerProps } from '../src/kordi-app/components/modelEffortPicker';
-import { modelDisplayName, modelShortName } from '../src/lib/modelDisplayName';
+import { composerModelChipLabels, modelDisplayName, modelShortName } from '../src/lib/modelDisplayName';
 import { authChoiceFromProviderOption, type ComposerRoute } from '../src/kordi-app/components/composerModelSelection';
 
 const providers = [
@@ -17,7 +17,7 @@ const models = [
   { value: 'openai/gpt-6-sol', label: 'gpt-6-sol', provider: 'openai', thinkingLevels: ['default','low','medium','high','xhigh','max'] },
   { value: 'anthropic/claude-fable-5-1', label: 'claude-fable-5-1', provider: 'anthropic', thinkingLevels: ['default','minimal','low','medium','high','xhigh','max'] },
 ];
-async function harness(options: { unavailable?: boolean; fail?: boolean; shared?: boolean; noEffort?: boolean } = {}) {
+async function harness(options: { unavailable?: boolean; fail?: boolean; shared?: boolean; ownAgentChat?: boolean; noEffort?: boolean } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="kordi-app theme-light" style="--app-accent: rgb(135, 88, 55)"></div></body></html>', { pretendToBeVisual: true });
   const replacements = { window: dom.window, document: dom.window.document, navigator: dom.window.navigator,
     HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true };
@@ -38,7 +38,7 @@ async function harness(options: { unavailable?: boolean; fail?: boolean; shared?
     };
     return <ModelEffortPicker selection={selection} providerOptions={providers}
       modelOptions={options.noEffort ? models.map(model => ({ ...model, thinkingLevels: [] })) : models}
-      onApply={apply} confirmAccountChanges={options.shared ?? true} />;
+      onApply={apply} confirmAccountChanges={options.shared ?? true} sharedRoute={!options.ownAgentChat} />;
   }
   await act(async () => root.render(<Harness />));
   const click = async (selector: string) => {
@@ -71,6 +71,38 @@ test('composer short names drop only a leading GPT- prefix', () => {
   assert.equal(modelShortName('custom/model','My GPT-6 build'),'My GPT-6 build');
 });
 
+test('composer chip shows a placeholder until a provider is connected', () => {
+  assert.deepEqual(composerModelChipLabels({ model: 'openai/gpt-6.1-sol', thinking: 'medium', hasProvider: false }),
+    { model: '--', effort: '--' });
+  assert.deepEqual(composerModelChipLabels({ model: 'openai/gpt-6.1-sol', thinking: 'medium', hasProvider: true }),
+    { model: '6.1 Sol', effort: 'Medium' });
+});
+
+test('the chip names no model without a connected provider and the real route once one is connected', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { pretendToBeVisual: true });
+  const replacements = { window: dom.window, document: dom.window.document, navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node, IS_REACT_ACT_ENVIRONMENT: true };
+  const originals = new Map(Object.keys(replacements).map(key => [key, Object.getOwnPropertyDescriptor(globalThis,key)]));
+  Object.entries(replacements).forEach(([key,value]) => Object.defineProperty(globalThis,key,{ configurable:true,writable:true,value }));
+  const root = createRoot(document.getElementById('root')!);
+  const selection = { model: 'openai/gpt-6-sol', thinking: 'medium' };
+  const labels = () => [...document.querySelectorAll('.app-model-pill-label')].map(item => item.textContent);
+  try {
+    await act(async () => root.render(<ModelEffortPicker selection={selection} providerOptions={[]} modelOptions={models} onApply={() => undefined} />));
+    assert.deepEqual(labels(), ['--','--']);
+    assert.ok(document.querySelector('[aria-label="Select model, no model available"]'));
+    await act(async () => root.render(<ModelEffortPicker selection={selection} providerOptions={[{ ...providers[0], disabled: true }]}
+      modelOptions={models} onApply={() => undefined} />));
+    assert.deepEqual(labels(), ['--','--'], 'a disabled account is not a connected provider');
+    await act(async () => root.render(<ModelEffortPicker selection={{ ...selection, authProvider: 'openai', authChoice: 'profile:work' }}
+      providerOptions={providers} modelOptions={models} onApply={() => undefined} />));
+    assert.deepEqual(labels(), ['6 Sol','Medium']);
+  } finally {
+    await act(async () => root.unmount()); dom.window.close();
+    originals.forEach((descriptor,key)=>{ if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key); });
+  }
+});
+
 test('the route label is plain text: short model name, then effort, with full names for assistive tech', async () => {
   const h = await harness();
   try {
@@ -96,6 +128,16 @@ test('model picks apply immediately; shared account picks wait for confirmation 
   } finally { await h.cleanup(); }
 });
 
+test('in your own agent chat the account prompt does not call the account shared', async () => {
+  const h = await harness({ ownAgentChat: true });
+  try {
+    await h.click('[aria-label^="Select model,"]'); await h.click('.app-model-picker-account'); await h.text('Personal');
+    assert.equal(document.querySelector('[role=dialog]')?.getAttribute('aria-label'),'Change account');
+    assert.match(document.querySelector('.app-model-picker strong')?.textContent ?? '', /^Change account\?$/);
+    assert.doesNotMatch(document.body.textContent ?? '', /shared/i);
+  } finally { await h.cleanup(); }
+});
+
 test('cross-provider picks select an account and keep the requested model through confirmation', async () => {
   const h=await harness();
   try {
@@ -116,6 +158,18 @@ test('removed accounts are explicit and recovery never silently switches provide
     assert.ok(!document.querySelector('[role=dialog]')?.textContent?.includes('Claude team'));
     await h.text('Personal'); assert.equal(h.saves.length,0); await h.text('Change account');
     assert.equal(h.saves[0].providerOption?.value,'openai::profile:personal');
+  } finally { await h.cleanup(); }
+});
+
+test('the account row lists every connected account and another provider opens its first model', async () => {
+  const h=await harness();
+  try {
+    await h.click('[aria-label^="Select model,"]'); await h.click('.app-model-picker-account');
+    const text=document.querySelector('[role=dialog]')?.textContent ?? '';
+    for (const label of ['Work','Personal','Claude team']) assert.ok(text.includes(label), label);
+    await h.text('Claude team'); assert.equal(h.saves.length,0); await h.text('Change account');
+    assert.equal(h.saves[0].providerOption?.value,'anthropic::profile:team');
+    assert.equal(h.saves[0].model,'anthropic/claude-fable-5-1');
   } finally { await h.cleanup(); }
 });
 
@@ -149,7 +203,7 @@ test('failed saves keep the old route and a retryable error', async () => {
     await h.click('[aria-label^="Select model,"]'); await h.text('GPT-6 Sol');
     assert.ok(document.querySelector('[role=alert]')?.textContent?.includes('Route could not be saved'));
     assert.ok(document.querySelector('[aria-label="Select model, current GPT-6 Astra"]'));
-    h.allowSave(); await h.text('Retry');
+    h.allowSave(); await h.text('Try again');
     assert.ok(document.querySelector('[aria-label="Select model, current GPT-6 Sol"]'));
     assert.equal(document.querySelector('[role=dialog]'),null);
   } finally { await h.cleanup(); }

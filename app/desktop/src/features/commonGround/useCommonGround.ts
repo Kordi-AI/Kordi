@@ -2,14 +2,19 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { cloudApiBaseUrl } from '@/features/cloud/cloudApiEnvironment';
 import { CLOUD_SESSION_CHANGED_EVENT, CLOUD_SESSION_SIGNED_OUT_EVENT } from '@/features/cloud/session';
+import { subscribeCardHints } from './cardHints';
 import { createCommonGroundClient } from './client';
+import { subscribeGalleryHints } from './galleryHints';
 import { COMMON_GROUND_PAIR_LINK_EVENT, takePendingPairLink } from './pairLink';
 import { localProfileMemory } from './profiles';
+import { subscribeRoomHints } from './roomHints';
 import { CommonGroundStore } from './store';
+import { requestCardRefresh } from './storeAutoRebuild';
+import { receiveGalleryHints } from './storeGallery';
+import { clearRoomHints, receiveRoomHints } from './storeHints';
 import { redeemPairLink } from './storePairing';
-import { syncOnVisible } from './syncOnVisible';
+import { startCommonGroundPolling } from './polling';
 
-const IDLE_CHECK_MS = 1_000;
 const stores = new Map<string, CommonGroundStore>();
 let listening = false;
 
@@ -33,26 +38,31 @@ export function commonGroundStoreFor(accountId: string, profiles = false): Commo
   return store;
 }
 
-/** Store state, with polling while mounted and the window is visible, and a refetch when it becomes visible again. */
+/**
+ * Store state, with polling while mounted and the window is visible, a refetch when it becomes
+ * visible again, a refetch of the cards when a card build lands (`common_ground.card.updated`),
+ * a refresh of the open room's Results, match page or Rooms list when a room or match changes
+ * (`common_ground.room.updated`, `common_ground.matches.updated`), and of a room's Gallery and
+ * its open item when someone shares or comments (`common_ground.gallery.updated`).
+ */
 export function useCommonGround(store: CommonGroundStore) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const loop = async () => {
-      let next: number | null = null;
-      if (!document.hidden) next = await store.poll();
-      if (!stopped) timer = setTimeout(loop, next ?? IDLE_CHECK_MS);
-    };
     if (!store.getSnapshot().loaded) void store.loadHome();
     else if (store.top().name === 'home') void store.loadRooms();
     if (store.top().name !== 'home') void store.loadScreen();
-    timer = setTimeout(loop, IDLE_CHECK_MS);
-    const stopSync = syncOnVisible(() => store.syncFromServer(), window, document);
+    const stopHints = subscribeCardHints(() => { void requestCardRefresh(store); });
+    const stopRoomHints = subscribeRoomHints((hints) => { void receiveRoomHints(store, hints, () => document.hidden); });
+    const stopGalleryHints = subscribeGalleryHints((hints) => { void receiveGalleryHints(store, hints); });
+    const stopPolling = startCommonGroundPolling(() => store.poll(), {
+      win: window, doc: document, schedule: setTimeout, cancel: clearTimeout,
+    });
     return () => {
-      stopped = true;
-      clearTimeout(timer);
-      stopSync();
+      stopHints();
+      stopRoomHints();
+      stopGalleryHints();
+      clearRoomHints(store);
+      stopPolling();
     };
   }, [store]);
   return state;

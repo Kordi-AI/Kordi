@@ -13,6 +13,10 @@ struct CloudWireSnapshot: Codable {
     var sessionPinsByID: [String: CloudSessionPin]? = nil
     var visibility: CloudSessionVisibility? = nil
     var messageProjectionVersion: Int? = nil
+    /// The last personal-agent list, so the section fills before the first refresh.
+    var personalAgents: [CloudPersonalAgent]? = nil
+    /// Sessions of closed groups and channels, so they stay read-only offline.
+    var closedSessionIds: [String]? = nil
 }
 
 enum CloudSyncRecoveryPolicy {
@@ -63,7 +67,9 @@ actor CloudWireCache {
         messagesByPeer: [String: [CloudMessageDTO]],
         sessionForksById: [String: CloudSessionForkSummary]? = nil,
         visibility: CloudSessionVisibility? = nil,
-        sessionPinsByID: [String: CloudSessionPin]? = nil
+        sessionPinsByID: [String: CloudSessionPin]? = nil,
+        personalAgents: [CloudPersonalAgent]? = nil,
+        closedSessionIds: [String]? = nil
     ) {
         guard let directory, let url = snapshotURL(accountId: accountId) else { return }
         do {
@@ -77,7 +83,9 @@ actor CloudWireCache {
                 savedAt: Date(),
                 sessionPinsByID: sessionPinsByID,
                 visibility: visibility,
-                messageProjectionVersion: CloudWireSnapshot.currentMessageProjectionVersion
+                messageProjectionVersion: CloudWireSnapshot.currentMessageProjectionVersion,
+                personalAgents: personalAgents,
+                closedSessionIds: closedSessionIds
             )
             try encoder.encode(snapshot).write(to: url, options: .atomic)
         } catch {
@@ -91,12 +99,23 @@ actor CloudWireCache {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// Removes every account's snapshot.
+    func clearAll() {
+        guard let directory,
+              let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for file in files where file.lastPathComponent.hasPrefix(Self.snapshotPrefix) && file.pathExtension == "json" {
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private static let snapshotPrefix = "messages-"
+
     private func snapshotURL(accountId: String) -> URL? {
         let safeAccountId = accountId.unicodeScalars.map { scalar in
             CharacterSet.alphanumerics.contains(scalar) || scalar == "_" || scalar == "-"
                 ? String(scalar)
                 : "_"
         }.joined()
-        return directory?.appendingPathComponent("messages-\(safeAccountId).json")
+        return directory?.appendingPathComponent("\(Self.snapshotPrefix)\(safeAccountId).json")
     }
 }

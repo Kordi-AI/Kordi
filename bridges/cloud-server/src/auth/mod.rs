@@ -4,7 +4,10 @@
 
 mod account_email;
 pub mod accounts;
+pub mod admission;
+pub mod app_sign_in;
 pub mod devices;
+pub(crate) mod identity_email;
 pub mod legacy_signup;
 pub(crate) mod oauth;
 pub mod password;
@@ -13,5 +16,8 @@ pub mod routes;
 mod rows;
 pub mod session;
 pub mod session_activity;
+pub(crate) mod session_cache;
+pub(crate) mod session_metrics;
+pub(crate) mod session_signals;
 pub mod signup_email;
 pub mod subsessions;

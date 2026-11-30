@@ -7,7 +7,7 @@ import React, { act } from 'react';
 import ts from 'typescript';
 
 import type { CloudProviderAuthSnapshot } from '../src/features/cloud/cloudAgentRuntimeTypes';
-import { SIGN_IN_UNAVAILABLE_MESSAGE } from '../src/features/cloud/ompAvailability';
+import { OmpUnavailableError, SIGN_IN_UNAVAILABLE_MESSAGE } from '../src/features/cloud/ompAvailability';
 import { providerLoginErrorFromResponse, type ProviderLoginClient } from '../src/features/cloud/providerLogin';
 import { AuthCustomApiSetup } from '../src/kordi-app/auth/AuthCustomApiSetup';
 import { AuthLoginPage } from '../src/kordi-app/auth/AuthLoginPage';
@@ -145,6 +145,37 @@ test('the provider page on a server without hosted sign-in keeps saved accounts 
     assert.match(host.textContent ?? '', /Work/, 'the saved account still shows');
     assert.match(host.textContent ?? '', /Add account/);
     assert.equal(button(host, 'Run test').disabled, true);
+    assertNoNotice(host);
+  });
+});
+
+test('a refused route test disables hosted actions and keeps the saved account visible', async () => {
+  function ProviderPage() {
+    const [unavailable, setUnavailable] = React.useState(false);
+    return (
+      <AuthProviderDetail
+        provider={provider('groq')}
+        rawProviders={[]}
+        error={null}
+        onOpenLogin={() => undefined}
+        onSelectAuthChoice={() => undefined}
+        onRemoveAuthProfile={() => undefined}
+        onLogoutProvider={() => undefined}
+        onRefreshAuth={() => undefined}
+        onTestRoute={async () => { throw new OmpUnavailableError(); }}
+        ompUnavailable={unavailable}
+        onOmpUnavailable={() => setUnavailable(true)}
+      />
+    );
+  }
+  await withJsdomRoot(async (mount) => {
+    const host = await mount(<ProviderPage />);
+    const run = button(host, 'Run test');
+    assert.equal(run.disabled, false);
+    await act(async () => { run.click(); });
+    assert.equal(run.disabled, true);
+    assert.deepEqual(Array.from(host.querySelectorAll('[role="alert"]'), (item) => item.textContent), [SIGN_IN_UNAVAILABLE_MESSAGE]);
+    assert.match(host.textContent ?? '', /Work/);
     assertNoNotice(host);
   });
 });

@@ -1,3 +1,4 @@
+import type { BrowserGroupHistoryActions } from '@/features/cloud/useBrowserGroupHistory';
 import type { PinActivity } from '@/pages/chatsPage.pinActivity';
 import type {
   ComponentProps,
@@ -96,11 +97,14 @@ export type ChatsPageSession = {
   setDesktopSessionRenameDraft: Dispatch<SetStateAction<string>>;
   onRenameDesktopSession: (baselineName: string) => Promise<void>;
   onRenameChatSession: (sessionId: string, title: string) => Promise<void>;
+  /** Delete chat; on a closed group it leaves the group. */
+  onDeleteChatSession?: (sessionId: string) => Promise<void>;
 };
 
 export type ChatsPageTranscript = {
   chatTranscriptScrollRef: RefObject<HTMLDivElement | null>;
   canonicalHasOlderBySessionId?: Record<string, boolean>;
+  browserGroupHistory?: BrowserGroupHistoryActions;
   onLoadOlderCanonicalSessionMessages?: (sessionId: string) => Promise<void>;
   onTranscriptScroll: (isAtLatest?: boolean) => void;
   onCompanionReadPresentationChange?: (sessionId: string | null) => void;
@@ -169,7 +173,6 @@ export type ChatsPageRuntime = {
   resolveChatRuntimeRoute?: (sessionId?: string | null) => import('@/lib/desktop').DesktopChatMessageRoute | null;
   composerControlsRef: RefObject<HTMLDivElement | null>;
   activeRuntimeContextStatus?: DesktopChatContextWindowStatus | null;
-  activeRuntimeCacheText?: string | null;
   composerSelection: { mode: string; model: string; thinking: string };
   openComposerSelector: {
     scope: 'chat' | 'project';

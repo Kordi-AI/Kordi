@@ -1,0 +1,68 @@
+/* Organization rows use the dense menu rows; the current one stays marked. */
+.org-menu-row[aria-pressed='true'] {
+  background: var(--app-transient-selected-bg);
+}
+
+/* A rounded square marks an organization; people keep round avatars. */
+.org-menu-mark {
+  display: grid;
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  place-items: center;
+  border: 1px solid var(--app-transient-border);
+  border-radius: 0.3125rem;
+  background: var(--app-transient-icon-bg);
+  color: var(--app-transient-text);
+  font-size: 0.5625rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.org-menu-mark svg {
+  width: 0.625rem;
+  height: 0.625rem;
+  color: var(--app-transient-muted-text);
+}
+
+/* "Find your organization" lines up with the marks without a box of its own. */
+.org-menu-mark-plain {
+  border-color: transparent;
+  background: none;
+}
+
+.org-menu-mark-plain svg {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+/* The organization list replaces the menu contents and slides in from the side. */
+@keyframes org-menu-forward {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes org-menu-back {
+  from { opacity: 0; transform: translate3d(-10px, 0, 0); }
+  to { opacity: 1; transform: none; }
+}
+
+.org-menu-level[data-direction='forward'] {
+  animation: org-menu-forward 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.org-menu-level[data-direction='back'] {
+  animation: org-menu-back 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .org-menu-level {
+    animation: none !important;
+  }
+}
+
+/* Keeps member counts aligned whether or not a row carries the check. */
+.org-menu-check-space {
+  flex-shrink: 0;
+  width: 12px;
+}

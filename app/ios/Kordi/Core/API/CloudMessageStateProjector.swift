@@ -12,6 +12,63 @@ enum CloudReadScope: Equatable {
 }
 
 enum CloudMessageStateProjector {
+    static func groupParticipantAccountIDs(
+        in messagesByPeer: [String: [CloudMessageDTO]]
+    ) -> Set<String> {
+        var result = Set<String>()
+        for messages in messagesByPeer.values {
+            for message in messages {
+                guard !Task.isCancelled else { return [] }
+                guard let envelope = CloudGroupMessageCodec.parse(message.body) else { continue }
+                result.formUnion(envelope.participants.map(\.accountId))
+            }
+        }
+        return result
+    }
+
+    /// Build once per history refresh, rather than decoding every cached group
+    /// envelope again for each session's authoritative page.
+    static func historyMessagesBySession(
+        _ messagesByPeer: [String: [CloudMessageDTO]],
+        sessionIDs: Set<String>
+    ) -> [String: [CloudMessageDTO]] {
+        var result: [String: [CloudMessageDTO]] = [:]
+        for messages in messagesByPeer.values {
+            for message in messages {
+                guard !Task.isCancelled else { return [:] }
+                for sessionID in sessionKeys(for: message).intersection(sessionIDs) {
+                    result[sessionID, default: []].append(message)
+                }
+            }
+        }
+        return result
+    }
+
+    /// A history response may only prune the snapshot it was requested against.
+    /// Preserve newer wire values and messages received while indexing/fetching.
+    static func unchangedHistoryMessageIDs(
+        _ candidates: [CloudMessageDTO],
+        in current: [String: [CloudMessageDTO]]
+    ) -> Set<String> {
+        guard !candidates.isEmpty else { return [] }
+        let originals = Dictionary(candidates.map { ($0.messageId, $0) },
+                                   uniquingKeysWith: { first, _ in first })
+        var unchanged = Set<String>()
+        var changed = Set<String>()
+        for messages in current.values {
+            for message in messages {
+                if let original = originals[message.messageId] {
+                    if original == message {
+                        unchanged.insert(message.messageId)
+                    } else {
+                        changed.insert(message.messageId)
+                    }
+                }
+            }
+        }
+        return unchanged.subtracting(changed)
+    }
+
     static func carriesAgentRuntimeRoute(_ message: CloudMessageDTO) -> Bool {
         if CloudMessageCodec.isAgentModelChange(message) { return true }
         guard let envelope = CloudMessageCodec.directEnvelope(message.body) else { return false }
@@ -53,11 +110,10 @@ enum CloudMessageStateProjector {
         if executionState == .failed { return .failed }
         if executionState == .cancelled { return .cancelled }
         if message.readAt != nil { return .read }
-        // Kordi Cloud accepts and durably records the message before returning
-        // it. macOS therefore presents every successful outgoing write as
-        // delivered even if an older payload omitted deliveredAt.
-        if message.fromAccountId == ownAccountId { return .delivered }
-        return message.deliveredAt != nil ? .delivered : .sent
+        // Kordi Cloud records the message before returning it, so a successful
+        // write is sent (one tick) until someone reads it. There is no
+        // delivered state (#2455).
+        return .sent
     }
 
     static func groupDeliverySummary(
@@ -78,8 +134,10 @@ enum CloudMessageStateProjector {
             }
             return wire.readAt == nil ? [] : wire.toAccountId.nonEmpty.map { [$0] } ?? []
         }.filter { $0 != ownAccountId }).sorted()
+        // A canonical copy carries readAt from the read watermark, which stays
+        // set after the only reader leaves the group.
         return CloudGroupDeliverySummary(
-            state: readers.isEmpty ? .delivered : .read,
+            state: readers.isEmpty && copies.allSatisfy({ $0.readAt == nil }) ? .sent : .read,
             readByAccountIds: readers
         )
     }
@@ -118,6 +176,8 @@ enum CloudMessageStateProjector {
                     messageKind: message.messageKind,
                     voiceMessage: message.voiceMessage,
                     planCard: message.planCard,
+                    facilitatorCard: message.facilitatorCard,
+                    groupJoinRequest: message.groupJoinRequest,
                     conversationId: message.conversationId,
                     conversationSequence: message.conversationSequence,
                     version: message.version,

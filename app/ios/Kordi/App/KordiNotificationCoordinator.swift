@@ -297,12 +297,20 @@ final class KordiNotificationCoordinator: ObservableObject {
         if notification.request.content.categoryIdentifier == "KORDI_CALENDAR" {
             return notification.request.content.userInfo["accountId"] as? String == model?.account?.accountId ? [.banner, .sound] : []
         }
+        if let alert = CommonGroundNearbyAlertPayload(notification.request.content.userInfo) {
+            guard alert.accountID == model?.account?.accountId else { return [] }
+            return soundEnabled ? [.banner, .list, .sound] : [.banner, .list]
+        }
         guard let payload = KordiMessageNotificationPayload(notification.request.content.userInfo) else {
             return [.banner, .sound, .badge]
         }
         guard payload.accountID == model?.account?.accountId else {
             return []
         }
+        // A message push reaches the app only in the foreground or when tapped: the
+        // payload has no content-available flag. Either way, catch up now.
+        model?.catchUpAfterPush()
+        if model?.isMessageNotificationFromBlockedAccount(payload) == true { return [] }
         if model?.isMessageNotificationRead(payload) == true {
             scheduleNotificationCleanup()
             synchronizeBadge()
@@ -322,6 +330,8 @@ final class KordiNotificationCoordinator: ObservableObject {
     }
 
     func handleNotificationResponse(_ notification: UNNotification) {
+        if let payload = KordiMessageNotificationPayload(notification.request.content.userInfo),
+           payload.accountID == model?.account?.accountId { model?.catchUpAfterPush() }
         pendingNotificationPayload = notification.request.content.userInfo
         routePendingNotificationIfPossible()
     }
@@ -342,6 +352,13 @@ final class KordiNotificationCoordinator: ObservableObject {
     func consumeCalendarRoute() { pendingCalendarEventID = nil }
 
     private func routePendingNotificationIfPossible() {
+        // A Nearby alert opens Grounding, then the nearby person.
+        if let payload = pendingNotificationPayload, let alert = CommonGroundNearbyAlertPayload(payload),
+           alert.accountID == model?.account?.accountId {
+            pendingNotificationPayload = nil
+            CommonGroundNearbyAlertInbox.shared.accountId = alert.otherAccountID
+            return
+        }
         if let payload = pendingNotificationPayload,
            let eventID = payload["calendarEventId"] as? String,
            payload["accountId"] as? String == model?.account?.accountId {

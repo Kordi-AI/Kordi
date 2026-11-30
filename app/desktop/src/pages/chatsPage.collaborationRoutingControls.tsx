@@ -15,7 +15,7 @@ import type { DesktopCollaborationAgentRouting } from '@/kordi-app/types';
 import { cn } from '@/lib/utils';
 import {
   authChoiceFromProviderOption,
-  firstModelForProvider,
+  defaultModelForProvider,
 } from '@/pages/chatsPage.model';
 import type { ChatsPageRuntime } from '@/pages/chatsPage.types';
 
@@ -39,6 +39,8 @@ type CollaborationRoutingControlsProps = {
     openSelector: ComposerSelector;
     agentSelectorOpen: boolean;
     compact: boolean;
+    /** False in your own agent chat, where an account change affects only you. */
+    sharedRoute?: boolean;
   };
   onSignIn?: () => void;
   options: {
@@ -66,7 +68,7 @@ export function CollaborationRoutingControls({
   actions,
 }: CollaborationRoutingControlsProps) {
   const { agents, selectedAgent, selection, visibility } = model;
-  const { openSelector, agentSelectorOpen, compact } = menu;
+  const { openSelector, agentSelectorOpen, compact, sharedRoute } = menu;
   const { authLabel, authOptions, providerOptions, modelOptions } = options;
 
   return (
@@ -118,6 +120,7 @@ export function CollaborationRoutingControls({
       <ComposerModelControls
         scope="chat"
         confirmAccountChanges
+        sharedRoute={sharedRoute}
         selection={selection}
         openSelector={openSelector}
         onToggleSelector={actions.toggleSelector}
@@ -167,7 +170,7 @@ export function CollaborationRoutingControls({
           });
         }}
         onSelectProviderChoice={(_scope, option) => {
-          const nextModel = firstModelForProvider(option.providerId, modelOptions);
+          const nextModel = defaultModelForProvider(option.providerId, modelOptions);
           if (!nextModel) return;
           return actions.onUpdate({
             defaultModel: nextModel,

@@ -16,6 +16,8 @@ impl HostTool for Probe {
 
 fn run_fixture() -> CloudAgentRun {
     CloudAgentRun {
+        agent_communication: false,
+        plan_cards: false,
         turn_identity: None,
         history_messages: vec![],
         subsession_id: None,
@@ -39,7 +41,7 @@ fn run_fixture() -> CloudAgentRun {
 fn sandbox_free_jobs_keep_exact_tool_catalog_and_route() {
     let run = run_fixture();
     let auth = auth_fixture("https://example.com/v1".into());
-    for tools in [crate::pip::tools(), crate::digest::tools()] {
+    for tools in [crate::system_agent::tools(), crate::digest::tools()] {
         let expected = tools
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap())
@@ -52,6 +54,8 @@ fn sandbox_free_jobs_keep_exact_tool_catalog_and_route() {
             resume: false,
             tools: tools.clone(),
             timeout_ms: 20_000,
+            model_step_limit: None,
+            tool_call_limit: None,
         }
         .request()
         .unwrap();
@@ -81,15 +85,19 @@ fn auth_fixture(base_url: String) -> OpenAiProviderConfig {
         thinking: "default".into(),
         api_mode: OpenAiApiMode::ChatCompletions,
         account_id: None,
+        verbatim_model: false,
+        max_output_tokens: None,
+        headers: Default::default(),
+        retry: Default::default(),
     }
 }
 
 /// Uses the actual packaged worker, synthetic SSE, and no external account.
 #[tokio::test]
 #[ignore = "requires KORDI_OMP_WORKER_ENTRY pointing to the compiled worker"]
-async fn packaged_worker_runs_scoped_pip_and_digest_tools() {
+async fn packaged_worker_runs_scoped_system_agent_and_digest_tools() {
     let worker = worker_command().unwrap();
-    for tools in [crate::pip::tools(), crate::digest::tools()] {
+    for tools in [crate::system_agent::tools(), crate::digest::tools()] {
         let tool_name = tools[0]["function"]["name"].as_str().unwrap().to_string();
         let catalog = tools
             .iter()
@@ -138,7 +146,10 @@ async fn packaged_worker_runs_scoped_pip_and_digest_tools() {
                     json!({"id":"fixture","choices":[{"index":0,"delta":delta,"finish_reason":null}]}),
                     json!({"id":"fixture","choices":[{"index":0,"delta":{},"finish_reason":if step == 0 {"tool_calls"} else {"stop"}}]})
                 );
-                let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
                 stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
@@ -161,6 +172,8 @@ async fn packaged_worker_runs_scoped_pip_and_digest_tools() {
                 resume: false,
                 tools,
                 timeout_ms: 20_000,
+                model_step_limit: None,
+                tool_call_limit: None,
             },
             &host,
             &events,

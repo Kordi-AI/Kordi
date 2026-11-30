@@ -1,23 +1,30 @@
 // Common ground state for one signed-in account: the screen stack, the
 // owner's card, rooms, results and matches. Polling is driven by `poll()`,
 // which refreshes whatever the top screen is waiting on and returns the delay
-// before the next refresh, or null when nothing is pending.
+// before the next refresh, or null when nothing is pending; room and match
+// hints from the sync stream refresh the open screen sooner (`storeHints`).
 
-import { CommonGroundError, commonGroundErrorCode, commonGroundErrorMessage, isRouteMissing, type CommonGroundClient } from './client';
+import { BUILD_NOT_STARTED, buildFailureMessage, emptySourcesMessage } from './buildRequest';
+import { CommonGroundError, commonGroundErrorCode, commonGroundErrorMessage, isRouteMissing, isTransientFailure, type CommonGroundClient } from './client';
 import type { CgProfileMemory } from './profiles';
+import { BUILD_CHECK_MS, startedBuild } from './storeBuild';
+import * as autoOps from './storeAutoRebuild';
+import * as groupInviteOps from './storeGroupInvites';
+import * as hintOps from './storeHints';
+import * as joinRequestOps from './storeJoinRequests';
 import * as pairOps from './storePairing';
 import * as profileOps from './storeProfiles';
 import * as roomOps from './storeRooms';
+import { pollTop, reconcileRooms, refreshScreen } from './storeRefresh';
 import type {
-  CgBuildRequest, CgCardLook, CgCreateRoomInput, CgJoinInput, CgMatch, CgMeetInput, CgOwnerView, CgPersonCard, CgProfile, CgProfileInput, CgProfilePatch, CgRecentEntry,
-  CgRelationship, CgResults, CgRoom, CgRoomSummary, CgTopicLists,
+  CgBuildRequest, CgCardLook, CgCreateRoomInput, CgInviteGroup, CgJoinInput, CgMatch, CgMeetInput, CgOwnerView, CgPerson, CgPersonCard, CgPersonGroups, CgProfile, CgProfileInput, CgProfilePatch, CgRecentEntry,
+  CgGalleryScreen, CgGalleryState, CgNearbyScreen, CgRelationship, CgResults, CgRoom, CgRoomSummary, CgTopicLists,
 } from './types';
 
 export type CgScreen =
   | { name: 'home' }
   | { name: 'build'; memory?: boolean }
-  | { name: 'card' }
-  | { name: 'lobby'; code: string }
+  | { name: 'card' } | CgNearbyScreen | CgGalleryScreen
   | { name: 'results'; code: string }
   | { name: 'match'; accountId: string; profileId?: string }
   | { name: 'person'; accountId: string; profileId?: string };
@@ -28,7 +35,7 @@ export function personKey(accountId: string, profileId?: string | null): string 
 }
 
 /** Routes the server may not have yet; a 404 without an error code turns one off. */
-export type CgSupport = { contact: boolean; chat: boolean; meet: boolean; group: boolean; invitations: boolean; rooms: boolean };
+export type CgSupport = { contact: boolean; chat: boolean; meet: boolean; group: boolean; invitations: boolean; rooms: boolean; groupInvite: boolean; gallery: boolean };
 
 export type CgState = {
   stack: CgScreen[];
@@ -43,6 +50,10 @@ export type CgState = {
   people: Record<string, CgPersonCard>;
   /** Local relationship updates after an action, by account. */
   relationships: Record<string, CgRelationship>;
+  /** The person-page group picker by account; null when they cannot be invited. */
+  inviteGroups: Record<string, CgPersonGroups | null>;
+  /** Room galleries, my share candidates, the open item and each room's tab (`storeGallery`). */
+  gallery: CgGalleryState;
   support: CgSupport;
   /** One line for the current screen. */
   notice: string | null;
@@ -54,11 +65,18 @@ export type CgState = {
   profileId: string | null;
 };
 
-export type CommonGroundStoreOptions = { profiles?: boolean; memory?: CgProfileMemory };
+export type CommonGroundStoreOptions = {
+  profiles?: boolean;
+  memory?: CgProfileMemory;
+  /** The wait between checks of whether a build started after its request got no answer. */
+  buildCheckMs?: number;
+};
 
-export const LOBBY_POLL_MS = 2_000;
 export const MATCH_POLL_MS = 3_000;
+/** The matching poll delay once room and match hints arrive and polling is the fallback. */
+export const MATCH_FALLBACK_POLL_MS = 20_000;
 export const BUILD_POLL_MS = 3_000;
+export { BUILD_CHECK_MS, BUILD_START_CHECKS } from './storeBuild';
 /** The shortest gap between two refreshes from other devices. */
 export const SYNC_INTERVAL_MS = 30_000;
 
@@ -73,7 +91,9 @@ const initialState = (profilesOn = false): CgState => ({
   matches: {},
   people: {},
   relationships: {},
-  support: { contact: true, chat: true, meet: true, group: true, invitations: true, rooms: true },
+  inviteGroups: {},
+  gallery: { lists: {}, candidates: {}, items: {}, tabs: {} },
+  support: { contact: true, chat: true, meet: true, group: true, invitations: true, rooms: true, groupInvite: true, gallery: true },
   notice: null,
   busy: null,
   profilesOn,
@@ -99,20 +119,23 @@ export function roomClosed(state: CgState, code: string): boolean {
 }
 
 const BUILD_ERRORS: Record<string, string> = {
-  common_ground_no_sources: 'Turn on a source first.',
   common_ground_build_in_progress: 'Your card is already being built.',
 };
 
 export class CommonGroundStore {
   private state: CgState;
   private listeners = new Set<() => void>();
-  private disposed = false;
-  private lastSync = 0;
+  private closed = false;
+  /** True after `dispose()`: background refreshes stop. */
+  get disposed(): boolean { return this.closed; }
+  private lastSync = Date.now();
   readonly memory: CgProfileMemory;
+  private readonly buildCheckMs: number;
 
   constructor(readonly client: CommonGroundClient, options: CommonGroundStoreOptions = {}) {
     this.state = initialState(Boolean(options.profiles));
     this.memory = options.memory ?? NO_MEMORY;
+    this.buildCheckMs = options.buildCheckMs ?? BUILD_CHECK_MS;
   }
 
   getSnapshot = () => this.state;
@@ -122,13 +145,13 @@ export class CommonGroundStore {
   };
 
   set(patch: Partial<CgState>) {
-    if (this.disposed) return;
+    if (this.closed) return;
     this.state = { ...this.state, ...patch };
     this.listeners.forEach((listener) => listener());
   }
 
   dispose() {
-    this.disposed = true;
+    this.closed = true;
     this.listeners.clear();
   }
 
@@ -156,55 +179,28 @@ export class CommonGroundStore {
 
   // Navigation
 
-  open(screen: CgScreen) {
-    this.set({ stack: [...this.state.stack, screen], notice: null });
+  open(screen: CgScreen, replaceTop = false) {
+    this.set({ stack: [...(replaceTop ? this.state.stack.slice(0, -1) : this.state.stack), screen], notice: null });
     void this.loadScreen(screen);
   }
 
   replace(screen: CgScreen) {
-    this.set({ stack: [...this.state.stack.slice(0, -1), screen], notice: null });
-    void this.loadScreen(screen);
+    this.open(screen, true);
   }
 
   back() {
     if (this.state.stack.length <= 1) return;
     this.set({ stack: this.state.stack.slice(0, -1), notice: null });
-    if (this.top().name === 'home') void this.loadRooms();
+    // A match opened on the way (Pair, a room, Nearby) belongs in Recent by now.
+    if (this.top().name === 'home') void this.loadActivity();
   }
 
-  home() {
+  home({ reload = true }: { reload?: boolean } = {}) {
     this.set({ stack: [{ name: 'home' }], notice: null });
-    void this.loadHome();
+    void (reload ? this.loadHome() : this.loadRooms());
   }
 
-  async loadScreen(screen: CgScreen = this.top()): Promise<void> {
-    try {
-      switch (screen.name) {
-        case 'home': return await this.loadHome();
-        case 'lobby': return this.set({ rooms: { ...this.state.rooms, [screen.code]: await this.client.room(screen.code) } });
-        case 'results': {
-          const room = this.client.room(screen.code).catch(() => null);
-          const results = await this.client.results(screen.code);
-          const loaded = await room;
-          return this.set({
-            results: { ...this.state.results, [screen.code]: results },
-            rooms: loaded ? { ...this.state.rooms, [screen.code]: loaded } : this.state.rooms,
-          });
-        }
-        case 'match': {
-          const match = await this.client.match(screen.accountId, screen.profileId);
-          return this.set({ matches: { ...this.state.matches, [personKey(screen.accountId, screen.profileId)]: match } });
-        }
-        case 'person': {
-          const view = await this.client.person(screen.accountId, screen.profileId);
-          return this.set({ people: { ...this.state.people, [personKey(screen.accountId, screen.profileId)]: view } });
-        }
-        default: return undefined;
-      }
-    } catch (error) {
-      this.set({ notice: commonGroundErrorMessage(error) });
-    }
-  }
+  loadScreen = (screen: CgScreen = this.top()) => refreshScreen(this, screen).then(() => undefined);
 
   async loadHome(): Promise<void> {
     this.lastSync = Date.now();
@@ -217,8 +213,7 @@ export class CommonGroundStore {
       const owner = this.state.profileId === expected ? await early : await this.client.card(this.state.profileId);
       this.set({ owner, loaded: true });
       if (!hasAnyCard(this.state)) return;
-      const [recent] = await Promise.all([this.client.recent().catch(() => ({ people: this.state.recent })), this.loadRooms()]);
-      this.set({ recent: recent.people });
+      await this.loadActivity();
     } catch (error) {
       this.set({ loaded: true, notice: commonGroundErrorMessage(error) });
     }
@@ -234,85 +229,81 @@ export class CommonGroundStore {
     this.lastSync = now;
     try {
       await profileOps.loadProfiles(this);
-      const profileId = this.state.profileId;
+      const { profileId, owner: before } = this.state;
       const owner = await this.client.card(profileId);
-      if (this.state.profileId === profileId && !this.state.busy) this.applyOwner(owner);
+      autoOps.landFetchedOwner(this, profileId, before, owner);
+      await this.loadActivity();
+      if (this.top().name !== 'home') await hintOps.refreshShared(this, this.top());
       return true;
     } catch {
       return false;
     }
   }
 
+  private loadActivity() {
+    return Promise.all([this.loadRooms(), this.loadRecent()]);
+  }
+
+  /** Refreshes Recent; a failed request keeps the list shown. */
+  loadRecent(): Promise<void> {
+    return this.client.recent().then(({ people }) => this.set({ recent: people })).catch(() => undefined);
+  }
+
   /** Refreshes the Rooms list; an older server without the route hides it. */
   async loadRooms(): Promise<void> {
     if (!this.state.support.rooms) return;
     try {
-      this.set({ roomList: await this.client.rooms() });
+      reconcileRooms(this, await this.client.rooms());
     } catch (error) {
       if (isRouteMissing(error)) this.set({ support: { ...this.state.support, rooms: false }, roomList: [] });
     }
   }
 
-  /** Refreshes what the top screen waits on; returns the next delay or null. */
-  async poll(): Promise<number | null> {
-    const screen = this.top();
-    try {
-      if (this.state.owner?.build.status === 'building') {
-        const owner = await this.client.card(this.state.profileId);
-        this.applyOwner(owner);
-        return owner.build.status === 'building' ? BUILD_POLL_MS : null;
-      }
-      if (screen.name === 'lobby') {
-        const room = await this.client.room(screen.code);
-        this.set({ rooms: { ...this.state.rooms, [screen.code]: room } });
-        return LOBBY_POLL_MS;
-      }
-      if (screen.name === 'results' && this.state.results[screen.code]?.status === 'matching' && !roomClosed(this.state, screen.code)) {
-        const results = await this.client.results(screen.code);
-        this.set({ results: { ...this.state.results, [screen.code]: results } });
-        return results.status === 'matching' ? MATCH_POLL_MS : null;
-      }
-      const key = screen.name === 'match' ? personKey(screen.accountId, screen.profileId) : '';
-      if (screen.name === 'match' && this.state.matches[key]?.status === 'matching') {
-        const match = await this.client.match(screen.accountId, screen.profileId);
-        this.set({ matches: { ...this.state.matches, [key]: match } });
-        return match.status === 'matching' ? MATCH_POLL_MS : null;
-      }
-    } catch (error) {
-      if (commonGroundErrorCode(error) === 'common_ground_room_not_found' && screen.name === 'lobby') {
-        this.home();
-        this.set({ notice: 'Room not found.' });
-        return null;
-      }
-      return screen.name === 'lobby' ? LOBBY_POLL_MS : MATCH_POLL_MS;
-    }
-    return null;
-  }
+  /** Refreshes what the top screen waits on; returns the next delay or null (`storeRefresh`). */
+  poll = () => pollTop(this);
 
-  private applyOwner(owner: CgOwnerView) {
+  applyOwner(owner: CgOwnerView) {
     const wasBuilding = this.state.owner?.build.status === 'building';
-    this.set({ owner, loaded: true });
+    this.set({ owner, loaded: true, ...(this.state.owner?.sharing && !owner.sharing ? { matches: {}, people: {}, results: {}, recent: [] } : {}) });
     if (!wasBuilding || owner.build.status === 'building') return;
     if (this.state.profilesOn) void profileOps.loadProfiles(this).catch(() => undefined);
     if (owner.build.status === 'failed') {
-      this.set({ notice: 'Could not build your card. Try again.' });
+      this.set({ notice: buildFailureMessage(owner.build.errorCode, owner.build.unreadLinks?.length) });
     } else if (owner.card && this.top().name === 'build') {
       this.home();
+    } else if (owner.card && this.top().name === 'home') {
+      // Built in place on Home: the rooms and recent people it skipped while empty.
+      void this.loadActivity();
     }
   }
 
   // Card
 
   async build(request: CgBuildRequest): Promise<void> {
+    const profileId = this.state.profileId;
     await this.run('build', async () => {
       try {
-        this.applyOwner(await this.client.build(request, this.state.profileId));
+        this.applyOwner(await this.client.build(request, profileId));
       } catch (error) {
         const code = commonGroundErrorCode(error);
+        if (code === 'common_ground_no_sources') throw new CommonGroundError(emptySourcesMessage(request), 409, code);
+        // No answer is not "never started": a slow server may have started the build, and a
+        // build already running (from an earlier attempt) is followed rather than reported.
+        const unknown = isTransientFailure(error);
+        if ((unknown || code === 'common_ground_build_in_progress') && await this.followStartedBuild(profileId)) return;
         if (code && BUILD_ERRORS[code]) throw new CommonGroundError(BUILD_ERRORS[code], 409, code);
+        if (unknown) throw new CommonGroundError(BUILD_NOT_STARTED, 0, code);
         throw error;
       }
     });
+  }
+
+  /** True once the card shows the build running; it then polls as usual. */
+  private async followStartedBuild(profileId: string | null): Promise<boolean> {
+    const current = () => !this.closed && this.state.profileId === profileId;
+    const owner = await startedBuild(this.client, profileId, current, this.buildCheckMs);
+    if (owner) this.applyOwner(owner);
+    return Boolean(owner);
   }
 
   async saveTopics(lists: CgTopicLists): Promise<void> {
@@ -333,8 +324,9 @@ export class CommonGroundStore {
 
   async setSharing(sharing: boolean): Promise<void> {
     const saved = await this.run('sharing', () => this.client.setSharing(sharing, this.state.profileId));
-    if (saved) this.set({ owner: saved });
+    if (saved) this.applyOwner(saved);
   }
+  setAutoRebuild = (on: boolean) => autoOps.setAutoRebuild(this, on);
 
   async deleteCard(): Promise<boolean> {
     const view = await this.run('delete', () => this.client.deleteCard(this.state.profileId));
@@ -361,8 +353,11 @@ export class CommonGroundStore {
     try {
       this.set({ busy: 'join', notice: null });
       const room = await this.client.joinRoom(code, input);
-      this.set({ rooms: { ...this.state.rooms, [code]: room }, stack: [...this.state.stack, { name: 'lobby', code }] });
-      void this.loadRooms();
+      // Joining opens the room; asking for its results starts matching.
+      const screen: CgScreen = { name: 'results', code };
+      this.set({ busy: null, rooms: { ...this.state.rooms, [code]: room }, stack: [...this.state.stack, screen] });
+      // Results load after the rooms list, which would otherwise land over them.
+      void this.loadRooms().finally(() => { if (this.top() === screen) void this.loadScreen(screen); });
       return true;
     } catch (error) {
       const code = commonGroundErrorCode(error);
@@ -382,13 +377,6 @@ export class CommonGroundStore {
     this.home();
   }
 
-  async findCommonGround(code: string): Promise<void> {
-    const results = await this.run('find', () => this.client.results(code));
-    if (!results) return;
-    this.set({ results: { ...this.state.results, [code]: results } });
-    this.set({ stack: [...this.state.stack.slice(0, -1), { name: 'results', code }] });
-  }
-
   /** The room behind four typed digits, before joining it. */
   lookUpCode = (code: string) => roomOps.lookUpCode(this, code);
   /** Opens a meetup on a new code, sharing the given profile. */
@@ -406,11 +394,7 @@ export class CommonGroundStore {
     try {
       this.set({ busy: 'group', notice: null });
       const created = await this.client.createGroup(code, name, memberIds, topic);
-      const results = this.state.results[code];
-      if (results) {
-        const groups = [...(results.groups ?? []), { ...created.group, topic: created.group.topic ?? topic ?? null, joined: true }];
-        this.set({ results: { ...this.state.results, [code]: { ...results, groups } } });
-      }
+      roomOps.rememberJoinedGroup(this, code, { ...created.group, topic: created.group.topic ?? topic ?? null });
       return created;
     } catch (error) {
       if (!this.unsupported(error, 'group')) this.set({ notice: commonGroundErrorMessage(error) });
@@ -420,16 +404,17 @@ export class CommonGroundStore {
     }
   }
 
+  /** Room member outside a group: ask to join it, or cancel the request. */
+  askToJoin = (code: string, groupSpaceId: string) => joinRequestOps.askToJoin(this, code, groupSpaceId);
+  cancelJoinRequest = (code: string, requestId: string) => joinRequestOps.cancelJoinRequest(this, code, requestId);
+  /** Group owner or admin: approve or decline a pending request. */
+  decideJoinRequest = (code: string, requestId: string, action: 'approve' | 'decline') =>
+    joinRequestOps.decideJoinRequest(this, code, requestId, action);
+
   async joinInvitation(code: string, ref: string): Promise<string | null> {
     try {
       const joined = await this.client.joinInvitation(code, ref);
-      const results = this.state.results[code];
-      if (results) {
-        const invitations = (results.invitations ?? []).filter((item) => item.invitationRef !== ref);
-        const groups = [...(results.groups ?? []).filter((group) => group.groupSpaceId !== joined.groupSpaceId),
-          { groupSpaceId: joined.groupSpaceId, conversationId: joined.conversationId, name: joined.name, memberCount: 0, joined: true }];
-        this.set({ results: { ...this.state.results, [code]: { ...results, invitations, groups } } });
-      }
+      roomOps.rememberJoinedGroup(this, code, joined);
       return joined.groupSpaceId;
     } catch (error) {
       if (!this.unsupported(error, 'invitations')) this.set({ notice: commonGroundErrorMessage(error) });
@@ -438,6 +423,10 @@ export class CommonGroundStore {
   }
 
   // People
+
+  /** The person-page group picker: load the groups, then add or invite the person to one. */
+  loadInviteGroups = (accountId: string) => groupInviteOps.loadInviteGroups(this, accountId);
+  inviteToGroup = (person: CgPerson, group: CgInviteGroup) => groupInviteOps.inviteToGroup(this, person, group);
 
   setRelationship(accountId: string, relationship: CgRelationship) {
     this.set({ relationships: { ...this.state.relationships, [accountId]: relationship } });

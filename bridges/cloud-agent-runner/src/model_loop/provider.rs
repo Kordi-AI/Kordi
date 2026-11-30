@@ -4,12 +4,13 @@ use kordi_provider::{
     ProviderAuthMode, RequestOptions, StreamEvent,
 };
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use tokio_util::sync::CancellationToken;
 
 use crate::client::{AgentRuntimeRoute, ProviderAuthMaterial};
 
 use super::{CloudModelProvider, ModelLoopError, ModelProviderResponse, ModelToolCall};
+pub(crate) use endpoint::is_openai_api;
 use endpoint::{
     base_url_for, ensure_plain_api_key, ensure_supported_api, is_owner_local_provider_endpoint,
     normalize_provider,
@@ -18,6 +19,11 @@ use model_choice::{default_thinking_for_model, snapshot_model};
 
 mod endpoint;
 mod model_choice;
+mod payload_headers;
+mod retry_policy;
+pub use retry_policy::ProviderRetryPolicy;
+#[cfg(test)]
+mod pool_headers_tests;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenAiApiMode {
@@ -35,6 +41,16 @@ pub struct OpenAiProviderConfig {
     pub thinking: String,
     pub api_mode: OpenAiApiMode,
     pub account_id: Option<String>,
+    /// Set by the server for its own service credentials (System agent,
+    /// Support, resource pools). Their configured model id goes to a
+    /// non-OpenAI endpoint verbatim; member routes keep dropping their
+    /// provider prefix.
+    pub verbatim_model: bool,
+    pub max_output_tokens: Option<u32>,
+    /// Extra request headers from the provider payload, such as a
+    /// gateway's attribution headers.
+    pub headers: BTreeMap<String, String>,
+    pub retry: ProviderRetryPolicy,
 }
 
 impl OpenAiProviderConfig {
@@ -131,6 +147,10 @@ impl OpenAiProviderConfig {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(ToString::to_string);
+        let verbatim_model = payload
+            .get("verbatimModel")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let thinking = payload
             .get("thinking")
             .and_then(Value::as_str)
@@ -146,6 +166,10 @@ impl OpenAiProviderConfig {
             thinking,
             api_mode,
             account_id,
+            verbatim_model,
+            max_output_tokens: None,
+            headers: payload_headers::from_payload(payload),
+            retry: ProviderRetryPolicy::default(),
         })
     }
 
@@ -164,7 +188,14 @@ impl OpenAiProviderConfig {
             .map(str::trim)
             .filter(|value| !value.is_empty())
         {
-            self.model = normalize_routed_model(model, provider, self.api_mode).to_string();
+            self.model = if self.verbatim_model
+                && self.api_mode == OpenAiApiMode::ChatCompletions
+                && !is_openai_api(&self.base_url)
+            {
+                model.to_string()
+            } else {
+                normalize_routed_model(model, provider, self.api_mode).to_string()
+            };
         }
         if let Some(thinking) = route
             .thinking
@@ -196,12 +227,24 @@ impl OpenAiProviderConfig {
             },
             auth_account_id: self.account_id.clone(),
             base_url: self.base_url.clone(),
-            headers: HashMap::new(),
+            headers: self
+                .headers
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect::<HashMap<_, _>>(),
             cancel: CancellationToken::new(),
-            retry_callback: None,
-            max_retries: 2,
-            retry_base_delay_ms: 250,
-            max_retry_delay_ms: 2_000,
+            retry_callback: self.retry.report_rate_limits.then(|| {
+                let report: kordi_provider::RetryCallback = std::sync::Arc::new(|event| {
+                    crate::grounding_throttle::report_retry(
+                        crate::grounding_throttle::controller(),
+                        &event,
+                    );
+                });
+                report
+            }),
+            max_retries: self.retry.max_retries,
+            retry_base_delay_ms: self.retry.retry_base_delay_ms,
+            max_retry_delay_ms: self.retry.max_retry_delay_ms,
         }
     }
 }
@@ -213,6 +256,8 @@ fn normalize_model_for_mode(model: &str, api_mode: OpenAiApiMode) -> &str {
     model
 }
 
+/// Drops a route's leading provider id, as in `custom/deepseek-chat` or a
+/// member's `openai/gpt-5.6`.
 fn normalize_routed_model<'a>(model: &'a str, provider: &str, api_mode: OpenAiApiMode) -> &'a str {
     let normalized = normalize_model_for_mode(model, api_mode);
     let Some((prefix, value)) = normalized.split_once('/') else {
@@ -282,7 +327,9 @@ fn completion_request_from_cloud_messages(
         model: auth.model.clone(),
         // Claude's default cap of 16,384 tokens covers thinking and the reply together, which a
         // long digest can use up before writing anything.
-        max_tokens: (auth.provider == "anthropic").then_some(ANTHROPIC_MAX_TOKENS),
+        max_tokens: auth
+            .max_output_tokens
+            .or_else(|| (auth.provider == "anthropic").then_some(ANTHROPIC_MAX_TOKENS)),
         stream: true,
         thinking: Some(auth.thinking.clone()),
     }
@@ -317,6 +364,21 @@ fn message_content_text(message: &Value) -> String {
     }
 }
 
+/// Reports the call's token counts to a usage meter, if a run installed one.
+fn record_usage(events: &[StreamEvent]) {
+    let counts = events.iter().fold(None, |counts, event| match event {
+        StreamEvent::Usage(usage) => {
+            let (input, output) = counts.unwrap_or((0, 0));
+            Some((
+                input.max(usage.input_tokens),
+                output.max(usage.output_tokens),
+            ))
+        }
+        _ => counts,
+    });
+    crate::usage_meter::record(counts.map(|c| c.0), counts.map(|c| c.1));
+}
+
 #[derive(Debug, Default)]
 struct PendingToolCall {
     name: String,
@@ -326,6 +388,7 @@ struct PendingToolCall {
 fn model_response_from_stream_events(
     events: Vec<StreamEvent>,
 ) -> Result<ModelProviderResponse, ModelLoopError> {
+    record_usage(&events);
     let mut text = String::new();
     let mut thinking_chars = 0usize;
     let mut output_tokens = 0u64;

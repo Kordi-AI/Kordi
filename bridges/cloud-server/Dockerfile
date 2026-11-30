@@ -12,7 +12,9 @@
 # DATABASE_URL pointing at the in-cluster Postgres service.
 
 # ---------- builder ----------
-FROM rust:1.88-slim-bookworm AS builder
+# Keep this at or above the highest rust-version in Cargo.lock;
+# scripts/ci/check-docker-rust-toolchains.mjs enforces it in CI.
+FROM docker.io/library/rust:1.97-slim-bookworm AS builder
 
 # rusqlite uses the bundled SQLite, which still needs a C toolchain at link time.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -27,8 +29,13 @@ COPY agent ./agent
 COPY app ./app
 COPY bridges ./bridges
 COPY shared ./shared
+COPY simulations ./simulations
 
-RUN cargo build --release -p kordi-cloud-server \
+# The development Compose stack passes KORDI_DEVELOPMENT_BUILD=1 to compile in
+# development-only options such as plaintext SMTP to a local mail catcher.
+# Hosted release images leave it empty, so those options stay refused.
+ARG KORDI_DEVELOPMENT_BUILD=
+RUN KORDI_DEVELOPMENT_BUILD="$KORDI_DEVELOPMENT_BUILD" cargo build --release -p kordi-cloud-server \
     && strip target/release/kordi-cloud-server
 
 # ---------- runtime ----------
@@ -42,6 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd --system --uid 1000 --gid kordi --home /var/lib/kordi-cloud --shell /usr/sbin/nologin kordi \
     && install -d -o kordi -g kordi /var/lib/kordi-cloud
 
+COPY legal/distribution /usr/local/share/kordi/licenses
 COPY --from=builder /workspace/target/release/kordi-cloud-server /usr/local/bin/kordi-cloud-server
 COPY --from=builder /workspace/shared/blob-emoji/assets /usr/local/share/kordi/blob-emoji
 

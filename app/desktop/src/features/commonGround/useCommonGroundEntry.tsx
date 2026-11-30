@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { consumeHelpGrounding, hasHelpGrounding, OPEN_GROUNDING_EVENT } from '@/features/onboarding/helpNavigation';
 import type { ReactNode } from 'react';
 
 import { cloudApiBaseUrl, defaultCloudAuthClient, type CloudAccount } from '@/features/cloud/authClient';
 import { useCloudAuthCapabilitiesState } from '@/features/cloud/cloudAuthCapabilities';
 import { CloudConnectorsHttpClient } from '@/features/cloud/cloudConnectorsClient';
-import { commonGroundVersionFromCapabilities } from '@/features/cloud/commonGroundCapability';
+import { commonGroundNearbyVersionFromCapabilities, commonGroundVersionFromCapabilities } from '@/features/cloud/commonGroundCapability';
 import { dispatchCloudGroupInvitationAccepted } from '@/features/cloud/groupInvitationDeepLink';
 import { normalizeKordiId } from '@/features/cloud/kordiId';
 import { memoryCardsSupported, memoryRoutingAvailable, memoryVersionFromCapabilities } from '@/features/cloud/memoryCapability';
@@ -12,7 +13,9 @@ import { cloudContactToContact, type UseCloudContactsResult } from '@/features/c
 import { connectorsClientForAccount } from '@/features/connectors/connectorsClientSelection';
 import { CONNECTORS_SETTINGS_LINK_EVENT, type ConnectorsSettingsTarget } from '@/features/connectors/connectorsSettingsLink';
 import { openDesktopExternalUrl } from '@/lib/desktop';
+import type { ContactMessageOptions } from '@/kordi-app/contacts/contactsPageTypes';
 import type { Contact, ContactClass, ContactRequest } from '@/kordi-app/types';
+import { CommonGroundAvailabilityPanel } from './CommonGroundAvailabilityPanel';
 import { CommonGroundContactsRow } from './CommonGroundContactsRow';
 import { CommonGroundLazyPanel } from './CommonGroundLazyPanel';
 import { desktopAgentFiles, desktopDeviceAccess } from './deviceAccess';
@@ -33,8 +36,8 @@ export type CommonGroundEntry = ContactsSelectionHandlers & {
 
 export type CommonGroundEntryOptions = {
   account: CloudAccount | null;
-  /** The Contacts "Message" path; receives a contact for the person. */
-  onMessageContact?: (contact: Contact) => void;
+  /** The Contacts "Message" path; receives a contact for the person and an optional composer draft. */
+  onMessageContact?: (contact: Contact, options?: ContactMessageOptions) => void;
   cloud: Pick<UseCloudContactsResult, 'contacts' | 'acceptRequest' | 'refresh'>;
 };
 
@@ -50,23 +53,31 @@ function openConnectorsSettings(providerId: ConnectorsSettingsTarget['providerId
 }
 
 /**
- * The pinned Common ground row and its page in Contacts, shown for a signed-in account when the
- * server reports `commonGroundVersion`.
+ * The pinned Grounding row stays visible for signed-in accounts. Service availability
+ * controls the detail pane, so a failed capability check cannot hide the destination.
  */
 export function useCommonGroundEntry(handlers: ContactsSelectionHandlers, options: CommonGroundEntryOptions): CommonGroundEntry {
   // A pairing link opens Grounding, which redeems the code.
-  const [selected, setSelected] = useState(hasPendingPairLink);
+  const [selected, setSelected] = useState(() => hasPendingPairLink() || hasHelpGrounding(options.account?.accountId ?? ''));
+  useEffect(() => {
+    consumeHelpGrounding(options.account?.accountId ?? '');
+    const open = () => {
+      if (consumeHelpGrounding(options.account?.accountId ?? '')) setSelected(true);
+    };
+    window.addEventListener(OPEN_GROUNDING_EVENT, open);
+    return () => window.removeEventListener(OPEN_GROUNDING_EVENT, open);
+  }, [options.account?.accountId]);
   useEffect(() => {
     const onPairLink = () => setSelected(true);
     window.addEventListener(COMMON_GROUND_PAIR_LINK_EVENT, onPairLink);
     return () => window.removeEventListener(COMMON_GROUND_PAIR_LINK_EVENT, onPairLink);
   }, []);
   const authClient = useMemo(() => defaultCloudAuthClient(), []);
-  const { capabilities, status: capabilitiesStatus } = useCloudAuthCapabilitiesState(options.account ? authClient : null, cloudApiBaseUrl());
+  const { capabilities, status: capabilitiesStatus, refetch } = useCloudAuthCapabilitiesState(options.account ? authClient : null, cloudApiBaseUrl());
   const version = commonGroundVersionFromCapabilities(capabilities);
-  const available = Boolean(options.account) && version !== null;
   const profiles = (version ?? 0) >= 2;
   const sources = (version ?? 0) >= 3;
+  const nearby = profiles && commonGroundNearbyVersionFromCapabilities(capabilities) !== null;
   const accountId = options.account?.accountId ?? '';
   // The host stays stable across renders; its callbacks read the latest options.
   const latest = useRef(options);
@@ -96,12 +107,13 @@ export function useCommonGroundEntry(handlers: ContactsSelectionHandlers, option
     self: { accountId, name: displayName || 'You', avatarUrl, handle },
     profiles,
     sources,
+    nearby,
     memoryAvailable,
     memoryRouting,
     memoryCards,
-    openChat: (person) => {
+    openChat: (person, draft) => {
       setSelected(false);
-      latest.current.onMessageContact?.(contactForPerson(latest.current.cloud.contacts, person));
+      latest.current.onMessageContact?.(contactForPerson(latest.current.cloud.contacts, person), draft ? { draft } : undefined);
     },
     acceptRequest: (requestId) => latest.current.cloud.acceptRequest(requestId),
     contactsChanged: () => { void latest.current.cloud.refresh().catch(() => undefined); },
@@ -113,9 +125,9 @@ export function useCommonGroundEntry(handlers: ContactsSelectionHandlers, option
     agentFiles: desktopAgentFiles(),
     device: desktopDeviceAccess(),
     openUrl: (url) => { void openDesktopExternalUrl(url); },
-  }), [accountId, displayName, avatarUrl, handle, profiles, sources, memoryAvailable, memoryRouting, memoryCards, connectors]);
+  }), [accountId, displayName, avatarUrl, handle, profiles, sources, nearby, memoryAvailable, memoryRouting, memoryCards, connectors]);
 
-  if (!available) return handlers;
+  if (!options.account) return handlers;
   const { onSelectRequest } = handlers;
   return {
     onSelectContact: (groupId, contactId) => {
@@ -131,6 +143,10 @@ export function useCommonGroundEntry(handlers: ContactsSelectionHandlers, option
       handlers.onCloseOverlay();
     },
     leadingListItems: <CommonGroundContactsRow selected={selected} onSelect={() => setSelected(true)} />,
-    leadingDetail: selected ? <CommonGroundLazyPanel host={host} /> : null,
+    leadingDetail: selected ? (
+      version !== null
+        ? <CommonGroundLazyPanel key={accountId} host={host} />
+        : <CommonGroundAvailabilityPanel status={capabilitiesStatus} onRetry={refetch} />
+    ) : null,
   };
 }

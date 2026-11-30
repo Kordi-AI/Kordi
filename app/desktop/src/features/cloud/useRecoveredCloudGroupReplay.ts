@@ -1,15 +1,18 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import type {
   Dispatch,
   MutableRefObject,
   SetStateAction,
 } from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CanonicalSessionState } from '@/kordi-app/types';
 import type { CloudAccount, CloudAuthClient, CloudMessage } from './authClient';
 import { cloudSessionIdFromConversationId } from '@/features/collaboration/conversationIds';
 import { loadSession } from './session';
 import { subscribeCloudGroupCatalog } from './cloudGroupCatalogSync';
 import { cloudGroupCatalogRow } from './cloudGroupCatalog';
+import { removeDepartedCloudGroupParticipants } from './cloudGroupMemberReconciliation';
+import { isClosedConversation } from '@/features/chat/closedGroup';
 import type { ChatSyncConversation } from './chatSyncTypes';
 import { cloudMessageMetadataOnly } from './cloudMessageCache';
 import { cloudMessageFromChatSync } from './chatSyncMapping';
@@ -24,6 +27,15 @@ import { useCloudGroupReplay } from './useCloudGroupReplay';
 import { useLegacyCloudGroupTitleNoticeRecovery } from './useLegacyCloudGroupTitleNoticeRecovery';
 import { isNativeDesktopShell } from '@/lib/desktop';
 import { applyChatSyncLocalBatch } from '@/lib/desktopChatSync';
+import { useBrowserGroupHistory, type ApplyBrowserGroupHistoryPage } from './useBrowserGroupHistory';
+
+const NO_BROWSER_GROUP_HISTORY: ReturnType<typeof useBrowserGroupHistory> = {
+  actions: undefined, hasOlderBySessionId: {}, hydrationBySessionId: {},
+  loadOlderSessionMessages: () => Promise.resolve(),
+};
+const useGroupHistory = import.meta.env?.VITE_KORDI_WEB_APP === '1'
+  ? useBrowserGroupHistory
+  : () => NO_BROWSER_GROUP_HISTORY;
 
 export function useRecoveredCloudGroupReplay({
   account,
@@ -38,6 +50,7 @@ export function useRecoveredCloudGroupReplay({
   coordinator,
   messageIndex,
   applyControl,
+  applyHistoryPage,
   flushCanonicalState,
   onNativeHistorySettled,
   onSessionSettled,
@@ -52,7 +65,7 @@ export function useRecoveredCloudGroupReplay({
   setCanonicalState?: Dispatch<SetStateAction<CanonicalSessionState | null>>;
   hydrateCanonicalSessionPage?: (
     sessionId: string,
-    options?: { beforeSequenceNum?: number | null; force?: boolean },
+    options?: { beforeSequenceNum?: number | null; force?: boolean; page?: Pick<import('@/kordi-app/types').CanonicalMessagePage, 'messages' | 'hasOlder'> },
   ) => Promise<unknown>;
   initialMessagesSettled: boolean;
   processedRequestIdsRef: MutableRefObject<Set<string>>;
@@ -67,15 +80,18 @@ export function useRecoveredCloudGroupReplay({
       catalogGroupTitle?: string | null;
       catalogGroupAvatar?: CloudGroupControlEnvelope['groupAvatar'];
       catalogGroupOrigin?: string | null;
+      catalogGroupClosedAt?: string | null;
     },
   ) => Promise<void>;
+  applyHistoryPage: ApplyBrowserGroupHistoryPage;
   flushCanonicalState: () => void;
   onNativeHistorySettled?: () => void;
   onSessionSettled?: (sessionId: string) => void;
   onSettled?: () => void;
   reportWarning: (message: string, error: unknown) => void;
 }) {
-  const nativeShell = isNativeDesktopShell();
+  const browser = isBrowserAppRuntime();
+  const nativeShell = isNativeDesktopShell() || browser;
   const recoverySettled = useCloudAgentTurnRecovery({
     account,
     canonicalStateRef,
@@ -111,6 +127,7 @@ export function useRecoveredCloudGroupReplay({
     conversations: Map<string, ChatSyncConversation>;
   } | null>(null);
   const [remoteCatalogAccountId, setRemoteCatalogAccountId] = useState<string | null>(null);
+  const [restoredCatalogAccountId, setRestoredCatalogAccountId] = useState<string | null>(null);
   const [activePageKey, setActivePageKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -128,6 +145,9 @@ export function useRecoveredCloudGroupReplay({
       hasSession: sessionId => Boolean(canonicalStateRef.current?.sessions.some(
         session => session.id === sessionId,
       )),
+      isSessionClosed: sessionId => isClosedConversation(canonicalStateRef.current?.sessions.find(
+        session => session.id === sessionId,
+      )),
       rememberConversations: conversations => {
         const byId = bootstrapRef.current?.accountId === accountId
           ? bootstrapRef.current.conversations : new Map<string, ChatSyncConversation>();
@@ -141,8 +161,18 @@ export function useRecoveredCloudGroupReplay({
           catalogGroupTitle: row.conversation.group_title,
           catalogGroupAvatar: row.conversation.group_avatar,
           catalogGroupOrigin: row.conversation.origin,
+          catalogGroupClosedAt: row.conversation.closed?.closed_at,
         });
         replayCallbacksRef.current.flushCanonicalState();
+      },
+      // A member who left, or a deleted account, leaves the group here without a reload.
+      reconcileMembers: async conversation => {
+        await removeDepartedCloudGroupParticipants({
+          conversation,
+          viewerAccountId: accountId,
+          getState: () => canonicalStateRef.current,
+          setState: setCanonicalState,
+        });
       },
       reportError: error => replayCallbacksRef.current.reportWarning(
         '[cloud-group] live catalog recovery failed', error,
@@ -203,6 +233,7 @@ export function useRecoveredCloudGroupReplay({
             catalogGroupTitle: row.conversation.group_title,
             catalogGroupAvatar: row.conversation.group_avatar,
             catalogGroupOrigin: row.conversation.origin,
+            catalogGroupClosedAt: row.conversation.closed?.closed_at,
           });
           replayCallbacksRef.current.flushCanonicalState();
         }
@@ -215,6 +246,7 @@ export function useRecoveredCloudGroupReplay({
         }
       } finally {
         if (active) {
+          setRestoredCatalogAccountId(accountId);
           setRemoteCatalogAccountId(accountId);
         }
       }
@@ -224,7 +256,7 @@ export function useRecoveredCloudGroupReplay({
     };
   }, [accountId, client, humanIdentityId, nativeShell, setCanonicalState]);
 
-  const requestedActivePageKey = accountId && activeSessionId.startsWith('session:')
+  const requestedActivePageKey = (!browser || !activeGroupSessionId) && accountId && activeSessionId.startsWith('session:')
     ? `${accountId}:${activeSessionId}`
     : null;
   useEffect(() => {
@@ -247,8 +279,10 @@ export function useRecoveredCloudGroupReplay({
           undefined,
           100,
         );
+        if (!active) return;
         await applyChatSyncLocalBatch({
           accountId,
+          expectedOrganizationId: cloudSession.organizationId ?? null,
           bootstrap: false,
           conversations: [conversation],
           messages: page.messages,
@@ -289,8 +323,23 @@ export function useRecoveredCloudGroupReplay({
   }, [accountId, activePageKey, activeSessionId, client, hydrateCanonicalSessionPage, remoteCatalogAccountId, requestedActivePageKey]);
 
   const remoteCatalogReady = !nativeShell || remoteCatalogAccountId === accountId;
+  const findConversation = useCallback((sessionId: string) => {
+    const catalog = bootstrapRef.current;
+    if (catalog?.accountId !== accountId) return undefined;
+    for (const conversation of catalog?.conversations.values() ?? []) {
+      if (conversation.kind === 'group' && (conversation.legacy_session_id ?? conversation.id) === sessionId) return conversation;
+    }
+    return undefined;
+  }, [accountId]);
+  const browserHistory = useGroupHistory({
+    accountId, sessionId: browser ? activeGroupSessionId : '',
+    ready: remoteCatalogReady && Boolean(humanIdentityId && setCanonicalState),
+    client, findConversation, applyPage: applyHistoryPage, hydrate: hydrateCanonicalSessionPage,
+    onSettled: onSessionSettled,
+  });
   const activePageReady = !requestedActivePageKey || activePageKey === requestedActivePageKey;
-  const backgroundReplayEnabled = replayEnabled && remoteCatalogReady && activePageReady;
+  const backgroundReplayEnabled = replayEnabled && remoteCatalogReady && activePageReady
+    && (!browser || restoredCatalogAccountId === accountId);
 
   useLegacyCloudGroupTitleNoticeRecovery({
     enabled: backgroundReplayEnabled,
@@ -316,4 +365,5 @@ export function useRecoveredCloudGroupReplay({
     onSettled,
     reportWarning,
   });
+  return browserHistory;
 }

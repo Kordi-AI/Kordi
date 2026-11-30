@@ -1,20 +1,29 @@
+pub(crate) mod attempts;
 mod authorization;
 mod claims;
 pub(crate) mod completion;
 pub(super) mod context_read;
+pub(crate) mod conversation_context;
 mod delivery;
 mod desktop_takeover;
 mod envelopes;
 mod errors;
+pub(crate) mod exchanges;
+pub(crate) mod facilitator_handoff;
+pub(crate) mod facilitator_slot;
 mod feature_runs;
+mod group_member_target;
 mod group_mentions;
 mod group_target;
 pub(crate) mod identity;
 mod leases;
 pub(crate) mod omp_state;
 mod plain_group_request;
+pub(crate) mod processing_slot;
 mod project_unavailable;
 pub(crate) mod prompt_history;
+mod request_language;
+pub mod retention;
 pub(crate) mod route_fill;
 pub mod stop;
 pub(crate) mod subsession_lifecycle;
@@ -23,7 +32,8 @@ pub mod terminal_backfill;
 
 pub use authorization::{
     claim_has_shared_cloud_agent_target, execution_agent_id, request_identity,
-    requester_can_target_owner, validate_group_agent_claim, validate_shared_cloud_agent_claim,
+    requester_can_target_owner, requester_may_use_owner_agents, validate_group_agent_claim,
+    validate_shared_cloud_agent_claim,
 };
 pub(crate) use claims::claimed_route_json;
 pub use claims::{
@@ -46,13 +56,21 @@ use envelopes::{
     cloud_group_response_body, parse_cloud_group_envelope, CloudGroupEnvelope, CloudGroupMessage,
     CloudGroupParticipant,
 };
-pub(crate) use errors::{error_response, run_error_response, runner_unauthorized};
+pub(crate) use errors::{
+    agent_unavailable, error_response, run_error_response, runner_unauthorized,
+};
 pub use errors::{RunError, RunResult};
+pub use group_member_target::group_member_can_target_owner;
+#[cfg(test)]
+pub use leases::lease_next_run_among;
 pub use leases::{
     lease_canary_run, lease_next_run, mark_run_running, RunnerLeaseResponse, RunnerRunEnvelope,
     RunnerRunRequest, RunnerRunResponse,
 };
-pub use project_unavailable::{fail_unavailable_project_request, PROJECT_UNAVAILABLE_ERROR_CODE};
+pub use project_unavailable::{
+    fail_refused_agent_request, fail_unavailable_project_request, fail_unreachable_agent_request,
+    fail_unroutable_mention, PROJECT_UNAVAILABLE_ERROR_CODE,
+};
 #[cfg(test)]
 use prompt_history::{fallback_prompt_with_history, CloudFallbackHistoryMessage};
 

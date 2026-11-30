@@ -11,6 +11,11 @@ async fn main() -> Result<()> {
         .with_max_level(tracing::Level::INFO)
         .init();
 
+    // A pool id selects pool worker mode, which needs no runner token.
+    if std::env::var("KORDI_POOL_WORKER_POOL_ID").is_ok_and(|value| !value.trim().is_empty()) {
+        return kordi_cloud_agent_runner::pool_worker::run_from_env().await;
+    }
+
     let base_url =
         std::env::var("KORDI_CLOUD_API_BASE").context("KORDI_CLOUD_API_BASE is required")?;
     let runner_token = std::env::var("KORDI_CLOUD_RUNNER_TOKEN")
@@ -37,6 +42,17 @@ async fn main() -> Result<()> {
         }
     }
 
+    match kordi_cloud_agent_runner::runtime::sandbox_backend_mode_from_env() {
+        kordi_cloud_agent_runner::runtime::SandboxBackendMode::Invalid => {
+            anyhow::bail!("Unknown sandbox backend; expected local, k8s, or fly");
+        }
+        kordi_cloud_agent_runner::runtime::SandboxBackendMode::Fly => {
+            kordi_cloud_agent_runner::fly_sandbox::FlySandboxConfig::from_env()
+                .context("Fly sandbox configuration must be valid before leasing runs")?;
+        }
+        _ => {}
+    }
+
     // Boot the OMP worker ahead of the first turn; it takes seconds on small hosts.
     kordi_cloud_agent_runner::omp_pool::prewarm();
 
@@ -54,7 +70,17 @@ async fn main() -> Result<()> {
         "starting kordi cloud agent runner"
     );
 
-    let mut workers = tokio::task::JoinSet::new();
+    let concurrency = std::env::var("KORDI_CLOUD_RUNNER_CONCURRENCY")
+        .unwrap_or_else(|_| "4".into())
+        .parse::<usize>()
+        .context("KORDI_CLOUD_RUNNER_CONCURRENCY must be an integer")?;
+    anyhow::ensure!(
+        (1..=16).contains(&concurrency),
+        "Runner concurrency must be between 1 and 16"
+    );
+    let mut workers: tokio::task::JoinSet<
+        Result<RunnerStepOutcome, kordi_cloud_agent_runner::client::RunnerClientError>,
+    > = tokio::task::JoinSet::new();
     let mut poll = tokio::time::interval(Duration::from_millis(poll_ms));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -62,9 +88,23 @@ async fn main() -> Result<()> {
             Some(result) = workers.join_next(), if !workers.is_empty() => match result {
                 Ok(Ok(RunnerStepOutcome::NoRun)) => {},
                 Ok(Ok(_)) => tracing::info!("cloud agent run finished"),
-                _ => tracing::warn!("cloud agent runner step failed"),
+                // The chain holds request paths, status codes and parse
+                // errors with quoted values removed, never prompt or reply text.
+                Ok(Err(error)) => tracing::warn!(
+                    run_id = error.run_id().unwrap_or("none"),
+                    error = %error.chain(),
+                    "cloud agent runner step failed"
+                ),
+                // A panic's message was already printed by the panic hook.
+                Err(error) => tracing::warn!(
+                    panicked = error.is_panic(),
+                    "cloud agent runner step task ended abnormally"
+                ),
             },
-            _ = poll.tick(), if workers.len() < 4 => {
+            // While the provider throttles Grounding calls, queued runs wait
+            // on the server instead of being claimed here.
+            _ = poll.tick(), if workers.len() < concurrency
+                && !kordi_cloud_agent_runner::grounding_throttle::controller().is_full() => {
                 let execution = client.for_execution();
                 workers.spawn(async move { process_one_run(&execution).await });
             },

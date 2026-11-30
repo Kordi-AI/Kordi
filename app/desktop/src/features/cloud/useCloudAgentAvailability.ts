@@ -28,6 +28,7 @@ import {
   appendCloudGroupRequestingPlaceholder,
   cloudAgentRequestReachedCloud,
   cloudAgentRunAlreadyOwnsRequest,
+  cloudGroupAgentRefusedNotice,
   cloudGroupAgentUnavailableFallbackRequest,
   removeCloudGroupOfflinePlaceholder,
   removeCloudGroupPendingRowsForTerminalResponse,
@@ -36,8 +37,8 @@ import {
   type CloudFallbackClaimAttemptResult,
 } from './cloudAgentRequestState';
 import {
-  cloudFallbackClaimErrorIsRetryable,
   cloudFallbackClaimFailureDiagnostic,
+  cloudFallbackClaimFailureResult,
 } from './cloudFallbackClaimDiagnostics';
 import {
   cloudGroupAgentMentionResponseStateFromSources,
@@ -67,6 +68,7 @@ export function useCloudAgentAvailability({
   messageIndex,
   messageIndexRef,
   initialMessagesSettled,
+  desktopExecutionReadyRef,
   reportWarning,
 }: {
   account: CloudAccount | null;
@@ -80,6 +82,7 @@ export function useCloudAgentAvailability({
   messageIndex: CloudMessageIndex;
   messageIndexRef: MutableRefObject<CloudMessageIndex>;
   initialMessagesSettled: boolean;
+  desktopExecutionReadyRef?: MutableRefObject<boolean>;
   reportWarning: (message: string, error: unknown) => void;
 }): CloudFallbackRunClaimer {
   const trackHostedSelfAgentRun = useHostedSelfAgentRunProgress({
@@ -128,12 +131,11 @@ export function useCloudAgentAvailability({
       // Invite propagation and an already-owned exact run can race a fresh
       // group send. Retry only bounded transient failures; presence itself is
       // capability state and never owns a request.
-      const retryable = cloudFallbackClaimErrorIsRetryable(error);
       reportWarning(
         '[cloud-agent-fallback] claim failed',
         cloudFallbackClaimFailureDiagnostic(error),
       );
-      return retryable ? 'retryable-failure' : 'terminal-failure';
+      return cloudFallbackClaimFailureResult(error);
     } finally {
       claimingRunKeysRef.current.delete(claim.idempotencyKey);
     }
@@ -222,8 +224,9 @@ export function useCloudAgentAvailability({
 
       const requestDeadlineMs = candidate.requestMessage.createdAtMs
         + CLOUD_GROUP_AGENT_OFFLINE_TIMEOUT_MS;
-      const persistUnavailableNotice = async () => {
+      const persistUnavailableNotice = async (error?: string) => {
         const failedNoticeRequest = cloudGroupAgentUnavailableFallbackRequest({
+          error,
           sessionId: candidate.requestMessage.sessionId,
           requestMessageId: candidate.requestMessage.id,
           targetAccountId: candidate.targetAccountId,
@@ -348,6 +351,8 @@ export function useCloudAgentAvailability({
           return;
         }
 
+        // A refusal is final: say so now instead of the no-reply notice.
+        if (claimResult === 'refused') return persistUnavailableNotice(cloudGroupAgentRefusedNotice(candidate.targetAgentDisplayName));
         const remainingMs = requestDeadlineMs - Date.now();
         if (remainingMs > 0) {
           scheduleStatusCheck(
@@ -428,14 +433,15 @@ export function useCloudAgentAvailability({
 
   useEffect(() => {
     if (!account || !initialMessagesSettled) return;
-    const selfAgentFallbackBeforeMs =
-      Date.now() - CLOUD_SELF_AGENT_FALLBACK_TIMEOUT_MS;
+    const selfAgentFallbackBeforeMs = Date.now() - CLOUD_SELF_AGENT_FALLBACK_TIMEOUT_MS;
     const claims = cloudFallbackRunClaimsForMessages({
       account,
       contacts,
       messageIndex,
       recentSinceMs: Date.now() - CLOUD_AGENT_MENTION_WINDOW_MS,
       selfAgentFallbackBeforeMs,
+      // A ready Mac claims its own requests; the 5-second recheck re-reads this.
+      desktopExecutionReady: desktopExecutionReadyRef?.current === true,
     }).filter(
       (claim) => !claimedRunKeysRef.current.has(claim.idempotencyKey),
     );
@@ -457,15 +463,7 @@ export function useCloudAgentAvailability({
     return () => {
       cancelled = true;
     };
-  }, [
-    account,
-    claimCloudFallbackRun,
-    contacts,
-    initialMessagesSettled,
-    messageIndex,
-    reportWarning,
-    selfFallbackRevision,
-  ]);
+  }, [account, claimCloudFallbackRun, contacts, desktopExecutionReadyRef, initialMessagesSettled, messageIndex, reportWarning, selfFallbackRevision]);
 
   useEffect(() => {
     if (!account || !initialMessagesSettled) return;

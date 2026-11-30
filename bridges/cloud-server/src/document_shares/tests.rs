@@ -9,6 +9,7 @@ use super::tokens::*;
 use super::validate::*;
 
 mod agents_chat_edit_db;
+mod agents_consent_db;
 mod agents_create_db;
 mod agents_create_fixture;
 mod agents_create_reply_db;
@@ -17,13 +18,18 @@ mod agents_desktop_db;
 mod agents_finished_run_db;
 mod agents_fixture;
 mod agents_tools_db;
+mod avatars;
 mod block_ids_tests;
+mod collab_compaction_db;
 mod collab_db;
+mod collab_replicas_db;
+mod collab_replicas_fixture;
 mod db;
 mod db_fixture;
 mod editing_db;
 mod formats;
 mod public_page_agents;
+mod snapshot_base_db;
 mod sources_db;
 mod stable_ids_db;
 mod title_db;
@@ -313,13 +319,16 @@ fn public_page_carries_the_csp_nonce_author_and_open_action() {
         !page.contains("font-family: \"Marcellus\""),
         "no serif fonts"
     );
+    assert!(page.contains("--sans: Geist, \"Helvetica Neue\", sans-serif;"));
+    assert!(page.contains("<span>kordi</span></a>"));
 
     let csp = page_csp("nonceABC");
     for directive in [
         "default-src 'none'",
         "style-src 'nonce-nonceABC'",
         "script-src 'nonce-nonceABC'",
-        "img-src https: data:",
+        "img-src 'self' https: data:",
+        "font-src 'self'",
         "connect-src 'self'",
         "frame-src 'self'",
         "base-uri 'none'",
@@ -390,7 +399,9 @@ async fn public_writes_are_limited_per_address_while_reads_continue() {
         .await
         .is_ok());
     assert_eq!(
-        limiter.observe_ip(reader).await,
+        limiter
+            .observe_address_limit(crate::auth::rate_limit::LOGIN_ADDRESS_LIMIT, reader)
+            .await,
         RateLimitDecision::Allowed,
         "documents leave the sign-in budget alone"
     );

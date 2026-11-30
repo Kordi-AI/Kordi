@@ -1,6 +1,26 @@
 import Foundation
 
 extension CloudAgentSubsession {
+    /// The owner's message in their own agent's background session asks that
+    /// agent to continue, as in any agent session, so it gets an agent mention
+    /// up front. A message that mentions someone keeps the shared rule: only
+    /// an explicit agent mention runs the agent. Mirrors the Mac's
+    /// `ownerMessageToAgent`.
+    func ownerMessageToAgent(
+        text: String,
+        mentions: [MessageMention],
+        accountId: String
+    ) -> (text: String, mentions: [MessageMention]) {
+        guard ownerAccountId == accountId, mentions.isEmpty,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let agent = mentionTargets(accountId: accountId).first(where: { $0.kind == .agent })
+        else { return (text, mentions) }
+        let addressed = "\(agent.mentionText) \(text)"
+        let agentMentions = ComposerMentionTargetCatalog.mentions(in: addressed, selectedTarget: agent, targets: [agent])
+        guard agentMentions.first?.startUtf16 == 0 else { return (text, mentions) }
+        return (addressed, agentMentions)
+    }
+
     var conversation: ConversationSummary {
         ConversationSummary(id: "subsession:\(sessionId)", kind: .agent,
             peerAccountId: ownerAccountId, agentId: agentId, ownerDisplayName: ownerDisplayName,
@@ -47,7 +67,7 @@ extension CloudAgentSubsession {
                 authorName: agent ? agentDisplayName : author == .me ? "You" : message.senderDisplayName ?? "Task",
                 senderOwnerName: agent ? ownerAccountId == accountId ? "You" : ownerDisplayName : nil,
                 text: message.text, createdAt: Date(timeIntervalSince1970: Double(message.timestampMs) / 1000),
-                deliveryState: .delivered, errorMessage: nil, requestMessageId: message.requestId,
+                deliveryState: .sent, errorMessage: nil, requestMessageId: message.requestId,
                 mentions: message.mentions ?? [], agentExecution: execution)
             if !agent && message.requestState == "queued" {
                 queuePosition += 1
@@ -67,7 +87,7 @@ extension CloudAgentSubsession {
                 result.insert(ChatMessage(id: "runtime:\(sessionId)", conversationId: conversation.id,
                     author: .agent, authorName: agentDisplayName,
                     senderOwnerName: ownerAccountId == accountId ? "You" : ownerDisplayName,
-                    text: "", createdAt: .distantPast, deliveryState: .delivered, errorMessage: nil,
+                    text: "", createdAt: .distantPast, deliveryState: .sent, errorMessage: nil,
                     requestMessageId: nil, agentExecution: progress), at: insertionIndex)
             }
         }

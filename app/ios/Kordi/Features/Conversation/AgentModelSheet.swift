@@ -26,29 +26,8 @@ struct AgentModelPicker: View {
     @State private var manualModelID = ""
 
     static let modelNamesByProvider = [
-        "openai": [
-            "gpt-6.1-sol",
-            "gpt-6-astra",
-            "gpt-6-sol",
-            "gpt-6-luna",
-            "gpt-5.6-sol",
-            "gpt-5.6-terra",
-            "gpt-5.6-luna",
-            "gpt-5.5",
-            "gpt-5.4",
-            "gpt-5.4-mini",
-            "gpt-5.3-codex-spark",
-        ],
-        "anthropic": [
-            "claude-sonnet-5-5",
-            "claude-fable-5-1",
-            "claude-sonnet-5",
-            "claude-opus-4-8",
-            "claude-opus-4-7",
-            "claude-opus-4-6",
-            "claude-sonnet-4-6",
-            "claude-haiku-4-5",
-        ],
+        "openai": ProviderAuthenticationDefinition.chatGPTModels,
+        "anthropic": ProviderAuthenticationDefinition.claudeModels,
         "google": ["gemini-3.1-pro"],
         "groq": ["llama-3.3-70b-versatile"],
         "openrouter": ["openai/gpt-5"],
@@ -61,9 +40,9 @@ struct AgentModelPicker: View {
             return ["default"] + efforts.filter { $0 != "default" }
         }
         switch model.split(separator: "/").last.map(String.init) {
-        case "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
+        case "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
             return ["default", "low", "medium", "high", "xhigh", "max"]
-        case "claude-fable-5-1":
+        case "claude-fable-5-2", "claude-fable-5-1":
             return ["default", "minimal", "low", "medium", "high", "xhigh", "max"]
         default:
             return ["off", "default", "minimal", "low", "medium", "high", "xhigh", "max"]
@@ -98,7 +77,7 @@ struct AgentModelPicker: View {
     private var routing: CloudModelRouting { model.runtimeRouting(for: conversation) }
     private var canEdit: Bool { model.canChangeRuntimeRouting(for: conversation) }
     private var selectedAccountIsUnavailable: Bool {
-        !selectedAuthChoice.isEmpty && account(for: selectedAuthChoice) == nil
+        model.routeAccountIsUnavailable(provider: selectedProvider, choice: selectedAuthChoice)
     }
     private var isCustomProvider: Bool {
         ProviderAuthenticationDefinition.canonicalID(selectedProvider) == ProviderAuthenticationDefinition.custom.id
@@ -232,7 +211,7 @@ struct AgentModelPicker: View {
                 accent: chatTheme.accent,
                 onCommit: { save(dismissAfter: false) }
             )
-            .disabled(!canEdit || selectedAccountIsUnavailable || selectedAuthChoice.isEmpty)
+            .disabled(!canEdit || !model.routeAccountCanBeSaved(selectedAuthChoice, provider: selectedProvider))
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedThinking)
     }
@@ -347,10 +326,12 @@ struct AgentModelPicker: View {
             .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).disabled(!canEdit)
             ForEach(accountChoices, id: \.self) { choice in
                 pickerRow(accountLabel(choice), selected: choice == selectedAuthChoice) { chooseAccount(choice) }
-                    .disabled(!canEdit || account(for: choice) == nil)
+                    .disabled(!canEdit || !model.routeAccountCanBeSaved(choice, provider: selectedProvider))
             }
-            if !accountChoices.contains(where: { account(for: $0) != nil }) {
-                Text("No signed-in account. Connect one in Settings → Authentication.")
+            if !accountChoices.contains(where: { model.routeAccountCanBeSaved($0, provider: selectedProvider) }) {
+                Text(model.hasLoadedProviderAuthentication
+                     ? "No signed-in account. Connect one in Settings → Authentication."
+                     : "Accounts could not be verified yet. Refresh Authentication in Settings.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 12)
             }
 
@@ -385,7 +366,7 @@ struct AgentModelPicker: View {
             selectedProvider = provider
             selectedAuthChoice = ""
             page = .accounts
-        } else if selectedAccountIsUnavailable || selectedAuthChoice.isEmpty {
+        } else if !model.routeAccountCanBeSaved(selectedAuthChoice, provider: selectedProvider) {
             page = .accounts
         } else {
             save()
@@ -436,21 +417,20 @@ struct AgentModelPicker: View {
         let catalogProvider = selectedAccount?.provider == "openai-codex" ? "openai-codex" : canonicalProvider
         let catalogModels = model.ompProviderCatalog
             .first { $0.id == catalogProvider }?.models ?? []
-        // Long catalogs are capped, so the current models listed above come first.
-        // The pinned catalog may not list the newest ChatGPT model yet, and its
-        // internal daybreak models are never offered.
         let listed = Self.modelNamesByProvider[canonicalProvider] ?? []
-        let preferred = listed.filter {
-            catalogModels.contains($0) || (canonicalProvider == "openai" && !catalogModels.isEmpty && $0 == listed.first)
+        let names: [String]
+        if let curated = ProviderAuthenticationDefinition.curatedModels(for: canonicalProvider) {
+            names = curated
+        } else if catalogModels.isEmpty {
+            let fallback = model.authenticationProviderDefinitions.first {
+                ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider
+            }?.defaultModel
+            names = listed.isEmpty ? [fallback].compactMap { $0 } : listed
+        } else {
+            let preferred = listed.filter(catalogModels.contains)
+            names = Array((preferred + catalogModels.filter { !preferred.contains($0) })
+                .filter { !$0.localizedCaseInsensitiveContains("daybreak") }.prefix(30))
         }
-        let ordered = (preferred + catalogModels.filter { !preferred.contains($0) })
-            .filter { !$0.localizedCaseInsensitiveContains("daybreak") }
-        let names = (catalogModels.isEmpty ? nil : Array(ordered.prefix(30)))
-            ?? Self.modelNamesByProvider[canonicalProvider]
-            ?? model.authenticationProviderDefinitions
-                .first(where: { ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider })?
-                .defaultModel.map { [$0] }
-            ?? []
         let suggested = names.map { name in
             "\(provider)/\(name)"
         }
@@ -481,7 +461,11 @@ struct AgentModelPicker: View {
 
     private func accountLabel(_ choice: String) -> String {
         let accounts = model.authenticationSnapshots(for: selectedProvider)
-        guard let index = accounts.firstIndex(where: { $0.authChoice == choice }) else { return "Account unavailable" }
+        guard let index = accounts.firstIndex(where: { $0.authChoice == choice }) else {
+            if RouteAccountChoice.isDeviceManaged(choice) { return "Mac sign-in" }
+            return model.routeAccountIsUnavailable(provider: selectedProvider, choice: choice)
+                ? "Account unavailable" : "Account not verified"
+        }
         if let label = accounts[index].label?.nonEmpty { return label }
         return "\(ProviderAccountMethod.label(for: accounts[index], catalog: model.ompProviderCatalog)) \(index + 1)"
     }
@@ -532,7 +516,8 @@ struct AgentModelPicker: View {
     }
 
     private func save(dismissAfter: Bool = true, confirmAccountChange: Bool = true) {
-        guard canEdit, !isSaving, !selectedAccountIsUnavailable,
+        guard canEdit, !isSaving,
+              model.routeAccountCanBeSaved(selectedAuthChoice, provider: selectedProvider),
               !selectedAuthChoice.isEmpty, !selectedModel.isEmpty else { return }
         let changesAccount = routing.defaultAuthChoice != selectedAuthChoice
             || ProviderAuthenticationDefinition.canonicalID(routing.defaultAuthProvider ?? "") != ProviderAuthenticationDefinition.canonicalID(selectedProvider)
@@ -604,6 +589,15 @@ enum AgentModelPresentation {
     static func effort(_ value: String) -> String {
         if value.isEmpty || ["default", "auto", "thinking"].contains(value) { return "Default" }
         return value == "xhigh" ? "Extra high" : value.capitalized
+    }
+
+    /// Composer chip text while no provider account is connected, so no model is named.
+    static let noModelPlaceholder = "--"
+
+    /// The composer chip's model and effort text; without a connected provider there is no usable model.
+    static func chipLabels(model: String, thinking: String, hasProvider: Bool) -> (model: String, effort: String) {
+        guard hasProvider else { return (noModelPlaceholder, noModelPlaceholder) }
+        return (shortName(model), effort(thinking))
     }
 }
 

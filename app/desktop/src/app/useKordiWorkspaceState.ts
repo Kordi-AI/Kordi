@@ -1,3 +1,4 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { useEffect, useMemo } from 'react';
 import { participantSpaceCreateKey } from '@/app/useKordiAppModelHelpers';
 import { hasCachedCloudSessionVisibility } from '@/features/cloud/cloudDiffSync';
@@ -92,12 +93,13 @@ export function useKordiWorkspaceState(foundation: KordiAppFoundation) {
       isDetailPanelCollapsed,
     },
     cloud: {
-      desktopCollaborationState, directHistory,
+      desktopCollaborationState, directHistory, groupHistory,
       prepareCloudForwardAttachments, sendCloudCollaborationMessage, editCloudMessage, deleteCloudMessage,
       sendCloudGroupControl,
       setCloudMessageReaction,
       refreshSharedCloudAgents,
       sharedCloudAgents,
+      unavailableDefaultAgentOwnerIds,
       cloudAgentDefinitionsById,
       cloudContacts,
       cloudSessionActivity,
@@ -116,8 +118,8 @@ export function useKordiWorkspaceState(foundation: KordiAppFoundation) {
     },
   } = foundation;
   const transcriptHydration = useMemo(() => ({
-    ...canonicalStore.hydrationBySessionId, ...directHistory.hydrationBySessionId,
-  }), [canonicalStore.hydrationBySessionId, directHistory.hydrationBySessionId]);
+    ...canonicalStore.hydrationBySessionId, ...directHistory.hydrationBySessionId, ...groupHistory.hydrationBySessionId,
+  }), [canonicalStore.hydrationBySessionId, directHistory.hydrationBySessionId, groupHistory.hydrationBySessionId]);
   const combinedHiddenSessionIds = useMemo(() => new Set([
     ...locallyHiddenSessionIds,
     ...cloudHiddenSessionIds,
@@ -257,6 +259,7 @@ export function useKordiWorkspaceState(foundation: KordiAppFoundation) {
     isNativeShell,
     refreshSharedCloudAgents,
     sharedCloudAgents,
+    unavailableDefaultAgentOwnerIds,
   });
 
   useEffect(() => {
@@ -286,7 +289,7 @@ export function useKordiWorkspaceState(foundation: KordiAppFoundation) {
     () => collaborationContactRequestsForContactsPage(activeCollaborationHost),
     [activeCollaborationHost],
   );
-  const contactRequests = isNativeShell
+  const contactRequests = isNativeShell || isBrowserAppRuntime()
     ? collaborationContactRequests
     : demoContactRequests;
 
@@ -325,7 +328,7 @@ export function useKordiWorkspaceState(foundation: KordiAppFoundation) {
     setActiveDetailTab,
     isDetailPanelCollapsed,
     lastSeenArtifactByContextRef,
-    cloudSessionActivity,
+    cloudSessionActivity, cloudAccountId: cloudSession.account?.accountId ?? null,
   });
 
   const cloudAwareDisplayedContacts = cloudSession.account

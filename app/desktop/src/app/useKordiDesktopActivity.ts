@@ -18,7 +18,7 @@ import type {
 import { useDesktopMessageAttention } from '@/features/notifications/useDesktopMessageAttention';
 import { extractSessionArtifacts } from '@/features/chat/artifacts';
 import { isLocalDraftChatConversationId, isProjectDraftSessionId } from '@/features/chat/draftSessions';
-import { sessionsForGlobalAttention, totalVisibleUnread } from '@/features/chat/unreadCounts';
+import { sessionsForGlobalAttention, sessionsForUnreadBadges, totalVisibleUnread } from '@/features/chat/unreadCounts';
 import { EMPTY_CLOUD_SESSION_ACTIVITY, cloudArtifactsForSession, type CloudSessionActivityStore } from '@/features/cloud/cloudSessionActivity';
 import { invokeDesktop } from '@/lib/desktop';
 
@@ -117,6 +117,7 @@ type UseKordiDesktopActivityArgs = {
   isDetailPanelCollapsed: boolean;
   lastSeenArtifactByContextRef: MutableRefObject<Record<string, string | null>>;
   cloudSessionActivity?: CloudSessionActivityStore;
+  cloudAccountId?: string | null;
 };
 
 export function useKordiDesktopActivity({
@@ -147,6 +148,7 @@ export function useKordiDesktopActivity({
   isDetailPanelCollapsed,
   lastSeenArtifactByContextRef,
   cloudSessionActivity = EMPTY_CLOUD_SESSION_ACTIVITY,
+  cloudAccountId,
 }: UseKordiDesktopActivityArgs) {
   const activeContactRequest = contactRequests.find((request) => request.id === activeContactRequestId) ?? contactRequests[0];
   const activeSettingsSection = settingsSections.find((section) => section.id === activeSettingsSectionId) ?? settingsSections[0] as SettingsSection;
@@ -180,8 +182,8 @@ export function useKordiDesktopActivity({
     [chatConversations, hiddenSessionIds],
   );
   const totalUnreadMessages = useMemo(
-    () => totalVisibleUnread(attentionConversations, mutedSessionIds, unreadSessionIds),
-    [attentionConversations, mutedSessionIds, unreadSessionIds],
+    () => totalVisibleUnread(sessionsForUnreadBadges(chatConversations, hiddenSessionIds), mutedSessionIds, unreadSessionIds),
+    [chatConversations, hiddenSessionIds, mutedSessionIds, unreadSessionIds],
   );
 
   useEffect(() => {
@@ -205,6 +207,7 @@ export function useKordiDesktopActivity({
     activeCanonicalSessionId: activeConv.canonicalSessionId,
     chatTranscriptScrollRef,
     conversations: attentionConversations,
+    cloudAccountId,
     totalUnreadCount: totalUnreadMessages,
     onOpenSession: onOpenNotificationSession,
   });

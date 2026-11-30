@@ -29,6 +29,8 @@ struct CloudGroupMessagePayload: Codable, Hashable {
     let messageKind: String?
     let voiceMessage: VoiceMessage?
     let structuredContent: CloudGroupStructuredContent?
+    /// Why a failed agent reply failed; only the agent's owner renders the reason.
+    var failureCode: String? = nil
 
     init(
         id: String,
@@ -316,6 +318,32 @@ enum CloudGroupAgentLifecycleProjector {
         return visibleIds
     }
 
+    /// A reply replaces the agent's waiting row and takes over its place in
+    /// the timeline, so it stays under the request instead of moving below
+    /// messages sent while the agent worked. Keyed by message id; a reply
+    /// without an earlier row keeps its own sequence.
+    static func replySlotSequences(
+        in rows: [(sequence: Int64?, payload: CloudGroupMessagePayload)]
+    ) -> [String: Int64] {
+        func responseKey(_ payload: CloudGroupMessagePayload) -> ResponseKey? {
+            guard payload.senderKind == "agent",
+                  let requestId = payload.requestId?.nonEmpty else { return nil }
+            return ResponseKey(requestId: requestId, senderAccountId: payload.senderAccountId)
+        }
+        var slotByKey: [ResponseKey: Int64] = [:]
+        for row in rows {
+            guard let key = responseKey(row.payload),
+                  let sequence = row.sequence, sequence > 0 else { continue }
+            slotByKey[key] = min(slotByKey[key] ?? sequence, sequence)
+        }
+        var slotByMessageId: [String: Int64] = [:]
+        for row in rows {
+            guard let key = responseKey(row.payload), let slot = slotByKey[key] else { continue }
+            slotByMessageId[row.payload.id] = slot
+        }
+        return slotByMessageId
+    }
+
     static func readRequestIds(in payloads: [CloudGroupMessagePayload]) -> Set<String> {
         Set(payloads.compactMap { payload in
             payload.senderKind == "agent" && payload.deliveryState != "queued"
@@ -330,6 +358,11 @@ enum CloudGroupAgentLifecycleProjector {
     ) -> CloudGroupMessagePayload {
         let existingIsProcessing = existing.deliveryState == "processing"
         let candidateIsProcessing = candidate.deliveryState == "processing"
+        let existingIsQueued = existing.deliveryState == "queued"
+        let candidateIsQueued = candidate.deliveryState == "queued"
+        if existingIsQueued != candidateIsQueued {
+            return existingIsQueued ? candidate : existing
+        }
         if existingIsProcessing != candidateIsProcessing {
             return existingIsProcessing ? candidate : existing
         }

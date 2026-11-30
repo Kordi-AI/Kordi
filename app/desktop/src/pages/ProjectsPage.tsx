@@ -6,18 +6,18 @@ import {
 } from 'react';
 import { motion } from 'framer-motion';
 import {
+  ArrowUp,
   FolderOpen,
   Globe,
   Layers3,
   PanelLeftClose,
   PanelLeftOpen,
-  Send,
   Square,
   Users,
 } from 'lucide-react';
 
 import { localOwnedAgentSenderLabel, suppressLiveTurnEchoMessages } from '@/app/viewModels/helpers';
-import { AuthNoticeBanner } from '@/components/AuthNoticeBanner';
+import { ProviderConnectTray } from '@/components/ProviderConnectTray';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -91,7 +91,6 @@ type ProjectsPageProps = {
   composerControlsRef: RefObject<HTMLDivElement | null>;
   activeRuntimeSessionId?: string;
   activeRuntimeContextStatus?: DesktopChatContextWindowStatus | null;
-  activeRuntimeCacheText?: string | null;
   composerSelection: { mode: string; model: string; thinking: string };
   openComposerSelector: { scope: 'chat' | 'project'; type: 'mode' | 'auth' | 'provider' | 'model' | 'thinking' } | null;
   toggleComposerSelector: (scope: 'chat' | 'project', type: 'mode' | 'auth' | 'provider' | 'model' | 'thinking') => void;
@@ -147,7 +146,6 @@ export function ProjectsPage({
   composerControlsRef,
   activeRuntimeSessionId,
   activeRuntimeContextStatus,
-  activeRuntimeCacheText,
   composerSelection,
   openComposerSelector,
   toggleComposerSelector,
@@ -167,7 +165,6 @@ export function ProjectsPage({
 }: ProjectsPageProps) {
   const projectComposerRef = useRef<HTMLTextAreaElement | null>(null);
   const openAuthentication = onOpenAccountAuthentication ?? onOpenAuthSettings;
-  const authNoticeActionLabel = 'Open authentication';
   const canSubmitProjectMessage = projectComposerText.trim().length > 0 || chatComposerAttachments.length > 0;
   const activeProjectLiveTurn = desktopLiveTurn?.sessionId === activeProjectSession.id ? desktopLiveTurn : undefined;
   const transcriptMessages = suppressLiveTurnEchoMessages(activeProjectSession.messages, activeProjectLiveTurn);
@@ -265,7 +262,7 @@ export function ProjectsPage({
                     }}
                     autoFocus
                     data-kordi-window-drag="false"
-                    className="min-w-[220px] max-w-full rounded-lg bg-transparent px-1 py-0.5 text-left text-[17px] font-semibold text-white outline-none ring-1 ring-white/10 placeholder:text-slate-500 focus:ring-white/20"
+                    className="min-w-[220px] max-w-full rounded-lg bg-transparent px-1 py-0.5 text-left text-[17px] font-semibold text-white outline-none border border-white/10 placeholder:text-slate-500"
                     placeholder="Session name"
                   />
                 ) : (
@@ -326,15 +323,6 @@ export function ProjectsPage({
         </div>
       </div>
 
-      {!hasAnyAuth ? (
-        <AuthNoticeBanner
-          title="No provider connected yet"
-          description="Connect a provider, save an API key, or choose a local LM Studio/Ollama server before running project conversations."
-          actionLabel={authNoticeActionLabel}
-          onAction={openAuthentication}
-        />
-      ) : null}
-
       <div className="min-h-0 flex-1 overflow-hidden">
         <ScrollArea
           ref={chatTranscriptScrollRef}
@@ -357,6 +345,7 @@ export function ProjectsPage({
       </div>
 
       <div className="shrink-0 px-5 pb-4 pt-3">
+        <ProviderConnectTray needsProvider={!hasAnyAuth} onConnect={openAuthentication} />
         <div className="app-composer-shell rounded-[26px] p-3">
           <div className="relative">
             {filteredProjectSlashCommands.length > 0 ? (
@@ -471,10 +460,7 @@ export function ProjectsPage({
             </div>
             <div className="flex min-w-0 shrink-0 items-center gap-3 overflow-visible">
               {isNativeShell && activeRuntimeSessionId === activeProjectSession.id ? (
-                <ComposerRuntimeStatus
-                  contextStatus={activeRuntimeContextStatus}
-                  cacheText={activeRuntimeCacheText}
-                />
+                <ComposerRuntimeStatus contextStatus={activeRuntimeContextStatus} />
               ) : null}
               <ComposerModelControls
                 scope="project"
@@ -511,7 +497,7 @@ export function ProjectsPage({
                 }}
                 disabled={isDesktopChatSending && desktopLiveTurn?.sessionId === activeProjectSession.id ? !desktopLiveTurn || desktopLiveTurn.completed : !canSubmitProjectMessage}
               >
-                {isDesktopChatSending && desktopLiveTurn?.sessionId === activeProjectSession.id ? <Square className="h-3.5 w-3.5 fill-current" /> : <Send className="h-4 w-4" />}
+                {isDesktopChatSending && desktopLiveTurn?.sessionId === activeProjectSession.id ? <Square className="h-3.5 w-3.5 fill-current" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />}
               </Button>
             </div>
           </div>

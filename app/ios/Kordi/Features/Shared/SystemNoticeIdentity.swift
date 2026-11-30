@@ -1,14 +1,16 @@
 import SwiftUI
-import UIKit
 
 /// Server notices, such as a group's introduction and "joined" lines or the
 /// plan card in a direct chat. They carry this message kind and come from the
 /// hidden System account, the plan agent, or a member (a plan card stays the
-/// organizer's); the app always shows them from "System" with a gray Kordi
-/// bird. The plan agent's own messages show the same way.
+/// organizer's). Platform notices show as the Facilitator, like the System
+/// agent, so people see one Facilitator. Personal agents have their own author
+/// labels for messages and cards.
 enum KordiSystemIdentity {
     static let messageKind = "system-notice"
-    static let displayName = "System"
+    static let displayName = KordiSystemAgentIdentity.displayName
+    /// The name notices carried before they showed as the Facilitator.
+    static let legacyDisplayName = "System"
     static let seed = "kordi_system"
     static let accountId = "acct_kordi_system"
 
@@ -19,7 +21,22 @@ enum KordiSystemIdentity {
     }
 
     static func isSystemNotice(kind: String?) -> Bool {
-        kind?.trimmingCharacters(in: .whitespacesAndNewlines) == messageKind
+        let kind = kind?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return kind == messageKind || kind == ChatMessage.groupEventNoticeMessageKind
+    }
+
+    /// The local kind for a server message: a System notice that carries a
+    /// `group_event` becomes a timeline line; every other kind is unchanged.
+    static func timelineMessageKind(kind: String, hasGroupEvent: Bool) -> String {
+        guard hasGroupEvent, kind.trimmingCharacters(in: .whitespacesAndNewlines) == messageKind else { return kind }
+        return ChatMessage.groupEventNoticeMessageKind
+    }
+
+    /// The notice name, current or legacy, so messages stored before the
+    /// rename keep the Facilitator's picture.
+    static func isDisplayName(_ name: String?) -> Bool {
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name == displayName || name == legacyDisplayName
     }
 
     static func matches(seed: String?) -> Bool {
@@ -30,10 +47,10 @@ enum KordiSystemIdentity {
         accountId?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.accountId
     }
 
-    /// The plan agent and the System account are server-managed: never listed, counted,
+    /// The System agent and the System account are server-managed: never listed, counted,
     /// pictured, or synchronized as members.
     static func isServiceAccount(_ accountId: String?) -> Bool {
-        KordiPipIdentity.isPip(accountId: accountId) || isSystem(accountId: accountId)
+        KordiSystemAgentIdentity.isSystemAgent(accountId: accountId) || isSystem(accountId: accountId)
     }
 
     /// A notice is never the viewer's own bubble, even when the viewer's
@@ -48,7 +65,7 @@ enum KordiSystemIdentity {
         isSystemNotice(kind: messageKind) || isServiceAccount(fromAccountId) ? displayName : fallback
     }
 
-    /// The name on a group message that has no envelope: "System" for a
+    /// The name on a group message that has no envelope: "Facilitator" for a
     /// notice or a server-managed account, then the member's name or the
     /// conversation's name.
     static func groupAuthorName(
@@ -58,31 +75,42 @@ enum KordiSystemIdentity {
         fallback: String
     ) -> String {
         if isSystemNotice(kind: messageKind) || isServiceAccount(fromAccountId) { return displayName }
+        // The stand-in is a member who left, so no participant names it.
+        if KordiDeletedAccount.isStandIn(fromAccountId) { return KordiDeletedAccount.displayName }
         return participantNames[fromAccountId] ?? fallback
+    }
+
+    /// A card a person's agent opened travels as a notice from the agent's
+    /// owner, but shows as that agent's message, like its other replies.
+    /// Nil for every other message, System agent and Meet cards included.
+    static func planCardAgent(_ message: CloudMessageDTO, ownAccountId: String) -> PlanCardAgentSender? {
+        guard isSystemNotice(kind: message.messageKind), let planner = message.planCard?.plannedBy,
+              planner.ownerAccountId == message.fromAccountId else { return nil }
+        let ownerName = planner.ownerName?.nonEmpty
+        let isDefaultAgent = CanonicalAvatarSystem.agentID(planner.agentId, ownerAccountID: planner.ownerAccountId)
+            == "cloud-agent:\(planner.ownerAccountId)"
+        return PlanCardAgentSender(
+            authorName: isDefaultAgent
+                ? CloudDefaultAgentProfile.displayName(planner.agentName, ownerName: ownerName) : planner.agentName,
+            ownerName: planner.ownerAccountId == ownAccountId ? "You" : ownerName
+        )
     }
 }
 
-/// The Kordi bird in gray, matching the development app icon.
-struct KordiSystemAvatar: View {
-    /// Bird #6e6e73 and beak #a1a1a6, from the shared icon generator.
-    static let tint = KordiBirdTint(
-        body: Color(red: 0x6E / 255, green: 0x6E / 255, blue: 0x73 / 255),
-        beak: Color(red: 0xA1 / 255, green: 0xA1 / 255, blue: 0xA6 / 255)
-    )
-    private static let background = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0x2C / 255, green: 0x2C / 255, blue: 0x2E / 255, alpha: 1)
-            : UIColor(red: 0xE5 / 255, green: 0xE5 / 255, blue: 0xEA / 255, alpha: 1)
-    })
+/// The agent shown as the sender of a plan card it opened.
+struct PlanCardAgentSender: Equatable {
+    /// An agent's card is an ordinary message, never a System notice.
+    static let messageKind = "text"
+    let authorName: String
+    /// "You" when the viewer owns the agent.
+    let ownerName: String?
+}
 
+/// The front-facing Kordi bird, shared with the desktop System avatar.
+struct KordiSystemAvatar: View {
     var body: some View {
-        GeometryReader { proxy in
-            let side = min(proxy.size.width, proxy.size.height)
-            ZStack {
-                Self.background
-                KordiMark(size: side * 0.86, tint: Self.tint)
-            }
-            .frame(width: proxy.size.width, height: proxy.size.height)
-        }
+        Image("KordiSystemAvatar")
+            .resizable()
+            .scaledToFit()
     }
 }

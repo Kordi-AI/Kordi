@@ -1,26 +1,31 @@
 //! Common ground (#1847): interest cards, event rooms joined with a 4-digit
 //! code, and one-to-one pairings.
 //!
-//! A person keeps up to five profiles (work, health, daily, custom),
-//! each with its own card. A card is built by a background run on the
-//! Kordi-operated key (PiP's service credential) from the sources the owner
-//! turns on, through the profile's lens. Every topic
-//! cites redacted, dated evidence that only the owner sees. Others see a
-//! card's topics, minus hidden ones, only while they share a room or a
-//! pairing with its owner in which the owner shares that profile.
+//! A person keeps up to five profiles (work, health, daily, custom), each with
+//! its own card. A card is built by a background run on the Kordi-operated key
+//! (the System agent's service credential) from the sources the owner turns on,
+//! through the profile's lens. Every topic cites redacted, dated evidence that
+//! only the owner sees. Room and pairing links reveal shared topics only while
+//! both linked profiles share a built card. Nearby separately requires both
+//! people to participate and have fresh locations.
 
 mod actions;
+mod auto;
 mod build;
 mod card;
 mod contact_match;
 mod documents;
+mod gallery;
+mod hints;
 mod intro;
 mod matching;
+mod nearby;
 mod pairing;
 mod people;
 mod profile;
 mod profiles;
 mod prompt;
+pub mod quality;
 mod redact;
 mod rooms;
 mod runs;
@@ -35,7 +40,7 @@ use axum::{
     http::StatusCode,
     middleware,
     response::{IntoResponse, Response},
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -45,11 +50,16 @@ use sqlx_postgres::Postgres;
 use crate::auth::rate_limit::{AccountActionLimit, CloudRateLimiter};
 use crate::{auth::routes::cloud_session_middleware, server::ServerState};
 
+pub(crate) use auto::{note_connector_event, note_memory_change};
 pub(crate) use contact_match::contact_match;
+pub(crate) use gallery::refresh_gallery_copies;
+pub(crate) use nearby::{
+    forget_device as forget_nearby_device, forget_devices as forget_nearby_devices,
+};
 pub(crate) use people::{profile_common_ground, ProfileCommonGround};
 pub use runs::{complete, fail, RUN_PREFIX};
 
-/// Server-only message kind that clients show as a notice from "System":
+/// Server-only message kind that clients show as a notice from the Facilitator:
 /// group intros, joined lines and Meet cards. Clients cannot post it; see
 /// `validate_message_request`.
 pub(crate) const SYSTEM_NOTICE_KIND: &str = "system-notice";
@@ -63,9 +73,18 @@ pub const COMMON_GROUND_VERSION: u32 = 3;
 pub(super) const ROOM_OPEN_SQL: &str =
     "room.closed_at IS NULL AND room.last_join_at > now() - interval '24 hours'";
 
+/// Card build starts per profile, counted under `<account>:<profile id>` (or
+/// `<account>:new` before the account has a profile), so building every
+/// profile once still leaves each profile its retries.
 pub(super) const BUILD_LIMIT: AccountActionLimit = AccountActionLimit {
     action: "common-ground-card-build",
     limit: 6,
+    window: Duration::from_secs(60 * 60),
+};
+/// Card build starts per account: the full budgets of all five profiles.
+pub(super) const BUILD_ACCOUNT_LIMIT: AccountActionLimit = AccountActionLimit {
+    action: "common-ground-card-build-account",
+    limit: 30,
     window: Duration::from_secs(60 * 60),
 };
 /// Matching runs queued per account; polling a room's results while a run
@@ -114,9 +133,71 @@ pub(super) const GROUP_LIMIT: AccountActionLimit = AccountActionLimit {
     window: Duration::from_secs(60 * 60),
 };
 
+/// New requests to join a group started from a room, per account. Asking
+/// again while a request is pending is not charged.
+pub(super) const JOIN_REQUEST_LIMIT: AccountActionLimit = AccountActionLimit {
+    action: "common-ground-join-request",
+    limit: 10,
+    window: Duration::from_secs(60 * 60),
+};
+
+/// Requests that invite Grounding people into a group, per account. Only a
+/// request that would create at least one invitation is charged.
+pub(super) const GROUP_INVITE_LIMIT: AccountActionLimit = AccountActionLimit {
+    action: "common-ground-group-invite",
+    limit: 20,
+    window: Duration::from_secs(60 * 60),
+};
+
+/// Comments on room gallery items, per account.
+pub(super) const GALLERY_COMMENT_LIMIT: AccountActionLimit = AccountActionLimit {
+    action: "common-ground-gallery-comment",
+    limit: 60,
+    window: Duration::from_secs(60 * 60),
+};
+
 /// Common ground needs the Kordi-operated credential for card builds.
 pub fn available(state: &ServerState) -> bool {
-    state.pip().is_some()
+    state.system_agent().is_some()
+}
+
+/// `commonGroundVersion` and `commonGroundNearbyVersion` in the auth
+/// capabilities: both present exactly when Grounding is available.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Capabilities {
+    #[serde(
+        rename = "commonGroundVersion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub version: Option<u32>,
+    #[serde(
+        rename = "commonGroundNearbyVersion",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub nearby_version: Option<u32>,
+}
+
+pub fn capabilities(state: &ServerState) -> Capabilities {
+    let on = available(state);
+    Capabilities {
+        version: on.then_some(COMMON_GROUND_VERSION),
+        nearby_version: on.then_some(nearby::COMMON_GROUND_NEARBY_VERSION),
+    }
+}
+
+/// Starts the nearby alert sweep when Grounding is available.
+pub fn spawn_nearby(state: Arc<ServerState>, rate_limiter: Arc<CloudRateLimiter>) {
+    if available(&state) {
+        nearby::spawn(state, rate_limiter);
+    }
+}
+
+/// Starts the sweep of cards with "Rebuild automatically" on, which also
+/// matches changed cards again, when Grounding is available.
+pub fn spawn_auto_rebuild(state: Arc<ServerState>, rate_limiter: Arc<CloudRateLimiter>) {
+    if available(&state) {
+        auto::spawn(state, rate_limiter);
+    }
 }
 
 pub fn routes(state: Arc<ServerState>, rate_limiter: Arc<CloudRateLimiter>) -> Router {
@@ -181,6 +262,10 @@ pub fn routes(state: Arc<ServerState>, rate_limiter: Arc<CloudRateLimiter>) -> R
         .route("/v1/cloud/common-ground/recent", get(matching::recent))
         .route("/v1/cloud/common-ground/pairings", get(pairing::list))
         .route(
+            "/v1/cloud/common-ground/pairings/status",
+            post(pairing::status),
+        )
+        .route(
             "/v1/cloud/common-ground/pairings/code",
             post(pairing::create),
         )
@@ -212,6 +297,71 @@ pub fn routes(state: Arc<ServerState>, rate_limiter: Arc<CloudRateLimiter>) -> R
             "/v1/cloud/common-ground/rooms/:code/invitations/:invitation_ref/join",
             post(actions::join),
         )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/invitations/:invitation_ref/decline",
+            post(actions::decline_invitation),
+        )
+        .route(
+            "/v1/cloud/common-ground/invitations",
+            get(actions::pending_invitations),
+        )
+        .route(
+            "/v1/cloud/common-ground/people/:account_id/groups",
+            get(actions::person_groups),
+        )
+        .route(
+            "/v1/cloud/common-ground/group-people",
+            get(actions::group_people),
+        )
+        .route(
+            "/v1/cloud/common-ground/group-invitations",
+            post(actions::invite_to_group),
+        )
+        .route(
+            "/v1/cloud/common-ground/group-invitations/:invitation_id/join",
+            post(actions::join_group_invitation),
+        )
+        .route(
+            "/v1/cloud/common-ground/group-invitations/:invitation_id/decline",
+            post(actions::decline_group_invitation),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/join-requests",
+            post(actions::ask_to_join),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/join-requests/:request_id",
+            delete(actions::cancel_join_request),
+        )
+        .route(
+            "/v1/cloud/common-ground/join-requests/:request_id",
+            get(actions::read_join_request).post(actions::decide_join_request),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery",
+            get(gallery::list).post(gallery::share),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery/candidates",
+            get(gallery::candidates),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery/:item_id",
+            get(gallery::read).delete(gallery::remove),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery/:item_id/content",
+            get(gallery::content),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery/:item_id/comments",
+            post(gallery::add_comment),
+        )
+        .route(
+            "/v1/cloud/common-ground/rooms/:code/gallery/:item_id/comments/:comment_id",
+            delete(gallery::delete_comment),
+        )
+        .merge(nearby::routes())
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             cloud_session_middleware,
@@ -274,5 +424,11 @@ pub(super) async fn hint(
 ) -> sqlx_core::Result<()> {
     crate::chat_sync::store::append_account_hint(tx, account, event_type, &payload)
         .await
-        .map_err(|_| sqlx_core::Error::Protocol("Could not publish a Grounding update.".into()))
+        .map_err(|error| match error {
+            // A deadlock or lock timeout keeps its code, so callers can retry.
+            crate::chat_sync::store::StoreError::Database(error) => error,
+            other => {
+                sqlx_core::Error::Protocol(format!("Could not publish a Grounding update: {other}"))
+            }
+        })
 }

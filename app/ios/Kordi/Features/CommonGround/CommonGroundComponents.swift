@@ -28,7 +28,30 @@ struct CommonGroundSection<Content: View>: View {
     }
 }
 
+private struct CommonGroundSignedInKey: EnvironmentKey {
+    static let defaultValue: CommonGroundPerson? = nil
+}
+
+extension EnvironmentValues {
+    /// The signed-in account, set once at the Common ground root. Avatars drawn for this
+    /// account use its own photo instead of a copy inside a server list.
+    var commonGroundSignedIn: CommonGroundPerson? {
+        get { self[CommonGroundSignedInKey.self] }
+        set { self[CommonGroundSignedInKey.self] = newValue }
+    }
+}
+
+private extension CommonGroundPerson {
+    /// Own avatar for the signed-in account when it has one; everyone else is unchanged.
+    func avatarSource(signedIn: CommonGroundPerson?) -> String? {
+        guard let signedIn, signedIn.accountId == accountId,
+              let own = signedIn.avatarUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !own.isEmpty else { return avatarUrl }
+        return own
+    }
+}
+
 struct CommonGroundAvatar: View {
+    @Environment(\.commonGroundSignedIn) private var signedIn
     let person: CommonGroundPerson
     var size: CGFloat = 40
     /// Opaque backing and a ring, for avatars that overlap.
@@ -36,7 +59,7 @@ struct CommonGroundAvatar: View {
 
     var body: some View {
         let shape = Circle()
-        IdentityAvatar(name: person.displayName, imageSource: person.avatarUrl, kind: .person, size: size, seed: person.accountId)
+        IdentityAvatar(name: person.displayName, imageSource: person.avatarSource(signedIn: signedIn), kind: .person, size: size, seed: person.accountId)
             .clipShape(shape)
             .background(Color(uiColor: .systemBackground), in: shape)
             .overlay { if ringed { shape.stroke(Color(uiColor: .systemBackground), lineWidth: 3) } }
@@ -45,6 +68,7 @@ struct CommonGroundAvatar: View {
 
 /// The room's would-be group: member avatars as circles in a grid.
 struct CommonGroundStack: View {
+    @Environment(\.commonGroundSignedIn) private var signedIn
     let people: [CommonGroundPerson]
     var size: CGFloat = 36
 
@@ -57,7 +81,7 @@ struct CommonGroundStack: View {
             ForEach(0..<((shown.count + columns - 1) / columns), id: \.self) { row in
                 HStack(spacing: gap) {
                     ForEach(shown[(row * columns)..<min(shown.count, row * columns + columns)]) { person in
-                        IdentityAvatar(name: person.displayName, imageSource: person.avatarUrl, kind: .person, size: tile, seed: person.accountId)
+                        IdentityAvatar(name: person.displayName, imageSource: person.avatarSource(signedIn: signedIn), kind: .person, size: tile, seed: person.accountId)
                             .clipShape(Circle())
                     }
                 }
@@ -74,6 +98,8 @@ struct CommonGroundPeopleRows: View {
         let person: CommonGroundPerson
         let subtitle: String
         var score: Int? = nil
+        /// Still being matched: a ring in place of the score.
+        var matching = false
         var selectable = true
         /// One row per person and the profile they share.
         var id: String { person.accountId + "|" + (person.profile?.profileId ?? "") }
@@ -107,7 +133,9 @@ struct CommonGroundPeopleRows: View {
                 }
             }
             Spacer(minLength: 8)
-            if let score = entry.score {
+            if entry.matching {
+                CommonGroundMatchingRing()
+            } else if let score = entry.score {
                 Text("\(score)%")
                     .font(.subheadline.monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -122,6 +150,30 @@ struct CommonGroundPeopleRows: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, minHeight: SessionDetailMetrics.rowMinHeight, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// A small neutral ring that turns while a person is still being matched.
+struct CommonGroundMatchingRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turning = false
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(Color.secondary.opacity(0.3), lineWidth: 1.8)
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(Color.secondary, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                .rotationEffect(.degrees(turning ? 360 : 0))
+                .animation(
+                    reduceMotion ? nil : .linear(duration: 0.9).repeatForever(autoreverses: false),
+                    value: turning
+                )
+        }
+        .frame(width: 16, height: 16)
+        .onAppear { turning = true }
+        .accessibilityElement()
+        .accessibilityLabel("Matching")
     }
 }
 
@@ -141,7 +193,7 @@ struct CommonGroundMatchBadge: View {
             if let score {
                 Text("\(score)% match")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(chatTheme.accentForeground)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(chatTheme.accent, in: Capsule())

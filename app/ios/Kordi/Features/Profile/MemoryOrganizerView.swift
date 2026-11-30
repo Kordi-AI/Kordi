@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Account › Memory's list: every memory of the account, newest first, with a
 /// search field, label filters, Add memory, and one row per memory showing its
-/// category, cards and origin. Long-press a row to change it.
+/// categories, cards and origin. Long-press a row to change it.
 struct MemoryOrganizerSection: View {
     @ObservedObject var model: MemorySettingsModel
     let memoryEnabled: Bool
@@ -20,7 +20,8 @@ struct MemoryOrganizerSection: View {
                 SettingsCaption("Memory is off. These are kept but not read.")
             }
             if organizer.total > 0 {
-                searchField
+                SettingsSearchField("Search memories", text: $query)
+                    .accessibilityIdentifier("memory-search")
                 MemoryFilterRow(groups: organizer.filterGroups(filters: filters), filters: $filters)
             }
             if memoryEnabled {
@@ -55,42 +56,18 @@ struct MemoryOrganizerSection: View {
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("Search memories", text: $query)
-                .font(.subheadline)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-            if !query.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .frame(minHeight: 36)
-        .background(Color(uiColor: .secondarySystemBackground), in: .rect(cornerRadius: 10))
-        .padding(.vertical, 6)
-        .accessibilityIdentifier("memory-search")
-    }
-
     private func row(_ memory: CloudMemory, organizer: MemoryOrganizer) -> some View {
         let captions = model.ownerCaption(memory).map { [$0] } ?? []
         return VStack(alignment: .leading, spacing: 6) {
             Button { editing = memory } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(memory.text)
-                        .font(.subheadline)
+                        .font(SettingsFont.rowTitle)
                         .foregroundStyle(.primary)
                         .lineLimit(3)
                         .multilineTextAlignment(.leading)
                     ForEach([model.detail(memory)] + captions, id: \.self) { line in
-                        Text(line).font(.caption).foregroundStyle(.secondary)
+                        Text(line).font(SettingsFont.subtitle).foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,25 +82,28 @@ struct MemoryOrganizerSection: View {
             }
         }
         .padding(.vertical, 10)
+        // The lifted context-menu preview must cover the rows behind it.
+        .background(.background)
         .contentShape(Rectangle())
-        .contextMenu { actions(memory, organizer.actions(for: memory)) }
+        .contextMenu { actions(memory, organizer.actions(for: memory), organizer: organizer) }
         .disabled(model.isMutating)
         .accessibilityAction(named: "Delete") { deleteTarget = memory }
         .accessibilityIdentifier("memory-row-\(memory.memoryId)")
     }
 
     @ViewBuilder
-    private func actions(_ memory: CloudMemory, _ actions: MemoryRowActions) -> some View {
+    private func actions(_ memory: CloudMemory, _ actions: MemoryRowActions, organizer: MemoryOrganizer) -> some View {
         if !actions.categories.isEmpty {
-            Menu("Change category", systemImage: "tag") {
+            // Each tap adds or removes one category, up to three; the only one stays.
+            Menu("Categories", systemImage: "tag") {
                 ForEach(actions.categories, id: \.self) { category in
+                    let title = MemoryPresentation.categoryLabel(for: category) ?? category
                     Button {
-                        guard category != memory.category else { return }
-                        Task { await model.setCategory(memory, to: category) }
+                        Task { await model.toggleCategory(memory, category) }
                     } label: {
-                        let title = MemoryPresentation.categoryLabel(for: category) ?? category
-                        if category == memory.category { Label(title, systemImage: "checkmark") } else { Text(title) }
+                        if organizer.isChosen(category, for: memory) { Label(title, systemImage: "checkmark") } else { Text(title) }
                     }
+                    .disabled(!organizer.canToggle(category, for: memory))
                 }
             }
         }

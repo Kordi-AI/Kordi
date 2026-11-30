@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import { mapCanonicalMessage } from '../src/features/canonical/readModel/messageMapping';
 import { cloudAgentTurnReplyText, isCloudAgentProviderFailureNoticeText, isFailedReplyTextOnlyItsError } from '../src/features/cloud/cloudAgentReplyText';
-import { LiveChatTurnCard } from '../src/kordi-app/components/transcript';
+import { LiveChatTurnCard, MessageBubble } from '../src/kordi-app/components/transcript';
 import type { CanonicalIdentity, CanonicalSessionMessage, DesktopChatToolSnapshot } from '../src/kordi-app/types';
 
 // A group agent run that created a document about earlier "No provider configured" failures
@@ -90,7 +90,7 @@ test('a completed reply that mentions the provider notice shows its own text', (
   assert.equal(mapped.turn?.status, 'complete');
   assert.equal(mapped.turn?.assistantText, reportText);
   assert.doesNotMatch(markup, /No provider configured yet\./);
-  assert.doesNotMatch(markup, /Open authentication/);
+  assert.doesNotMatch(markup, />Sign in</);
   assert.match(markup, /Later successful agent replies/);
 });
 
@@ -108,7 +108,7 @@ test('a stored provider failure still shows the notice and the authentication ac
   }));
   assert.equal(mapped.turn?.status, 'failed');
   assert.match(markup, /No provider configured yet/);
-  assert.match(markup, />Open authentication</);
+  assert.match(markup, />Connect</);
 });
 
 test('an older reply whose whole text is the notice still reads as a failure', () => {
@@ -118,7 +118,7 @@ test('an older reply whose whole text is the notice still reads as a failure', (
 });
 
 test('a failed reply whose text is its error shows the error once', () => {
-  const sentence = 'The selected model is unavailable for this account. Choose another model.';
+  const sentence = 'The provider is busy or rate-limited. Try again shortly.';
   const failed = { deliveryState: 'failed', error: sentence };
   const { mapped, markup } = renderTurn(agentReply({ contentText: sentence, status: 'failed', content: failed }));
   assert.equal(mapped.turn?.assistantText, '');
@@ -146,3 +146,29 @@ test('a turn that ends on a document tool call replies with the document title',
   assert.equal(cloudAgentTurnReplyText({ ...base, tools: [{ ...documentTool, isError: true }] }), '');
   assert.equal(cloudAgentTurnReplyText({ ...base, tools: [{ ...documentTool, name: 'read_session' }] }), '');
 });
+
+for (const viewerOwnsAgent of [true, false]) {
+  test(`provider authentication is actionable only for the agent owner (${viewerOwnsAgent ? 'owner' : 'other participant'})`, () => {
+    for (const sourceTransport of ['cloud-group-agent', 'cloud-direct-agent']) {
+      const message = agentReply({
+        contentText: 'No provider configured yet.',
+        status: 'failed',
+        content: { deliveryState: 'failed', error: 'No provider configured yet.' },
+      });
+      const mapped = mapCanonicalMessage({ ...message, sourceTransport, senderRole: 'external-agent' }, identities,
+        viewerOwnsAgent ? 'human:acct_owner' : 'human:acct_other');
+      assert.ok(mapped?.turn);
+      assert.equal(mapped.role, viewerOwnsAgent ? 'owned-agent' : 'external-agent');
+      const markup = renderToStaticMarkup(createElement(MessageBubble, {
+        msg: mapped,
+        onOpenAuthSettings: () => undefined,
+      }));
+      // Other members read only that the agent could not reply.
+      if (viewerOwnsAgent) assert.match(markup, /No provider configured yet[\s\S]*>Connect</);
+      else {
+        assert.match(markup, /Synthetic Agent couldn&#x27;t reply\./);
+        assert.doesNotMatch(markup, /No provider configured|app-error-line-action/);
+      }
+    }
+  });
+}

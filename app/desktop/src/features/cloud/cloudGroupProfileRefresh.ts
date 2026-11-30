@@ -17,8 +17,10 @@ import {
   cloudGroupAgentAvatarsByAccount,
   cloudGroupAgentProfileImageUrl,
   cloudGroupIdentityRequest,
+  cloudGroupParticipantWithAgentAvatar,
 } from './cloudGroupIdentity';
 import { cloudGroupParticipantsWithProfiles, type CloudGroupParticipant } from './cloudGroupMessages';
+import { isMissingCloudProfileError, rememberMissingCloudProfile } from './cloudMissingProfiles';
 import { loadSession } from './session';
 
 /** Collects a burst of directory events into one refresh. */
@@ -79,8 +81,13 @@ export function cloudGroupProfileIdentityRefreshes(input: {
     .filter(([identity, request]) => changes(identity, request))
     .map(([, request]) => request);
   if (participant) {
-    const request = cloudGroupIdentityRequest(participant, account, localHumanIdentityId);
-    if (changes(identities.find((identity) => identity.id === request.id), request)) requests.push(request);
+    const stored = identities.find((identity) => identity.id === `human:${participant.accountId}`);
+    const request = cloudGroupIdentityRequest(
+      cloudGroupParticipantWithAgentAvatar(participant, profile, stored),
+      account,
+      localHumanIdentityId,
+    );
+    if (changes(stored, request)) requests.push(request);
   }
   return requests;
 }
@@ -181,7 +188,8 @@ export type CloudGroupProfileRefreshInput = {
 /**
  * Refetches the changed members that group sessions loaded, then redraws their rows and
  * refreshes the prepared groups that hold them. Accounts no group loaded are skipped; a failed
- * fetch keeps the cached profile. A response is dropped once a newer fetch for its account has
+ * fetch keeps the cached profile, unless the account is gone: it leaves the cache, so it is not
+ * asked for again. A response is dropped once a newer fetch for its account has
  * started or the gate has closed; one already applying finishes the write in flight, then stops.
  */
 export async function refreshCloudGroupProfiles(input: CloudGroupProfileRefreshInput): Promise<string[]> {
@@ -195,7 +203,11 @@ export async function refreshCloudGroupProfiles(input: CloudGroupProfileRefreshI
     let profile: CloudPublicProfile;
     try {
       profile = await client.getProfile(input.token, accountId);
-    } catch {
+    } catch (error) {
+      if (isMissingCloudProfileError(error) && turn.isOpen()) {
+        rememberMissingCloudProfile(account.accountId, accountId);
+        profileCache.delete(accountId);
+      }
       return;
     }
     await turn.applyInTurn(async () => {

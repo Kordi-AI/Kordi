@@ -7,12 +7,22 @@ import {
   mentionHandleForLabel,
   sharedCloudAgentMentionCandidatesForConversation,
   shouldIncludeLocalAgentMentionForConversation,
+  uniqueAgentMentionCandidates,
   type MentionScopeConversation,
 } from '@/features/chat/messageActions/mentions';
 import { cloudAgentDefinitionToSharedCloudAgentSummary, type CloudAgentDefinition, type SharedCloudAgentSummary } from '@/features/cloud/cloudAgents';
+import { cloudAvatarImageUrl } from '@/features/cloud/avatar';
+import { canonicalAvatarImageSource } from '@/features/cloud/canonicalAvatar';
 import type { ComposerMentionOption } from '@/kordi-app/components';
 import type { Conversation, DesktopCollaborationState, DesktopChatState } from '@/kordi-app/types';
 import { ALL_GROUP_MENTION_LABEL, groupMentionTargetIdentityId } from '@/features/chat/messageMentions';
+import {
+  KORDI_FACILITATOR_MENTION_HOST_ID,
+  KORDI_FACILITATOR_MENTION_TARGET_ID,
+  KORDI_FACILITATOR_NAME,
+  KORDI_SYSTEM_AGENT_ACCOUNT_ID,
+  KORDI_SYSTEM_AVATAR_URL,
+} from '@/features/systemAgent/systemAgentIdentity';
 
 import { normalizeMentionSearch } from '@/app/useKordiAppModelHelpers';
 import { defaultAgentDisplayName, publicScopedAgentMentionHandle } from '@/lib/identityLabels';
@@ -29,6 +39,12 @@ export type BuildCollaborationMentionTargetsParams = {
   activeConvMentionScope: MentionScopeConversation | null | undefined;
   conversations?: Conversation[];
   sharedCloudAgents?: SharedCloudAgentSummary[];
+  /**
+   * Owners whose default agent the viewer may not use (Access "Only me", or
+   * "Use my agent" off for the viewer), as the server reports them. Their
+   * default agent is left out; the viewer's own agents never are.
+   */
+  unavailableDefaultAgentOwnerIds?: readonly string[];
 };
 
 export type SharedCloudAgentOwnerScopeConversation = MentionScopeConversation & Partial<Pick<Conversation, 'collaborationTarget'>>;
@@ -97,6 +113,25 @@ export function sharedCloudAgentOwnerIdsForMentionScope(
   return [...ids].sort();
 }
 
+/**
+ * Leaves out another person's default agent when the server says this
+ * account may not use it. The person stays mentionable, and the viewer's
+ * own agents are never left out.
+ */
+export function withoutUnavailableDefaultAgents<T extends { targetKind: string; peer: { humanId?: string | null; nodeId: string; isDefaultAgent?: boolean | null } }>(
+  candidates: readonly T[],
+  unavailableOwnerIds: readonly string[],
+  localAccountId: string | null,
+): T[] {
+  const unavailable = new Set(unavailableOwnerIds.map((id) => id.trim()).filter((id) => id && id !== localAccountId));
+  if (unavailable.size === 0) return [...candidates];
+  return candidates.filter((candidate) => (
+    candidate.targetKind !== 'agent'
+    || !candidate.peer.isDefaultAgent
+    || !unavailable.has(cleanText(candidate.peer.humanId) || cleanText(candidate.peer.nodeId))
+  ));
+}
+
 function directAgentConversationSuppressesMentions(conversation: MentionScopeConversation | null | undefined) {
   if (!conversation || conversationHasGroupMentionScope(conversation)) return false;
   const type = cleanText((conversation as Pick<Conversation, 'type'>).type).toLowerCase();
@@ -110,6 +145,7 @@ export function buildCollaborationMentionTargetsByScope({
   activeConvMentionScope,
   conversations = [],
   sharedCloudAgents = [],
+  unavailableDefaultAgentOwnerIds = [],
 }: BuildCollaborationMentionTargetsParams): CollaborationMentionTargetsByScope {
   if (!isNativeShell) return { chat: [], project: [] };
 
@@ -163,6 +199,21 @@ export function buildCollaborationMentionTargetsByScope({
         avatarSeed: groupMentionIdentity,
         unreadCount: 0,
       });
+      // The Facilitator is in every group; it leads the agents.
+      pushOption({
+        value: KORDI_FACILITATOR_NAME,
+        label: KORDI_FACILITATOR_NAME,
+        detail: 'Built in',
+        targetKind: 'agent',
+        sourceHostId: KORDI_FACILITATOR_MENTION_HOST_ID,
+        nodeId: KORDI_FACILITATOR_MENTION_TARGET_ID,
+        runtime: 'facilitator',
+        humanId: null,
+        agentId: null,
+        avatarImageUrl: KORDI_SYSTEM_AVATAR_URL,
+        avatarSeed: KORDI_SYSTEM_AGENT_ACCOUNT_ID,
+        unreadCount: 0,
+      });
     }
 
     const localAgentBaseLabel = 'Kordi';
@@ -198,11 +249,28 @@ export function buildCollaborationMentionTargetsByScope({
       });
     }
 
-    const collaborationCandidates = filterCollaborationMentionCandidatesForHost(buildCollaborationMentionCandidates(desktopCollaborationState ?? null), activeHost);
-    for (const candidate of filterCollaborationMentionCandidatesForConversation(collaborationCandidates, conversation)) {
+    const activeHostAccountId = activeHost?.humanId?.trim() || activeHost?.nodeId?.trim() || null;
+    const collaborationCandidates = withoutUnavailableDefaultAgents(
+      filterCollaborationMentionCandidatesForHost(buildCollaborationMentionCandidates(desktopCollaborationState ?? null), activeHost),
+      unavailableDefaultAgentOwnerIds,
+      activeHostAccountId,
+    );
+    const unavailableOwners = new Set(unavailableDefaultAgentOwnerIds.map((id) => id.trim()).filter((id) => id !== activeHostAccountId));
+    // Same-named agents are told apart by their owner row, not by text.
+    const uniqueAgents = uniqueAgentMentionCandidates(
+      filterCollaborationMentionCandidatesForConversation(collaborationCandidates, conversation),
+      sharedCloudAgentMentionCandidatesForConversation(
+        sharedCloudAgents.filter((agent) => !agent.isDefaultAgent || !unavailableOwners.has(agent.ownerAccountId.trim())),
+        conversation,
+        activeHostAccountId,
+      ),
+      options.filter((option) => option.targetKind === 'agent').map((option) => option.value),
+    );
+    for (const candidate of uniqueAgents.collaboration) {
       const display = collaborationMentionCandidateOptionText(candidate);
       pushOption({
-        value: candidate.handle,
+        // People see the friendly handle; the picked option carries the id.
+        value: candidate.baseHandle ?? candidate.handle,
         label: display.label,
         detail: display.detail,
         targetKind: candidate.targetKind,
@@ -223,10 +291,9 @@ export function buildCollaborationMentionTargetsByScope({
       });
     }
 
-    const activeHostAccountId = activeHost?.humanId?.trim() || activeHost?.nodeId?.trim() || null;
-    for (const candidate of sharedCloudAgentMentionCandidatesForConversation(sharedCloudAgents, conversation, activeHostAccountId)) {
+    for (const candidate of uniqueAgents.shared) {
       pushOption({
-        value: candidate.handle,
+        value: candidate.baseHandle ?? candidate.handle,
         label: candidate.displayLabel,
         detail: candidate.detailLabel,
         targetKind: 'agent',
@@ -236,7 +303,9 @@ export function buildCollaborationMentionTargetsByScope({
         humanId: candidate.targetOwnerAccountId,
         agentId: candidate.targetAgentId,
         ownerName: candidate.agent.ownerDisplayName ?? candidate.targetOwnerAccountId,
-        avatarImageUrl: participantProfileImageForAccount(conversation, candidate.targetOwnerAccountId),
+        avatarImageUrl: candidate.agent.isDefaultAgent
+          ? cloudAvatarImageUrl(canonicalAvatarImageSource(candidate.agent.avatar))
+          : participantProfileImageForAccount(conversation, candidate.targetOwnerAccountId),
         avatarSeed: candidate.targetAgentId,
         unreadCount: 0,
       });

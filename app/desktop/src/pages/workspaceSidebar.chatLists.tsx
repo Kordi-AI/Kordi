@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { HelpEmptyExample } from '@/features/onboarding/HelpEmptyExample';
+import { ErrorLine } from '@/components/ui/ErrorLine';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useChatProjects } from '@/features/projects/chatProjects';
 import { projectChatGroups } from '@/features/projects/projectChatGroups';
 import { ChevronRight, Folder, FolderOpen, FolderSearch, Plus } from 'lucide-react';
@@ -9,29 +12,28 @@ import { participantSpaceSessionPreferenceId } from '@/pages/workspaceSidebar.ch
 import { primaryAgentForConversation } from '@/features/chat/participantSpaces';
 
 import { AgentSidebarRow } from '@/pages/workspaceSidebar.agentRows';
+import { PersonalAgentStatusEntry } from '@/features/personalAgent/PersonalAgentStatusEntry';
+import { closePersonalAgentPage, usePersonalAgentPageOpen } from '@/features/personalAgent/personalAgentPageState';
+import { PersonalAgentSidebarRow } from '@/features/personalAgent/PersonalAgentSidebarRow';
+import { personalAgentIdFromRowKey, personalAgentSidebarRows } from '@/features/personalAgent/personalAgentSidebarRows';
+import { usePersonalAgentEntries, usePersonalAgentListLoaded } from '@/features/personalAgent/personalAgentStore';
 import type { ContactSidebarRowActions } from '@/pages/workspaceSidebar.contactRows';
 import { ContactSidebarRow } from '@/pages/workspaceSidebar.contactRows';
 import type { WorkspaceChatSidebarModel } from '@/pages/workspaceSidebar.chatModel';
 import { VirtualChatList } from '@/pages/sidebar/VirtualChatList';
-
-function SidebarEmptyState({ children }: { children: string }) {
-  return (
-    <div className="rounded-[14px] border border-white/10 bg-white/[0.03] px-3 py-3 text-[11px] text-slate-400">
-      {children}
-    </div>
-  );
-}
 
 export function WorkspaceChatLists({
   model,
   activeConvId,
   contactActions,
   onOpenAgentCreate,
+  onClearSearch,
 }: {
   model: WorkspaceChatSidebarModel;
   activeConvId: string;
   contactActions: ContactSidebarRowActions;
   onOpenAgentCreate: () => void;
+  onClearSearch: () => void;
 }) {
   const projects = useChatProjects();
   const scrollOffsets = useRef(new Map<string, number>());
@@ -40,8 +42,10 @@ export function WorkspaceChatLists({
   const [expandedProjectIds, setExpandedProjectIds] = useState<ReadonlySet<string>>(new Set());
   const [creatingProjectIds, setCreatingProjectIds] = useState<ReadonlySet<string>>(new Set());
   const usesMacShortcuts = typeof navigator === 'undefined' || /Mac|iPhone|iPad/u.test(navigator.platform);
+  // Browsers reserve Cmd/Ctrl+N for a new window, so the web app neither advertises nor intercepts it.
+  const newSessionShortcut = !isBrowserAppRuntime();
   useEffect(() => {
-    if (model.chatChannel !== 'agent' || model.showArchived) return;
+    if (!newSessionShortcut || model.chatChannel !== 'agent' || model.showArchived) return;
     const handleNew = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.shiftKey
         || !(usesMacShortcuts ? event.metaKey : event.ctrlKey) || event.key.toLowerCase() !== 'n') return;
@@ -50,24 +54,39 @@ export function WorkspaceChatLists({
     };
     document.addEventListener('keydown', handleNew);
     return () => document.removeEventListener('keydown', handleNew);
-  }, [model.chatChannel, model.showArchived, onOpenAgentCreate, usesMacShortcuts]);
+  }, [model.chatChannel, model.showArchived, newSessionShortcut, onOpenAgentCreate, usesMacShortcuts]);
   const pinnedSessionIds = useMemo(() => new Set(
     [...model.agentSessionRowsById.values()]
       .filter(({ session, space }) => model.pinnedSessionIds.has(participantSpaceSessionPreferenceId(session))
         || (space.kind === 'self' && !primaryAgentForConversation(session.conversation)))
       .map(({ session }) => session.id),
   ), [model.agentSessionRowsById, model.pinnedSessionIds]);
+  const personalAgents = usePersonalAgentEntries();
+  const personalAgentsLoaded = usePersonalAgentListLoaded();
+  // Each personal agent's chat is a row under the Personal agent entry, and only there.
+  const personal = useMemo(() => (model.showArchived ? undefined : personalAgentSidebarRows(
+    personalAgents, model.allSidebarSessionRowsById, model.chatSearch, { markerFallback: !personalAgentsLoaded },
+  )), [model.allSidebarSessionRowsById, model.chatSearch, model.showArchived, personalAgents, personalAgentsLoaded]);
+  // The Personal agent page replaces the chat pane: no chat row is selected under it.
+  const personalPageOpen = usePersonalAgentPageOpen();
+  const selectedConvId = personalPageOpen ? '' : activeConvId;
+  const { onSelectChatSession } = contactActions;
+  const selectChat = useCallback((sessionId: string) => {
+    closePersonalAgentPage();
+    onSelectChatSession(sessionId);
+  }, [onSelectChatSession]);
   const grouped = useMemo(() => projectChatGroups(
     model.agentSidebarRows, model.showArchived ? [] : projects?.projects ?? [], collapsed,
     Boolean(projects?.enabled && !model.chatSearch && !model.showArchived),
-    { pinnedSessionIds, expandedProjectIds, previewLimit: model.chatSearch ? Infinity : 5 },
-  ), [model.agentSidebarRows, projects?.projects, projects?.enabled, collapsed, model.chatSearch, model.showArchived, pinnedSessionIds, expandedProjectIds]);
+    { pinnedSessionIds, expandedProjectIds, previewLimit: model.chatSearch ? Infinity : 5, personal },
+  ), [model.agentSidebarRows, projects?.projects, projects?.enabled, collapsed, model.chatSearch, model.showArchived, pinnedSessionIds, expandedProjectIds, personal]);
+  // Rows render again only when they change, so opening or closing the page gives them new identities.
   const animatedRows = useMemo(() => grouped.rows.map((row) => {
     if (row.kind !== 'session') return row;
     const session = model.agentSessionRowsById.get(row.sessionId);
     return session?.space.kind === 'self' && !primaryAgentForConversation(session.session.conversation)
-      ? { ...row, estimatedHeight: 50 } : row;
-  }), [grouped.rows, model.agentSessionRowsById]);
+      ? { ...row, estimatedHeight: 50 } : personalPageOpen ? { ...row } : row;
+  }), [grouped.rows, model.agentSessionRowsById, personalPageOpen]);
   const toggle = (id: string) => setCollapsed((current) => {
     const next = new Set(current);
     if (next.has(id)) next.delete(id); else next.add(id);
@@ -101,7 +120,28 @@ export function WorkspaceChatLists({
       });
     }
   };
-  if (model.chatChannel === 'contact') {
+  const isContact = model.chatChannel === 'contact';
+  const searching = model.chatSearch.trim();
+  const emptyState = (
+    <>
+      {!searching && !model.showArchived ? <HelpEmptyExample kind={isContact ? 'chat' : 'agent-chats'} /> : null}
+      <div className="rounded-[14px] border border-white/10 bg-white/[0.03] px-3 py-3 text-[11px] text-slate-400">
+        {searching ? (
+          <>
+            <p role="status">No matching conversations.</p>
+            <button type="button" className="mt-2 underline underline-offset-2" onClick={onClearSearch}>
+              Clear search
+            </button>
+          </>
+        ) : model.showArchived
+          ? `No archived ${isContact ? 'contact' : 'agent'} chats.`
+          : isContact
+            ? 'No conversations yet. Start a chat to see it here.'
+            : 'No agent conversations yet. Start one to see it here.'}
+      </div>
+    </>
+  );
+  if (isContact) {
     return (
       <VirtualChatList
         groupChannels
@@ -119,13 +159,7 @@ export function WorkspaceChatLists({
             activeConvId={activeConvId}
           />
         )}
-        emptyState={
-          <SidebarEmptyState>
-            {model.showArchived
-              ? 'No archived contact chats.'
-              : 'No conversations yet. Start a chat to see it here.'}
-          </SidebarEmptyState>
-        }
+        emptyState={emptyState}
       />
     );
   }
@@ -139,18 +173,19 @@ export function WorkspaceChatLists({
           className="chat-sidebar-new-session"
           title="New session"
           aria-label="New session"
-          aria-keyshortcuts={usesMacShortcuts ? 'Meta+N' : 'Control+N'}
+          aria-keyshortcuts={newSessionShortcut ? usesMacShortcuts ? 'Meta+N' : 'Control+N' : undefined}
         >
           <Plus size={17} aria-hidden="true" />
           <span>New</span>
-          <kbd aria-hidden="true">{usesMacShortcuts ? '⌘ N' : 'Ctrl N'}</kbd>
+          {newSessionShortcut ? <kbd aria-hidden="true">{usesMacShortcuts ? '⌘ N' : 'Ctrl N'}</kbd> : null}
         </button>
       </div> : null}
+      {!model.showArchived ? <PersonalAgentStatusEntry activeConvId={activeConvId} onSelectChatSession={selectChat} /> : null}
       <VirtualChatList
         groupChannels={Boolean(projects?.enabled)}
         compactChannels
         rows={animatedRows}
-        activeSessionId={model.activeSidebarRowSessionId}
+        activeSessionId={personalPageOpen ? null : model.activeSidebarRowSessionId}
         scrollClassName="app-workspace-session-scroll chat-project-session-list min-h-0 flex-1"
         dataMode="agent-sessions-flat"
         scrollOffsets={scrollOffsets}
@@ -200,26 +235,29 @@ export function WorkspaceChatLists({
                   <FolderSearch size={15} aria-hidden="true" />
                 </button>
               ) : null}
-              {locateError?.id === descriptor.spaceId ? <p role="alert" className="chat-workspace-error chat-project-locate-error">{locateError.message}</p> : null}
+              {locateError?.id === descriptor.spaceId ? <ErrorLine className="chat-project-locate-error">{locateError.message}</ErrorLine> : null}
             </div>
           )
+        ) : personalAgentIdFromRowKey(descriptor.key) ? (
+          <PersonalAgentSidebarRow
+            entry={personal?.entriesByAgentId.get(personalAgentIdFromRowKey(descriptor.key) ?? '')}
+            row={descriptor.kind === 'session' ? model.allSidebarSessionRowsById.get(descriptor.sessionId) : undefined}
+            model={model}
+            activeConvId={selectedConvId}
+            onSelectChatSession={selectChat}
+            onOpenSessionContextMenu={contactActions.onOpenSessionContextMenu}
+          />
         ) : (
           <AgentSidebarRow
             descriptor={descriptor}
             projectGrouped={descriptor.key.startsWith('project:')}
             model={model}
-            activeConvId={activeConvId}
-            onSelectChatSession={contactActions.onSelectChatSession}
+            activeConvId={selectedConvId}
+            onSelectChatSession={selectChat}
             onOpenSessionContextMenu={contactActions.onOpenSessionContextMenu}
           />
         )}
-        emptyState={
-          <SidebarEmptyState>
-            {model.showArchived
-              ? 'No archived agent chats.'
-              : 'No agent conversations yet. Start one to see it here.'}
-          </SidebarEmptyState>
-        }
+        emptyState={emptyState}
       />
     </>
   );

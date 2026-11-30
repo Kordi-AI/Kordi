@@ -122,15 +122,23 @@ export type CgOwnCard = CgTopicLists & {
 
 export type CgBuildStatus = 'idle' | 'building' | 'failed';
 
+/** A link the last build could not read: `blocked`, `sign_in`, `not_found`, `unreachable` or `unreadable`. */
+export type CgUnreadLink = { url: string; reason: string };
+
 export type CgOwnerView = {
   card: CgOwnCard | null;
   sharing: boolean;
-  build: { status: CgBuildStatus; errorCode: string | null };
+  /** `unreadLinks` comes from newer servers. */
+  build: { status: CgBuildStatus; errorCode: string | null; unreadLinks?: CgUnreadLink[] };
   used?: string[];
   /** The profile this card belongs to; absent before profiles. */
   profile?: (CgProfileTag & { focus: string | null }) | null;
   /** Memories filed to this profile since the card was built (`memoryVersion` 2). */
   memoriesSinceBuild?: number;
+  /** "Rebuild automatically" for this card; older servers leave it out and the switch stays hidden. */
+  autoRebuild?: boolean;
+  /** True while an automatic update runs; `build.status` stays `idle` meanwhile. */
+  autoUpdating?: boolean;
 };
 
 /** A memory filed to a profile; `everyProfile` marks a schedule memory every fixed-kind profile lists. */
@@ -138,6 +146,8 @@ export type CgRoutedMemory = {
   memoryId: string;
   text: string;
   category: string | null;
+  /** Every category, main one first (`memoryVersion` 4); older servers send only `category`. */
+  categories?: string[];
   updatedAt: string;
   profileId: string | null;
   /** The cards the memory feeds, in profile order (`memoryVersion` 3); empty from older servers. */
@@ -149,7 +159,8 @@ export type CgDeviceSource = 'calendar' | 'reminders';
 export type CgDeviceItem = { title: string; date: string | null };
 
 /** An agent instruction or memory file from this Mac; `label` is the path under the home directory. */
-export type CgAgentFile = { label: string; text: string };
+/** `label` is the title the card shows; `path` (home-relative) stays on this Mac and is never sent. */
+export type CgAgentFile = { label: string; path?: string; text: string };
 
 export type CgBuildRequest = {
   memory: boolean;
@@ -214,7 +225,31 @@ export type CgGroup = {
   topic?: string | null;
   /** Humans only, creator first, up to eight; missing on older servers. */
   members?: CgPerson[];
+  /** Whether you may ask to join; absent on servers without join requests. */
+  canAskToJoin?: boolean;
+  /** Your latest request to join this group from this room. */
+  joinRequest?: { requestId: string; status: CgJoinRequestStatus } | null;
+  /** Pending requests, for the people who can approve them. */
+  requests?: CgPendingJoinRequest[];
 };
+
+export type CgJoinRequestStatus = 'pending' | 'approved' | 'declined' | 'cancelled';
+export type CgPendingJoinRequest = { requestId: string; person: CgPerson; createdAt: string };
+
+/** A group the viewer (owner or admin) can invite a person to; `state` is about that person. */
+export type CgInviteGroup = {
+  groupSpaceId: string;
+  conversationId: string | null;
+  name: string;
+  memberCount: number;
+  members: CgPerson[];
+  state: 'member' | 'invited' | null;
+};
+/** The person-page group picker: `contact` means a pick adds them right away instead of inviting. */
+export type CgPersonGroups = { contact: boolean; groups: CgInviteGroup[] };
+/** `reason` is member, invited, declined, unavailable or limit; newer servers may add others. */
+export type CgGroupInviteSkip = { accountId: string; reason: string };
+export type CgGroupInviteResult = { invited: CgPerson[]; added: CgPerson[]; skipped: CgGroupInviteSkip[] };
 
 export type CgInvitation = { invitationRef: string; groupSpaceId: string; name: string; from: CgPerson; createdAt: string };
 
@@ -248,7 +283,8 @@ export type CgRoomSummary = {
 };
 
 export type CgTheme = { label: string; people: CgPerson[] };
-export type CgRankedPerson = { person: CgPerson; score: number; headline: string; relationship?: CgRelationship };
+/** `estimated` marks a quick topic-overlap score with no model reasons yet; newer servers list everyone that way. */
+export type CgRankedPerson = { person: CgPerson; score: number; headline: string; relationship?: CgRelationship; estimated?: boolean };
 export type CgMatchStatus = 'ready' | 'matching' | 'failed';
 
 export type CgResults = {
@@ -276,8 +312,64 @@ export type CgMatch = {
   nextStep?: string;
   relationship?: CgRelationship;
   profileId?: string;
+  /** The topics are the quick estimate's, with empty reasons: while `matching`, or `ready` when no model run may be queued. */
+  estimated?: boolean;
 };
 
 export type CgMeetInput = { title?: string; startAt: string; endAt?: string; location?: string };
 
 export type CgCreatedGroup = { group: CgGroup; added: CgPerson[]; invited: CgPerson[] };
+
+/** Grounding › Pair › Nearby screens (`commonGroundNearbyVersion`): the Nearby column and a nearby person. */
+export type CgNearbyScreen = { name: 'nearby' } | { name: 'nearbyPerson'; accountId: string };
+
+/**
+ * One artifact a room member shared to the room's Gallery. `preview` is the first part of a text file
+ * (null for other files); `person` is the sharer with their `relationship`, as room results send it.
+ */
+export type CgGalleryItem = {
+  itemId: string;
+  attachmentId: string;
+  title: string;
+  fileName: string;
+  contentType: string | null;
+  sizeBytes: number | null;
+  topic: string | null;
+  preview: string | null;
+  person: CgPerson;
+  mine: boolean;
+  commentCount: number;
+  createdAt: string;
+};
+
+export type CgGalleryComment = { commentId: string; person: CgPerson; body: string; mine: boolean; createdAt: string };
+
+/** One of my own artifacts I may share; `shared` means it is already in this room's Gallery. */
+export type CgGalleryCandidate = {
+  attachmentId: string;
+  title: string;
+  fileName: string;
+  contentType: string | null;
+  sizeBytes: number | null;
+  updatedAt: string;
+  shared: boolean;
+};
+
+/** `GET rooms/:code/gallery`: newest first; `canShare` is false in a closed room. */
+export type CgGalleryList = { items: CgGalleryItem[]; canShare: boolean };
+/** `GET rooms/:code/gallery/:itemId`: comments oldest first. */
+export type CgGalleryItemView = { item: CgGalleryItem; comments: CgGalleryComment[] };
+
+/** The room page's segments; Gallery shows only once the room's gallery has loaded. */
+export type CgRoomTab = 'people' | 'topics' | 'gallery';
+
+/** Room galleries by room code, my share candidates by room code, open items by `code:itemId`, and each room's tab. */
+export type CgGalleryState = {
+  lists: Record<string, CgGalleryList>;
+  candidates: Record<string, CgGalleryCandidate[]>;
+  items: Record<string, CgGalleryItemView>;
+  tabs: Record<string, CgRoomTab>;
+};
+
+/** A Gallery item opened from a room, in place of the room column. */
+export type CgGalleryScreen = { name: 'galleryItem'; code: string; itemId: string };

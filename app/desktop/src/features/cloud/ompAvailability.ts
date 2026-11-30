@@ -11,9 +11,12 @@
 /** The one line an attempt shows when the server has no hosted sign-in. */
 export const SIGN_IN_UNAVAILABLE_MESSAGE = "Sign-in isn't available right now.";
 
-/** A missing route, or hosted accounts not configured. A 404 for a known login session is not this. */
+// Hosted routes can also report that the selected account or login no longer exists.
+const missingResourceCodes = new Set(['login_not_found', 'account_unavailable', 'provider_auth_not_found']);
+
+/** A missing route or unconfigured hosted accounts. */
 export function isOmpUnavailableResponse(status: number, code?: string | null) {
-  if (status === 404) return code !== 'login_not_found';
+  if (status === 404) return !missingResourceCodes.has(code ?? '');
   return status === 503 && code === 'provider_auth_not_configured';
 }
 

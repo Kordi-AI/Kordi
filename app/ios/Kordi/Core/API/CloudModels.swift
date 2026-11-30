@@ -40,6 +40,8 @@ struct CanonicalAvatarMutation: Codable, Hashable {
 enum CanonicalAvatarSystem {
     static let rendererVersion = "dicebear-rust-10.6.0-styles-10.5.0"
     static let humanStyle = "lorelei"
+    // Stored descriptors stay compatible; new image URLs avoid old immutable caches.
+    static let humanPresentationStyle = "boring-marble-v1"
     static let agentStyle = "thumbs"
     static let defaultAgentId = "cloud-local-agent"
     static func agentID(_ raw: String?, ownerAccountID: String) -> String {
@@ -100,6 +102,9 @@ enum CanonicalAvatarSystem {
                 .appendingPathComponent("256.jpg")
         }
         guard let marker = marker(from: value) else { return nil }
+        if marker.style == humanStyle {
+            return previewURL(style: humanStyle, seed: marker.seed, baseURL: baseURL)
+        }
         return baseURL
             .appendingPathComponent("v1/avatars")
             .appendingPathComponent(rendererVersion)
@@ -112,8 +117,24 @@ enum CanonicalAvatarSystem {
         guard [humanStyle, agentStyle].contains(style), validSeed(seed) else { return nil }
         return baseURL
             .appendingPathComponent("v1/avatars/preview")
-            .appendingPathComponent(style)
+            .appendingPathComponent(style == humanStyle ? humanPresentationStyle : style)
             .appendingPathComponent("\(seed).png")
+    }
+
+    static func humanPresentationURL(from url: URL) -> URL? {
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let range = components.path.range(
+                of: #"/v1/avatars/[^/]+/lorelei/[A-Za-z0-9_-]+\.png$"#,
+                options: .regularExpression
+              ) else { return nil }
+        let seed = String(url.deletingPathExtension().lastPathComponent)
+        guard validSeed(seed) else { return nil }
+        components.path = String(components.path[..<range.lowerBound])
+            + "/v1/avatars/preview/\(humanPresentationStyle)/\(seed).png"
+        components.query = nil
+        components.fragment = nil
+        return components.url
     }
 
     static func newSeed() -> String {
@@ -186,11 +207,11 @@ struct CloudAccount: Codable, Hashable {
     // Profile details; nil when unset or when the server predates them.
     var about: String? = nil
     var location: String? = nil
-    /// IANA identifier, such as "Europe/Lisbon".
-    var timeZone: String? = nil
+    var timeZone: String? = nil // IANA identifier, such as "Europe/Lisbon".
     var website: String? = nil
-    /// "YYYY-MM-DD".
-    var birthday: String? = nil
+    var birthday: String? = nil // "YYYY-MM-DD".
+    var locationMode: String? = nil // "automatic" or "manual"; owner only, nil from older servers.
+    var timeZoneMode: String? = nil
 
     var preferredName: String {
         displayName?.nonEmpty ?? primaryEmail?.nonEmpty ?? "Kordi user"
@@ -802,6 +823,29 @@ struct CloudAgentDraft: Equatable {
     var isValid: Bool { validationMessage == nil }
 }
 
+/// Another group member's default Kordi agent that the viewer may mention:
+/// they share a group chat, and its Access and the owner's "Use my agent"
+/// allow it (docs/contact-permissions.md). Listed by
+/// `GET /v1/cloud/agents/shared?includeDefaultAgents=true`.
+struct CloudGroupMemberDefaultAgent: Codable, Hashable {
+    let agentId: String
+    let ownerAccountId: String
+    let ownerDisplayName: String?
+    let name: String
+    let avatar: CanonicalAvatarDescriptor?
+    let isDefaultAgent: Bool?
+}
+
+/// The default agents of some owners that the viewer may mention, and the
+/// owners whose default agent the viewer sees but may not use (Access
+/// "Only me", or "Use my agent" off for the viewer), which the composer
+/// never offers. `unavailableOwnerIds` is nil when the server does not
+/// report it; then nothing is left out.
+struct CloudDefaultAgentDirectory: Equatable {
+    let agents: [CloudGroupMemberDefaultAgent]
+    let unavailableOwnerIds: [String]?
+}
+
 struct CloudAgent: Codable, Hashable, Identifiable {
     let agentId: String
     let ownerAccountId: String
@@ -1287,6 +1331,8 @@ struct CloudMessageDTO: Codable, Hashable, Identifiable {
     let messageKind: String?
     let voiceMessage: VoiceMessage?
     var planCard: PlanCard? = nil
+    var facilitatorCard: FacilitatorCard? = nil
+    var groupJoinRequest: GroupJoinRequestCard? = nil
     let conversationId: String?
     let conversationSequence: Int64?
     let version: Int?
@@ -1312,6 +1358,8 @@ struct CloudMessageDTO: Codable, Hashable, Identifiable {
         messageKind: String? = nil,
         voiceMessage: VoiceMessage? = nil,
         planCard: PlanCard? = nil,
+        facilitatorCard: FacilitatorCard? = nil,
+        groupJoinRequest: GroupJoinRequestCard? = nil,
         conversationId: String? = nil,
         conversationSequence: Int64? = nil,
         version: Int? = nil,
@@ -1335,6 +1383,8 @@ struct CloudMessageDTO: Codable, Hashable, Identifiable {
         self.messageKind = messageKind
         self.voiceMessage = voiceMessage
         self.planCard = planCard
+        self.facilitatorCard = facilitatorCard
+        self.groupJoinRequest = groupJoinRequest
         self.conversationId = conversationId
         self.conversationSequence = conversationSequence
         self.version = version
@@ -1346,7 +1396,7 @@ struct CloudMessageDTO: Codable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case messageId, clientMessageId, fromAccountId, toAccountId, body, createdAt, editedAt, deliveredAt, readAt, readByAccountIds, direction, sessionId, attachments
         case messageKind = "kind"
-        case voiceMessage
+        case voiceMessage, facilitatorCard, groupJoinRequest
         case conversationId, conversationSequence, version, reactions, attachmentReactions
         case canonicalHistoryLocalMessageId
     }
@@ -1368,6 +1418,8 @@ struct CloudMessageDTO: Codable, Hashable, Identifiable {
         attachments = try container.decodeIfPresent([CloudMessageAttachment].self, forKey: .attachments) ?? []
         messageKind = try container.decodeIfPresent(String.self, forKey: .messageKind)
         voiceMessage = try container.decodeIfPresent(VoiceMessage.self, forKey: .voiceMessage)
+        facilitatorCard = try? container.decodeIfPresent(FacilitatorCard.self, forKey: .facilitatorCard)
+        groupJoinRequest = try? container.decodeIfPresent(GroupJoinRequestCard.self, forKey: .groupJoinRequest)
         conversationId = try container.decodeIfPresent(String.self, forKey: .conversationId)
         conversationSequence = try container.decodeIfPresent(Int64.self, forKey: .conversationSequence)
         version = try container.decodeIfPresent(Int.self, forKey: .version)
@@ -1393,6 +1445,8 @@ struct CloudChatMember: Codable, Hashable {
     let lastReadSequence: Int64
     let joinedAt: String
     let leftAt: String?
+    /// The highest own sequence another member has read; decoded in CloudReadReceipts.swift.
+    var readOutboxSequence: Int64 = 0
 
     enum CodingKeys: String, CodingKey {
         case accountId = "account_id"
@@ -1437,6 +1491,8 @@ struct CloudChatBlock: Codable, Hashable {
     /// `plan_card` blocks carry a card snapshot. Decoded leniently so an
     /// unexpected card never fails the surrounding message.
     var planCardSnapshot: PlanCard? = nil
+    var facilitatorCard: FacilitatorCard? = nil
+    var groupJoinRequest: GroupJoinRequestCard? = nil
 
     enum CodingKeys: String, CodingKey {
         case type, text, mediaId, mimeType, durationMs, waveformSamples, transcript, transcription
@@ -1453,6 +1509,8 @@ struct CloudChatBlock: Codable, Hashable {
         transcript = try container.decodeIfPresent(String.self, forKey: .transcript)
         transcription = try container.decodeIfPresent(VoiceTranscription.self, forKey: .transcription)
         planCardSnapshot = type == "plan_card" ? try? PlanCard(from: decoder) : nil
+        facilitatorCard = type == "facilitator_card" ? try? FacilitatorCard(from: decoder) : nil
+        groupJoinRequest = type == "group_join_request" ? try? GroupJoinRequestCard(from: decoder) : nil
     }
 
     func encode(to encoder: Encoder) throws {
@@ -1465,6 +1523,8 @@ struct CloudChatBlock: Codable, Hashable {
         try container.encodeIfPresent(waveformSamples, forKey: .waveformSamples)
         try container.encodeIfPresent(transcript, forKey: .transcript)
         try container.encodeIfPresent(transcription, forKey: .transcription)
+        try facilitatorCard?.encode(to: encoder)
+        try groupJoinRequest?.encode(to: encoder)
     }
 
     init(text: String) {
@@ -1521,23 +1581,40 @@ struct CloudCanonicalHistory: Codable, Hashable {
     }
 }
 
+/// A server group event, such as "group.created", that a System notice
+/// describes. Its presence marks the notice as a timeline line.
+struct CloudChatGroupEvent: Codable, Hashable {
+    let type: String?
+    let actorAccountId: String?
+    let actorDisplayName: String?
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case actorAccountId = "actor_account_id"
+        case actorDisplayName = "actor_display_name"
+    }
+}
+
 struct CloudChatContent: Codable, Hashable {
     let schema: Int
     let blocks: [CloudChatBlock]
     let legacyAttachments: [CloudMessageAttachment]
     let canonicalHistory: CloudCanonicalHistory?
+    let groupEvent: CloudChatGroupEvent?
 
     init(body: String, attachments: [CloudMessageAttachment], voiceMessage: VoiceMessage? = nil) {
         schema = 1
         blocks = [CloudChatBlock(text: body)] + (voiceMessage.map { [CloudChatBlock(voiceMessage: $0)] } ?? [])
         legacyAttachments = voiceMessage == nil ? attachments : []
         canonicalHistory = nil
+        groupEvent = nil
     }
 
     enum CodingKeys: String, CodingKey {
         case schema, blocks
         case legacyAttachments = "legacy_attachments"
         case canonicalHistory = "canonical_history"
+        case groupEvent = "group_event"
     }
 
     init(from decoder: Decoder) throws {
@@ -1547,11 +1624,15 @@ struct CloudChatContent: Codable, Hashable {
         legacyAttachments = try container.decodeIfPresent([CloudMessageAttachment].self, forKey: .legacyAttachments) ?? []
         // Older or malformed optional history metadata must not hide the message.
         canonicalHistory = (try? container.decodeIfPresent(CloudCanonicalHistory.self, forKey: .canonicalHistory))?.validated
+        // Malformed event metadata leaves the notice as an ordinary message.
+        groupEvent = (try? container.decodeIfPresent(CloudChatGroupEvent.self, forKey: .groupEvent)) ?? nil
     }
 
     var body: String { blocks.compactMap(\.text).joined() }
     var voiceMessage: VoiceMessage? { blocks.lazy.compactMap(\.voiceMessage).first }
     var planCard: PlanCard? { blocks.lazy.compactMap(\.planCard).first }
+    var facilitatorCard: FacilitatorCard? { blocks.lazy.compactMap(\.facilitatorCard).first }
+    var groupJoinRequest: GroupJoinRequestCard? { blocks.lazy.compactMap(\.groupJoinRequest).first }
 }
 
 struct CloudChatReaction: Codable, Hashable {
@@ -1613,20 +1694,6 @@ struct CloudChatMessage: Codable, Hashable {
     }
 }
 
-struct CloudChatCursor: Codable, Hashable {
-    let conversationId: String
-    let accountId: String
-    let lastDeliveredSequence: Int64
-    let lastReadSequence: Int64
-
-    enum CodingKeys: String, CodingKey {
-        case conversationId = "conversation_id"
-        case accountId = "account_id"
-        case lastDeliveredSequence = "last_delivered_sequence"
-        case lastReadSequence = "last_read_sequence"
-    }
-}
-
 struct CloudChatEventPayload: Codable, Hashable {
     var messageIds: [String]? = nil
     var kind: String? = nil
@@ -1644,11 +1711,14 @@ struct CloudChatEventPayload: Codable, Hashable {
     let updatedByAccountId: String?
     let deviceId: String?
     var attachmentId: String? = nil, revision: Int64? = nil, change: String? = nil, title: String? = nil // `document.updated`
+    var readOutboxSnake: CloudChatReadOutbox? = nil, readOutboxCamel: CloudChatReadOutbox? = nil // read via `readOutbox`
+    var code: String? = nil // the room in `common_ground.room.updated` and `common_ground.gallery.updated`
+    var itemId: String? = nil, itemIds: [String]? = nil // the gallery items (with `change`) in `common_ground.gallery.updated`
 
     enum CodingKeys: String, CodingKey {
         case conversation, message, preferences, cursor, call, pinHistoryEvent, messageIds, kind, targetMessageId
-        case sessionId, messageId, scope, updatedAt, updatedByAccountId, attachmentId, revision, change, title
-        case deviceId = "deviceId"
+        case sessionId, messageId, scope, updatedAt, updatedByAccountId, attachmentId, revision, change, title, code, itemId, itemIds
+        case deviceId = "deviceId", readOutboxSnake = "read_outbox", readOutboxCamel = "readOutbox"
     }
 }
 
@@ -1878,13 +1948,6 @@ struct CloudAgentRun: Codable, Hashable {
     let createdAt: String
     let updatedAt: String
     var executionBackend: String? = nil
-}
-
-struct CloudSyncResponse: Codable, Hashable {
-    let cursor: String
-    let lastStreamSequence: Int64
-    let hasMore: Bool
-    let events: [CloudSyncEvent]
 }
 
 struct CloudSessionVisibility: Codable, Hashable {

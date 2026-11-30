@@ -1,19 +1,16 @@
-import { ChatWorkspaceControls } from '@/features/projects/ChatWorkspaceControls';
-import { isCloudAgentChat } from '@/features/projects/chatProjects';
-import { CloudChatWorkspaceRow } from '@/features/projects/CloudChatWorkspaceRow';
+import { ChatWorkspaceRow } from '@/features/projects/ChatWorkspaceControls';
 import { useId, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import type { AttachmentItem } from '@/features/chat/composerController.types';
 import { CHAT_COMPOSER_TEXTAREA_SELECTOR, focusComposerTextareaForNativeInput } from '@/features/chat/composerController.shared';
 import { useImeCompositionGuard } from '@/features/chat/imeComposition';
-import { useComposerSendGate } from '@/features/chat/composerSendGate';
+import { useComposerRouteAccountGuard } from '@/features/chat/useRouteAccountFallback';
+import { useModelRecoveryRegistration } from '@/features/chat/modelRecovery';
 import { extractClipboardFiles, extractPastedLocalFilePaths } from '@/features/chat/pasteAttachments';
 import { ComposerExpressivePicker } from '@/features/emoji/ComposerExpressivePicker';
-import {
-  BlobEmojiComposerInput,
-  type BlobEmojiComposerInputHandle,
-} from '@/features/emoji/BlobEmojiComposerInput';
+import { BlobEmojiComposerInput, type BlobEmojiComposerInputHandle } from '@/features/emoji/BlobEmojiComposerInput';
 import { blobEmojiComposerValue } from '@/features/emoji/blobEmojiComposerDom';
 import { insertEmojiAtSelection } from '@/features/emoji/emojiText';
 import {
@@ -140,12 +137,13 @@ export function MainComposer({
     && shouldUseCompactModelRouteMenu(conversation);
   const routeSelection = collaborationRouting.enabled && collaborationRouting.model
     ? collaborationRouting.model.selection : composerSelection;
-  const sendGate = useComposerSendGate({ paneKind: localRouting.paneKind, canConfigureModelRoute,
-    selection: routeSelection, providerOptions: composerProviderOptions });
-  const canSend = !sendGate.blocked;
-  const onSend: MainComposerProps['onSend'] = (draftOverride, attachmentOverride) => (
-    canSend ? sendMessage(draftOverride, attachmentOverride) : undefined
-  );
+  // Only the session route names an account, so only it can lose one; the replacement saves as a route menu pick does.
+  const sendGate = useComposerRouteAccountGuard({ sessionId: conversation.id, enabled: Boolean(collaborationRouting.enabled && collaborationRouting.model) && !collaborationRouting.busy,
+    paneKind: localRouting.paneKind, canConfigureModelRoute, selection: routeSelection, providerOptions: composerProviderOptions,
+    modelOptions: chatModelOptions ?? [], applyRoute: collaborationRouting.onSaveCompact });
+  const onSend: MainComposerProps['onSend'] = (draft, attachments) => (sendGate.blocked ? undefined : sendMessage(draft, attachments));
+  useModelRecoveryRegistration(canConfigureModelRoute && (useCompactRouteMenu || (collaborationRouting.enabled && collaborationRouting.model)) ? { selection: routeSelection,
+    providerOptions: composerProviderOptions, modelOptions: chatModelOptions ?? [], applyRoute: collaborationRouting.onSaveCompact, send: (text) => onSend(text, []) } : null);
   const voice = useVoiceComposer({
     conversation,
     cloudAccountId,
@@ -182,12 +180,10 @@ export function MainComposer({
           onForward={onForwardSelectedMessages}
         />
       ) : null}
-      {/* Cloud agent chats keep a grayed row; the controls hide themselves for chats that have no project and cannot choose one. */}
-      {editingMessage || voiceSurfaceActive || videoSurfaceActive ? null : isCloudAgentChat(conversation) ? (
-        <CloudChatWorkspaceRow key={conversation.id} sessionId={conversation.id} />
-      ) : (
-        <ChatWorkspaceControls key={conversation.id} conversation={conversation} disabled={display.activeLiveTurnIsRunning} />
+      {editingMessage || voiceSurfaceActive || videoSurfaceActive ? null : (
+        <ChatWorkspaceRow key={conversation.id} conversation={conversation} disabled={display.activeLiveTurnIsRunning} />
       )}
+      {display.notice}
       <ComposerDropSurface disabled={editingMessage} saveDesktopAttachments={(files) => (
         videoReviews.stage(saveDesktopAttachments(files))
       )}>
@@ -344,13 +340,11 @@ export function MainComposer({
               />
             </div>}
             {!editingMessage && collaborationRouting.enabled && collaborationRouting.error
-              ? <p className="app-error-text mt-1 text-[11px] leading-4 text-rose-500" role="alert">{collaborationRouting.error}</p> : null}
+              ? <ErrorLine className="mt-1">{collaborationRouting.error}</ErrorLine> : null}
             {!editingMessage && sendGate.notice
               ? <p className="mt-1 text-[11px] leading-4 text-[color:var(--utility-muted-text)]" role="status">{sendGate.notice}</p> : null}
             {messageEditError ? (
-              <p id={editErrorMessageId} className="app-error-text mt-1 text-[11px] leading-4 text-rose-500" role="alert">
-                {messageEditError}
-              </p>
+              <ErrorLine id={editErrorMessageId} className="mt-1">{messageEditError}</ErrorLine>
             ) : null}
           </div>
         </div>
@@ -402,16 +396,13 @@ export function MainComposer({
                 modelOptions={chatModelOptions && chatModelOptions.length > 0
                   ? chatModelOptions
                   : undefined}
-                onSave={collaborationRouting.onSaveCompact}
+                onSave={collaborationRouting.onSaveCompact} sharedRoute={localRouting.paneKind !== 'agent'}
               />
             ) : null}
             {!editingMessage && !voiceSurfaceActive && localRouting.paneKind === 'agent'
               && !collaborationRouting.enabled
               && (display.isNativeShell || localRouting.contextStatus) ? (
-                <ComposerRuntimeStatus
-                  contextStatus={localRouting.contextStatus}
-                  cacheText={localRouting.cacheText}
-                />
+                <ComposerRuntimeStatus contextStatus={localRouting.contextStatus} />
               ) : null}
             {!editingMessage && !voiceSurfaceActive && canConfigureModelRoute
               && localRouting.paneKind === 'agent'
@@ -454,7 +445,7 @@ export function MainComposer({
                     menu={{
                       openSelector: openComposerSelector,
                       agentSelectorOpen: collaborationRouting.agentSelectorOpen,
-                      compact: display.showCompanionPane,
+                      compact: display.showCompanionPane, sharedRoute: localRouting.paneKind !== 'agent',
                     }}
                     onSignIn={display.onOpenAuthentication}
                     options={{
@@ -485,7 +476,7 @@ export function MainComposer({
               </Button>
             ) : <VoiceComposerControls
               voice={voice}
-              hasSendableDraft={hasSendableDraft && canSend}
+              hasSendableDraft={hasSendableDraft && !sendGate.blocked}
               activeLiveTurnIsRunning={display.activeLiveTurnIsRunning}
               onSend={() => { void onSend(); }}
               stop={stop}

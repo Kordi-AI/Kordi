@@ -132,7 +132,7 @@ private struct ConversationThreadPresentationModifier: ViewModifier {
             content
                 // Back from a pushed discussion is the native chevron without the conversation title.
                 .background(NavigationMinimalBackButtonBridge())
-                .navigationDestination(item: $activeRootMessageID) { threadRootID in
+                .stableNavigationDestination(item: $activeRootMessageID) { threadRootID in
                     threadDestination(rootID: threadRootID)
                 }
         case .inspector:
@@ -265,6 +265,7 @@ struct ConversationView: View {
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
     private let initialConversation: ConversationSummary
     private let initialMessageID: String?
     private let showsThreadUnreadDivider: Bool
@@ -276,7 +277,11 @@ struct ConversationView: View {
     private let onNavigateThread: ((String, String?) -> Void)?
     private let onReplyInConversation: ((MessageActionSource) -> Void)?
     private let onOpenSessionDetails: ((ConversationSummary) -> Void)?
+    /// Leaves this screen after Delete chat on a closed chat; defaults to `dismiss`.
+    private let onClosedChatDeleted: ((ClosedChatDeleteTarget) -> Void)?
+    @State private var closedDeleteTarget: ClosedChatDeleteTarget?
     @State private var draft = ""
+    @State private var mentionMenuOpenCount = 0
     @State private var isSending = false
     @State private var stagedMessageIDs: [String] = []
     @State private var trajectoryViewport = ConversationTrajectoryViewport()
@@ -316,13 +321,13 @@ struct ConversationView: View {
     @State private var voiceRecorder = VoiceMessageRecorder()
     @State private var voiceHoldPresentation = VoiceHoldToTalkPresentation()
     @State private var previewURL: URL?
-    @State private var videoPreview: VideoPreviewPresentation?
     @State private var fullScreenVideoAttachmentID: String?
     @State private var liveShareURLs: [URL] = []
     @State private var showLiveShare = false
     @State private var shareItem: SharedFileItem?
     @State private var documentReader: DocumentReaderRequest?
     @State private var messageShareItem: SharedMessageItem?
+    @State private var reportTarget: ReportTarget?
     @State private var showSessionDetails = false
     @State private var authorProfileConversation: ConversationSummary?
     @State private var selectedBackgroundSession: BackgroundAgentSession?
@@ -336,6 +341,7 @@ struct ConversationView: View {
     @State private var completedForwardDestination: ConversationSummary?
     @State private var didPresentForwardPreview = false
     @State private var detailsMessage: ChatMessage?
+    @State private var seenByList: MessageSeenByTarget?
     @State private var pinTarget: ChatMessage?
     @State private var unpinTarget: PinnedMessageItem?
     @State private var editTarget: ChatMessage?
@@ -406,9 +412,11 @@ struct ConversationView: View {
         scopedThreadRootMessageID: String? = nil,
         onNavigateThread: ((String, String?) -> Void)? = nil,
         onReplyInConversation: ((MessageActionSource) -> Void)? = nil,
-        onOpenSessionDetails: ((ConversationSummary) -> Void)? = nil
+        onOpenSessionDetails: ((ConversationSummary) -> Void)? = nil,
+        onClosedChatDeleted: ((ClosedChatDeleteTarget) -> Void)? = nil
     ) {
         initialConversation = conversation
+        self.onClosedChatDeleted = onClosedChatDeleted
         self.initialMessageID = initialMessageID
         self.showsThreadUnreadDivider = showsThreadUnreadDivider
         self.companionContext = companionContext
@@ -466,11 +474,15 @@ struct ConversationView: View {
     private var isWaitingForLinkedBackgroundSession: Bool {
         linkedBackgroundSessionState == .running && messages.isEmpty
     }
+    /// Refetches which agents may be mentioned when the conversation or its
+    /// people change, when another account's agents change, and when an `@`
+    /// is typed, so an agent its owner just closed stops being offered.
     private var mentionTargetRefreshID: [String] {
-        [conversation.id] + ComposerMentionTargetCatalog.ownerAccountIDs(
-            for: conversation,
-            currentAccountID: model.account?.accountId ?? ""
-        )
+        [conversation.id, "\(model.agentDirectoryRevision)", "\(mentionMenuOpenCount)"]
+            + ComposerMentionTargetCatalog.ownerAccountIDs(
+                for: conversation,
+                currentAccountID: model.account?.accountId ?? ""
+            )
     }
     // Agent replies can span a viewport and leave stale lazy height estimates
     // during a follow-up send, including on iOS 27. Use measured row slots.
@@ -528,7 +540,7 @@ struct ConversationView: View {
             })?.id
         }
         let visibleStartIndex = timeline.count - visibleTimeline.count
-        let messagesById = Dictionary(uniqueKeysWithValues: renderedMessages.map { ($0.id, $0) })
+        let messageReferences = projection.messageReferences
         let presentationStartIndex = max(timeline.startIndex, visibleStartIndex - 1)
         var viewerCalendar = calendar
         viewerCalendar.timeZone = timeZone
@@ -539,7 +551,7 @@ struct ConversationView: View {
             calendar: viewerCalendar
         )
         let sessionPin = model.sessionPinsByID[conversation.sessionId]
-        let pinnedMessages = PinnedMessageItem.make(pin: sessionPin, conversationID: conversation.id, messagesByID: messagesById)
+        let pinnedMessages = PinnedMessageItem.make(pin: sessionPin, conversationID: conversation.id, messagesByID: messageReferences.messagesByID)
         let pinnedMessageIDs = Set(pinnedMessages.map(\.message.id))
         let activeConversationCall = model.activeCall(for: conversation)
         let coordinatorOwnsConversationCall = callCoordinator.activeCall?.call.id
@@ -549,7 +561,7 @@ struct ConversationView: View {
             model.pendingMentionMessages(for: conversation).map(\.id)
         )
         let pendingMentionCount = model.pendingMentionCount(for: conversation)
-        let newMessageCount = max(0, conversation.unreadCount)
+        let newMessageCount = scopedThreadRootMessageID == nil ? max(0, conversation.unreadCount - (model.threadAttentionBySession[conversation.sessionId]?.threadUnreadCount ?? 0)) : 0 // Main transcript only; discussion replies have their own cursor.
         let conversationTimeline = ScrollViewReader { proxy in
             let timelineContent = VStack(spacing: 0) {
                 if !coordinatorOwnsConversationCall,
@@ -592,6 +604,9 @@ struct ConversationView: View {
                 }
                 .clipped()
                 .animation(hasRevealedInitialViewport ? PinPresentationMotion.animation(reduceMotion: reduceMotion) : nil, value: pinnedMessages.map(\.id))
+                // The timeline below draws unclipped (see scrollClipDisabled), so keep the
+                // pinned bar above it or scrolled messages paint over the bar.
+                .zIndex(1)
                 GeometryReader { viewport in
                     ZStack {
                             ZStack(alignment: .bottomTrailing) {
@@ -654,7 +669,7 @@ struct ConversationView: View {
                                                         row: row,
                                                         presentation: presentation,
                                                         timeline: timeline,
-                                                        messagesByID: messagesById,
+                                                        messageReferences: messageReferences,
                                                         mentionTargets: mentionTargets,
                                                         isPendingMention: pendingMentionMessageIDs.contains(message.id),
                                                         pinnedMessageIDs: pinnedMessageIDs,
@@ -702,7 +717,7 @@ struct ConversationView: View {
                                                 .modifier(OutgoingMessageEntrance(
                                                     pendingPosition: stagedMessageIDs.contains(message.clientMessageId ?? message.id)
                                                         || (message.author == .agent && message.requestMessageId
-                                                            .flatMap { messagesById[$0] }
+                                                            .flatMap { messageReferences.message(for: $0) }
                                                             .map { stagedMessageIDs.contains($0.clientMessageId ?? $0.id) } == true)
                                                 ))
                                             }
@@ -851,7 +866,18 @@ struct ConversationView: View {
                 .contentShape(Rectangle())
 
                 if selectedMessageIDs.isEmpty {
-                    if !isWaitingForLinkedBackgroundSession {
+                    if model.isConversationClosed(conversation) {
+                        let notice = ClosedConversationNotice(conversation: conversation) {
+                            if case .group = model.closedChatDeleteTarget(for: conversation) { return true }
+                            return false
+                        }
+                        ClosedConversationBar(
+                            notice: notice,
+                            showsDelete: scopedThreadRootMessageID == nil && notice.offersDelete
+                        ) {
+                            closedDeleteTarget = model.closedChatDeleteTarget(for: conversation)
+                        }
+                    } else if !isWaitingForLinkedBackgroundSession {
                         ComposerView(
                             text: $draft,
                             attachments: $attachments,
@@ -1200,6 +1226,9 @@ struct ConversationView: View {
         .task(id: mentionTargetRefreshID) {
             await model.refreshMentionTargets(for: conversation)
         }
+        .onChange(of: draft.contains("@")) { _, hasMention in
+            if hasMention { mentionMenuOpenCount &+= 1 }
+        }
         .task {
             _ = await MessageDeleteParticleResources.prepared.value
         }
@@ -1232,6 +1261,7 @@ struct ConversationView: View {
         }
         .onAppear {
             prepareInitialConversationForDisplay()
+            if let prefill = ConversationDraftPrefill.take(for: initialConversation.id), draft.isEmpty { draft = prefill }
             isReadPresentationVisible = true
             synchronizeReadPresentation()
             if !conversation.kind.supportsQuotedReplies {
@@ -1250,7 +1280,7 @@ struct ConversationView: View {
             presentForwardPreviewIfNeeded()
             if ProcessInfo.processInfo.arguments.contains("--preview-message-details"),
                detailsMessage == nil,
-               let message = messages.last(where: { ($0.readByCount ?? 0) > 0 }) {
+               let message = messages.last(where: { $0.author == .me && $0.deliveryState == .read }) {
                 detailsMessage = message
             }
             if ProcessInfo.processInfo.arguments.contains("--preview-message-edit"),
@@ -1300,6 +1330,43 @@ struct ConversationView: View {
         .onChange(of: messages.last?.id) { _, _ in synchronizeReadPresentation() }
         .onChange(of: hasRevealedInitialViewport) { _, _ in
             synchronizeReadPresentation()
+            #if DEBUG
+            if model.isPreviewMode, hasRevealedInitialViewport, draft.isEmpty {
+                let arguments = ProcessInfo.processInfo.arguments
+                if arguments.contains("--preview-composer-mentions") {
+                    draft = "@"
+                    isComposerFocused = true
+                } else if arguments.contains("--preview-composer-stop") {
+                    draft = "Please include the accessibility review."
+                    isComposerFocused = true
+                }
+            }
+            #endif
+        }
+        .task(id: hasRevealedInitialViewport) {
+            #if DEBUG
+            guard model.isPreviewMode, hasRevealedInitialViewport,
+                  ProcessInfo.processInfo.arguments.contains("--preview-composer-typing") else { return }
+            // Drive the real composer with synthetic text for the local motion preview.
+            do {
+                try await Task.sleep(for: .seconds(1))
+                isComposerFocused = true
+                try await Task.sleep(for: .seconds(1))
+                for character in "Can you review the release checklist and include the accessibility checks?" {
+                    draft.append(character)
+                    try await Task.sleep(for: .milliseconds(65))
+                }
+                try await Task.sleep(for: .seconds(2))
+                while !draft.isEmpty {
+                    draft.removeLast()
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                try await Task.sleep(for: .seconds(1))
+                isComposerFocused = false
+            } catch {
+                // View disappearance cancels the scripted preview.
+            }
+            #endif
         }
         .onChange(of: scenePhase) { _, _ in
             if scenePhase == .background {
@@ -1315,7 +1382,8 @@ struct ConversationView: View {
             }
             synchronizeReadPresentation()
         }
-        .onChange(of: conversation.id) { _, _ in
+        .onChange(of: conversation.id) { previousID, _ in
+            ConversationModalPresenter.dismiss(ownedBy: previousID)
             voiceHoldPresentation.dismiss()
             voiceRecorder.cancel()
             videoReview?.discardOwnedFile()
@@ -1323,11 +1391,13 @@ struct ConversationView: View {
             cameraPhotoReview = nil
             videoReview = nil
             queuedVideoReviews = []
-            videoPreview = nil
             fullScreenVideoAttachmentID = nil
             synchronizeReadPresentation()
         }
         let conversationPresentations = conversationLifecycle
+        .closedChatDeleteConfirmation($closedDeleteTarget) { deleted in
+            if let onClosedChatDeleted { onClosedChatDeleted(deleted) } else { dismiss() }
+        }
         .fileImporter(
             isPresented: $showFileImporter,
             allowedContentTypes: [.item],
@@ -1362,15 +1432,6 @@ struct ConversationView: View {
             )
         }
         .quickLookPreview($previewURL)
-        .fullScreenCover(item: $videoPreview, onDismiss: {
-            fullScreenVideoAttachmentID = nil
-        }) { presentation in
-            FullScreenMessageVideo(
-                player: presentation.player,
-                name: presentation.attachment.name,
-                poster: presentation.poster
-            )
-        }
         .sheet(isPresented: $showLiveShare) { ActivityShareSheet(items: liveShareURLs) }
         .sheet(item: $shareItem) { item in
             ActivityShareSheet(items: [item.url])
@@ -1381,9 +1442,9 @@ struct ConversationView: View {
         .navigationDestination(isPresented: $showSessionDetails) {
             ConversationDetailsPage(conversation: conversation)
         }
-        .navigationDestination(item: $documentReader) { DocumentReaderScreen(request: $0) }
+        .stableNavigationDestination(item: $documentReader) { DocumentReaderScreen(request: $0) }
         .authorProfileDestination(item: $authorProfileConversation, source: conversation)
-        .navigationDestination(item: $selectedBackgroundSession) { session in
+        .stableNavigationDestination(item: $selectedBackgroundSession) { session in
             AgentSubsessionView(sessionId: session.sessionId)
         }
         .sheet(item: $forwardRequest, onDismiss: finishForwardDismissal) { request in
@@ -1392,15 +1453,9 @@ struct ConversationView: View {
                 completedForwardDestination = destination
             }
         }
-        .sheet(item: $detailsMessage) { message in
-            MessageDetailsSheet(
-                message: message,
-                readers: MessageReadReceiptPresentation.readers(
-                    for: message,
-                    in: conversation
-                )
-            )
-        }
+        .conversationSafety(report: $reportTarget)
+        .sheet(item: $detailsMessage) { MessageDetailsSheet(message: $0) }
+        .sheet(item: $seenByList) { MessageReadersSheet(target: $0, load: model.messageReaders) }
         return conversationPresentations
         .alert(
             "Message action failed",
@@ -1443,7 +1498,7 @@ struct ConversationView: View {
                 sourceConversation: conversation
             )
         }
-        .navigationDestination(item: $forwardedDestination) { destination in
+        .stableNavigationDestination(item: $forwardedDestination) { destination in
             ConversationView(conversation: destination)
         }
     }
@@ -1470,7 +1525,7 @@ struct ConversationView: View {
         row: ConversationTimelineRow,
         presentation: ConversationMessagePresentation,
         timeline: [ChatMessage],
-        messagesByID: [String: ChatMessage],
+        messageReferences: MessageReferenceIndex,
         mentionTargets: [ComposerMentionTarget],
         isPendingMention: Bool,
         pinnedMessageIDs: Set<String>,
@@ -1484,7 +1539,7 @@ struct ConversationView: View {
     ) -> some View {
         let message = row.message
         let avatar = avatarIdentity(for: message, mentionTargets: mentionTargets)
-        let replySource = message.quotedReplyMessageId.flatMap { messagesByID[$0] }
+        let replySource = message.quotedReplyMessageId.flatMap { messageReferences.message(for: $0) }
         let backgroundSessions = message.backgroundAgentSessions.map {
             BackgroundAgentSessionPresentation(
                 session: $0,
@@ -1499,7 +1554,21 @@ struct ConversationView: View {
                 ConversationTimestampDivider(date: message.createdAt)
             }
 
-            if message.isSystemNotice {
+            if let joinRequest = message.groupJoinRequest {
+                // The card replaces the notice's plain-text line.
+                GroupJoinRequestCardView(
+                    snapshot: joinRequest,
+                    accountId: model.account?.accountId,
+                    memberName: { accountId in
+                        conversation.groupParticipants.first { $0.accountId == accountId }?.displayName
+                    },
+                    request: { id, action in
+                        try await model.groupJoinRequest(id: id, action: action)
+                    }
+                )
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            } else if message.isSystemNotice {
                 SystemNoticeRow(text: AgentModelPresentation.notice(message))
                     .padding(.vertical, 8)
             } else {
@@ -1511,7 +1580,7 @@ struct ConversationView: View {
                         || ((conversation.kind == .group || KordiSystemIdentity.isSystemNotice(message))
                             && message.author == .person
                             && !presentation.groupedWithPrevious),
-                    showAvatar: presentation.showsAvatar,
+                    showAvatar: message.author == .agent ? !presentation.continuesAgentRun : presentation.showsAvatar,
                     replySourceMessage: replySource,
                     replySourceAvatar: replySource.map { avatarIdentity(for: $0, mentionTargets: mentionTargets) },
                     isHighlighted: highlightedMessageID == message.id,
@@ -1533,7 +1602,7 @@ struct ConversationView: View {
                     threadAgentState: threadAgentState,
                     quoteReplyCount: conversation.kind.supportsQuotedReplies ? quoteReplyIDs.count : 0,
                     selfDisplayName: model.account?.displayName,
-                    showsAvatarSlot: message.author != .agent,
+                    showsAvatarSlot: true,
                     authorAvatar: avatar,
                     ownAccountId: model.account?.accountId,
                     automaticallyPresentsActions: (
@@ -1555,6 +1624,7 @@ struct ConversationView: View {
                             conversations: model.conversations
                         )
                     },
+                    opensAuthorProfile: !MessageAuthorIdentity.isDeletedAccount(message, in: conversation),
                     onOpenMentionProfile: openMentionProfile,
                     onRetry: {
                         await model.retry(message, in: conversation)
@@ -1571,6 +1641,9 @@ struct ConversationView: View {
                     },
                     onPlanCardAction: { action in
                         await model.performPlanCardAction(action)
+                    },
+                    onFacilitatorCardRequest: { id, action in
+                        try await model.facilitatorCard(id: id, action: action)
                     },
                     onUpdateActionFrame: { frame in
                         updateMessageActionFrame(for: message.id, frame: frame, viewportFrame: viewportFrame)
@@ -1623,17 +1696,18 @@ struct ConversationView: View {
                         await model.prepareAttachmentPreviewImage(attachment)
                     },
                     onOpenVideo: { attachment, player, poster in
-                        let videoPresentation = VideoPreviewPresentation(
-                            attachment: attachment,
-                            inlinePlayer: player,
-                            poster: poster
-                        )
                         player.pause()
                         fullScreenVideoAttachmentID = attachment.id
                         Task { @MainActor in
                             await Task.yield()
                             guard fullScreenVideoAttachmentID == attachment.id else { return }
-                            videoPreview = videoPresentation
+                            dismissKeyboard()
+                            // Fades in over the chat like the image viewer and closes with a drag down.
+                            ConversationModalPresenter.present(ownerID: conversation.id, transparent: true,
+                                transition: .crossDissolve, interfaceStyle: .dark, statusBarStyle: .lightContent,
+                                onDismiss: { fullScreenVideoAttachmentID = nil }) { close in
+                                FullScreenMessageVideo(player: player, name: attachment.name, poster: poster, onClose: close)
+                            }
                         }
                     },
                     onAddAttachmentToMediaLibrary: { attachment in
@@ -1659,6 +1733,7 @@ struct ConversationView: View {
                     onConfirmPin: { shared in pinMessage(message, shared: shared) }
                 )
                 .equatable()
+                .blockedAuthorCollapse(message, in: conversation)
                 .background(alignment: .bottomTrailing) {
                     if messageLayout == .chat, presentation.showsAvatar, let groupID = presentation.outgoingAvatarGroupID {
                         ConversationOutgoingAvatarAnchorView(
@@ -1762,7 +1837,6 @@ struct ConversationView: View {
         timeline: [ChatMessage],
         usableFrame: CGRect
     ) -> some View {
-        let readReceiptReaders = MessageReadReceiptPresentation.readers(for: message, in: conversation)
         return
             MessageActionOverlay(
                 message: message,
@@ -1808,11 +1882,9 @@ struct ConversationView: View {
                     : (conversation.kind == .group ? "Delete for everyone" : "Delete for me and \(conversation.displayName)"),
                 isPinned: pinnedMessageIDs.contains(message.id),
                 mediaAttachment: messageActionAttachment,
-                readReceiptLabel: MessageReadReceiptPresentation.label(
-                    for: message,
-                    readers: readReceiptReaders
-                ),
-                readReceiptReaders: readReceiptReaders,
+                seenByTarget: MessageSeenByPresentation.target(for: message, in: conversation, isPreviewMode: model.isPreviewMode),
+                loadSeenBy: model.messageReaders,
+                onShowSeenBy: { target in seenByList = target; dismissMessageActions() },
                 onSheetAction: { action in pendingThreadMessageAction = action },
                 onDismiss: dismissMessageActions,
                 onReviewAttachment: {
@@ -1888,10 +1960,7 @@ struct ConversationView: View {
                     dismissMessageActions()
                 },
                 onForward: {
-                    forwardRequest = MessageForwardRequest(
-                        sourceConversation: conversation,
-                        messages: [message]
-                    )
+                    forwardRequest = MessageForwardRequest(sourceConversation: conversation, messages: [message])
                     dismissMessageActions()
                 },
                 onEdit: {
@@ -1908,7 +1977,8 @@ struct ConversationView: View {
                 onSelect: {
                     toggleSelection(message.id)
                     dismissMessageActions()
-                }
+                },
+                onReport: ReportTarget.messageAction(for: message, in: conversation, model: model) { reportTarget = $0; dismissMessageActions() }
             )
     }
 
@@ -1985,10 +2055,8 @@ struct ConversationView: View {
         in timeline: [ChatMessage],
         proxy: ScrollViewProxy
     ) {
-        guard let sourceIndex = timeline.firstIndex(where: {
-            MessageQuotePresentation.message($0, matchesReference: messageReference)
-        }) else { return }
-        let messageID = timeline[sourceIndex].id
+        let messageID = MessageReferenceIndex(messages: timeline).resolve(messageReference)
+        guard let sourceIndex = timeline.firstIndex(where: { $0.id == messageID }) else { return }
         let targetIdentity = model.timelineIdentity(for: timeline[sourceIndex])
         let requiredLimit = timeline.count - sourceIndex
         let needsWiderWindow = requiredLimit > visibleMessageLimit
@@ -2255,7 +2323,8 @@ struct ConversationView: View {
 
     private func openMentionProfile(accountID: String) {
         if conversation.kind == .person, conversation.peerAccountId == accountID {
-            authorProfileConversation = conversation
+            // A deleted account has no profile to open.
+            if !conversation.peerAccountDeleted { authorProfileConversation = conversation }
             return
         }
         guard let participant = conversation.groupParticipants.first(where: {
@@ -2622,6 +2691,8 @@ struct ConversationView: View {
             }
             let senderId = message.author == .me ? model.account?.accountId
                 : snapshot.messages.first(where: { $0.id == message.id })?.senderAccountId
+            // The stand-in's member row may carry a generated picture; it is never drawn.
+            if KordiDeletedAccount.isStandIn(senderId) { return MessageAuthorIdentity.deletedAccount }
             let member = snapshot.participants?.first { $0.accountId == senderId }
             return ConversationAvatarIdentity(name: member?.displayName ?? message.authorName,
                 source: member?.avatarUrl ?? (message.author == .me ? model.account?.avatar.imageSource : nil),
@@ -2642,6 +2713,7 @@ struct ConversationView: View {
                         if conversation.subsessionId == nil { sessionActionsButton }
                     }
                 }
+                .sharedBackgroundVisibility(ConversationHeaderTrailingLabel.hidesSharedBackground(for: conversation) ? .hidden : .automatic)
             } else {
                 ToolbarItem(placement: .principal) { conversationTitleButton }
                 if canOpenCompanionPanel {
@@ -2666,7 +2738,7 @@ struct ConversationView: View {
         .buttonStyle(.plain)
         .modifier(ConversationTitleSurface())
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel("\(conversation.displayName), \(conversationHeaderStatus)")
+        .accessibilityLabel([conversation.displayName, conversationHeaderStatus].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHint("Opens conversation details")
         .accessibilityIdentifier("conversation-title")
     }
@@ -2706,6 +2778,9 @@ struct ConversationView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Agent is working")
+            } else if conversation.peerAccountDeleted {
+                // A deleted account has no presence to show.
+                EmptyView()
             } else if conversation.kind == .person, !conversation.representsKordiSupport {
                 ContactPresenceStatusText(
                     presence: model.contactPresenceByAccountID[conversation.peerAccountId]
@@ -2726,9 +2801,7 @@ struct ConversationView: View {
 
     private var sessionActionsButton: some View {
         Button(action: openSessionDetails) {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .frame(width: 44, height: 44)
+            ConversationHeaderTrailingLabel(conversation: conversation)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2746,10 +2819,12 @@ struct ConversationView: View {
         case .agent:
             agentHeaderStatus
         case .group:
-            "\(max(2, conversation.groupParticipants.count)) participants"
+            ConversationOrganizationLabel.groupStatus(for: conversation)
         case .person:
             if conversation.representsKordiSupport {
                 "Official Kordi support"
+            } else if conversation.peerAccountDeleted {
+                ""
             } else {
                 ContactPresencePresentation.label(
                     for: model.contactPresenceByAccountID[conversation.peerAccountId]
@@ -2794,7 +2869,7 @@ struct ConversationView: View {
     }
 
     private var canOpenCompanionPanel: Bool {
-        allowsCompanionPanel
+        allowsCompanionPanel && conversation.personalAgentId == nil
     }
 
     private func openCompanionPanel() {
@@ -2963,7 +3038,8 @@ struct ConversationView: View {
         guard isReadPresentationVisible else { return } // The chat closed during the menu delay.
         ConversationModalPresenter.present(ownerID: conversation.id) { close in
             PhotoLibrarySendPicker(allowsSeparateMessages: conversation.kind != .agent, onSend: sendPhotoSelection,
-                onError: { model.errorMessage = $0 }, onClose: close).environment(\.kordiChatTheme, chatTheme).tint(chatTheme.accent)
+                onError: { model.errorMessage = $0 }, onClose: close, onPreparing: { isPreparingAttachments = $0 })
+                .environment(\.kordiChatTheme, chatTheme).tint(chatTheme.accent)
         }
     }
 
@@ -3000,6 +3076,7 @@ struct ConversationView: View {
     private func canSendWithCurrentAuthentication(
         mention: ComposerMentionTarget?
     ) -> Bool {
+        guard model.allowsAIRequest(for: conversation, mention: mention) else { return false }
         // The bound Agent owner's runtime authenticates shared subsession turns.
         if conversation.subsessionId != nil { return true }
         let invokesOwnedAgent = ProviderAuthenticationPolicy.requiresAuthentication(
@@ -3108,21 +3185,27 @@ struct ConversationView: View {
         }
     }
 
+    /// The camera already offers Retake and Use Video, so a recorded video is
+    /// sent without a second review page.
     private func importCameraVideo(_ url: URL) {
         guard !isPreparingAttachments else { return }
         isPreparingAttachments = true
         Task {
-            defer { isPreparingAttachments = false }
+            let attachment: PendingAttachment
             do {
+                defer { isPreparingAttachments = false }
                 guard attachments.count < PendingAttachmentLoader.maximumAttachmentCount else {
                     throw AttachmentTransferError.tooManyFiles(
                         PendingAttachmentLoader.maximumAttachmentCount
                     )
                 }
-                let attachment = try await PendingAttachmentLoader.loadCameraVideo(url)
-                enqueueVideoReviews([attachment])
+                attachment = try await PendingAttachmentLoader.loadCameraVideo(url)
             } catch {
                 model.errorMessage = error.localizedDescription
+                return
+            }
+            if !(await sendPhotoSelection([attachment], grouping: .combined)) {
+                attachment.discardOwnedFile()
             }
         }
     }
@@ -3248,7 +3331,7 @@ private struct ConversationCallBanner: View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(chatTheme.accentForeground)
                 .frame(width: 38, height: 38)
                 .background(chatTheme.accent.gradient, in: Circle())
 
@@ -3370,7 +3453,7 @@ enum ConversationTimelineScrollBehavior {
             || previous.mentions != current.mentions || previous.reactions != current.reactions { return true }
         if previous.agentExecution != current.agentExecution || previous.agentQueuePosition != current.agentQueuePosition
             || previous.backgroundAgentSessions != current.backgroundAgentSessions
-            || previous.agentReplyEnding != current.agentReplyEnding { return true }
+            || previous.agentReplyEnding != current.agentReplyEnding || previous.sources != current.sources { return true }
         return previous.author != current.author || previous.authorName != current.authorName
             || previous.senderOwnerName != current.senderOwnerName || previous.errorMessage != current.errorMessage
             || (previous.editedAt != nil) != (current.editedAt != nil)
@@ -3566,7 +3649,7 @@ enum ConversationTimestampFormatter {
     }
 }
 
-private struct SystemNoticeRow: View {
+struct SystemNoticeRow: View {
     let text: String
 
     var body: some View {
@@ -3658,7 +3741,7 @@ private struct MentionNavigationButton: View {
                 .overlay(alignment: .topTrailing) {
                     Text(ConversationAttentionBadge.countLabel(count))
                         .font(.caption2.bold())
-                        .foregroundStyle(.white)
+                        .foregroundStyle(chatTheme.accentForeground)
                         .padding(.horizontal, 5)
                         .frame(minWidth: 20, minHeight: 20)
                         .background(chatTheme.accent, in: Capsule())
@@ -3698,7 +3781,7 @@ private struct LatestMessageButton: View {
                     if count > 0 {
                         Text(ConversationAttentionBadge.countLabel(count))
                             .font(.caption2.bold())
-                            .foregroundStyle(.white)
+                            .foregroundStyle(chatTheme.accentForeground)
                             .padding(.horizontal, 5)
                             .frame(minWidth: 20, minHeight: 20)
                             .background(chatTheme.accent, in: Capsule())
@@ -4097,7 +4180,7 @@ private struct EmptyConversation: View {
                     imageSource: conversation.avatarSource,
                     kind: conversation.kind,
                     size: 68,
-                    seed: conversation.agentId?.nonEmpty ?? conversation.peerAccountId.nonEmpty ?? conversation.sessionId
+                    seed: conversation.avatarSeed
                 )
             }
             VStack(spacing: 5) {
@@ -4167,7 +4250,7 @@ private struct ThreadNavigationButton: View {
                 .background(.regularMaterial, in: Circle())
                 .overlay { Circle().stroke(Color(uiColor: .separator).opacity(0.5), lineWidth: 0.5) }
                 .overlay(alignment: .topTrailing) {
-                    Text(ConversationAttentionBadge.countLabel(count)).font(.caption2.bold()).foregroundStyle(.white)
+                    Text(ConversationAttentionBadge.countLabel(count)).font(.caption2.bold()).foregroundStyle(chatTheme.accentForeground)
                         .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                         .background(chatTheme.accent, in: Capsule()).offset(x: 7, y: -6)
                 }
@@ -4224,5 +4307,64 @@ private struct NavigationMinimalBackButtonBridge: UIViewControllerRepresentable 
                 candidate = controller.parent
             }
         }
+    }
+}
+
+/// What replaces the composer of a closed chat.
+enum ClosedConversationNotice: Equatable {
+    /// The whole group was closed, not only this channel.
+    case group
+    case channel
+    /// A person chat kept after the other account was deleted: the server
+    /// closes a direct chat for no other reason.
+    case accountDeleted
+
+    init(conversation: ConversationSummary, groupClosed: () -> Bool) {
+        if conversation.kind == .person || conversation.peerAccountDeleted {
+            self = .accountDeleted
+        } else {
+            self = groupClosed() ? .group : .channel
+        }
+    }
+
+    var line: String {
+        switch self {
+        case .group: String(localized: "This group was closed")
+        case .channel: String(localized: "This channel was closed")
+        case .accountDeleted: KordiDeletedAccount.closedLine
+        }
+    }
+
+    /// A chat with a deleted account shows its line alone.
+    var offersDelete: Bool { self != .accountDeleted }
+}
+
+/// Replaces the composer in a closed chat; the history stays readable.
+struct ClosedConversationBar: View {
+    var notice = ClosedConversationNotice.group
+    let showsDelete: Bool
+    let onDelete: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(notice.line)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+            if showsDelete {
+                Button("Delete chat", action: onDelete)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.red)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("closed-chat-delete")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 46)
+        .background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        .padding(.horizontal, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("closed-conversation-bar")
     }
 }

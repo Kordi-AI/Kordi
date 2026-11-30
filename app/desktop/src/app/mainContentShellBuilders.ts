@@ -51,10 +51,12 @@ export function buildChatsPageProps(args: MainContentShellArgs): ComponentProps<
     setDesktopSessionRenameDraft: args.setDesktopSessionRenameDraft,
     onRenameDesktopSession: args.handleRenameDesktopSession,
     onRenameChatSession: args.handleRenameChatSession,
+    onDeleteChatSession: args.handleDeleteChatSession,
     },
     transcript: {
     chatTranscriptScrollRef: args.chatTranscriptScrollRef,
     canonicalHasOlderBySessionId: args.canonicalHasOlderBySessionId,
+    browserGroupHistory: args.browserGroupHistory,
     onLoadOlderCanonicalSessionMessages: args.loadOlderCanonicalSessionMessages,
     onTranscriptScroll: args.onChatTranscriptScroll,
     onCompanionReadPresentationChange: args.onCompanionReadPresentationChange,
@@ -125,7 +127,6 @@ export function buildChatsPageProps(args: MainContentShellArgs): ComponentProps<
     runtime: {
     composerControlsRef: args.composerControlsRef,
     activeRuntimeContextStatus: args.activeRuntimeContextStatus,
-    activeRuntimeCacheText: args.activeRuntimeCacheText,
     composerSelection: args.composerSelectionChat,
     openComposerSelector: args.openComposerSelector,
     toggleComposerSelector: args.toggleComposerSelector,

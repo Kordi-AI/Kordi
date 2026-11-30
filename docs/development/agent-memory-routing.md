@@ -1,12 +1,12 @@
 # Agent-logged memories: where each one goes
 
 Status: proposal, 2026-10-22, for owner review before any code. First
-implementation slice of [#1977](https://github.com/Kordi-Lab/Kordi/issues/1977)
+implementation slice of [#1977](https://github.com/Kordi-AI/Kordi/issues/1977)
 (Human Context Protocol for Kordi memory). Builds on
 [hcp-memory-plan.md](hcp-memory-plan.md),
 [issue-1710-memory-controls.md](issue-1710-memory-controls.md) and
 [../common-ground.md](../common-ground.md). Also closes the "isolation in
-the agent" bullet of [#1971](https://github.com/Kordi-Lab/Kordi/issues/1971).
+the agent" bullet of [#1971](https://github.com/Kordi-AI/Kordi/issues/1971).
 
 ## The use case
 
@@ -48,8 +48,9 @@ what kind of information it is. Product copy keeps saying "memory".
   (`common_ground/build/gather.rs`) reads the owner's own memories in every
   scope, up to 200, newest first, for every profile alike; the profile's
   lens prompt (`common_ground/prompt.rs`) is what keeps work out of the
-  health card. A memory reaches a card only when the owner rebuilds it
-  ("Rebuild from memory" on the card page). Topics cite evidence; a cited
+  health card. A memory reaches a card when the owner rebuilds it
+  ("Rebuild" on the card page), or through an automatic update when the card's
+  "Rebuild automatically" setting is on. Topics cite evidence; a cited
   memory shows as a reference with source "Memory".
 - The keyword guard (`agent/crates/tools/src/memory_guard.rs`) rejects
   diagnosis-level health terms, financial details, credentials and

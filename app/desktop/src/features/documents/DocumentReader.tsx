@@ -2,6 +2,7 @@ import { LoaderCircle } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import { cn } from '@/lib/utils';
 
 import { DocumentBlockAnnotations, type DocumentBlockThreadProps } from './DocumentBlock';
@@ -27,7 +28,7 @@ import { useOutsideDismiss } from './useOutsideDismiss';
 import { UPDATED_ELSEWHERE } from './useCloudDocumentEdits';
 import type { DocumentEditorHandle } from './editor/DocumentEditor';
 import type { DocumentRoomOptions, ProviderFactory } from './editor/documentRoom';
-import { presenceColor, type DocumentCollabState } from './documentPresence';
+import { NO_COLLAB, presenceColor, type DocumentCollabState } from './documentPresence';
 
 // Tiptap loads with the first document, not with the app.
 const DocumentEditor = lazy(() => import('./editor/DocumentEditor'));
@@ -60,8 +61,8 @@ function startsWithLevelOneHeading(source: string | undefined) {
 export function DocumentReader({ api: apiOverride, dateLabel, onOpenSession, initialShareOpen = false, className, onTitle, onRenameAvailable, onReload, onEditor, collabTransport, ...source }: DocumentReaderProps) {
   const api = useMemo(() => apiOverride ?? documentShareApiForEnvironment(), [apiOverride]);
   const host = useDocumentReaderHost();
-  const [collabState, setCollabState] = useState<DocumentCollabState>({ status: 'offline', peers: [] });
-  const reader = useDocumentReader(source, api, collabState.status === 'connected');
+  const [collabState, setCollabState] = useState<DocumentCollabState>(NO_COLLAB);
+  const reader = useDocumentReader(source, api, collabState.bound);
   const { document, mode } = reader;
   const isHtml = reader.format === 'html';
   const [shareOpen, setShareOpen] = useState(initialShareOpen);
@@ -90,7 +91,13 @@ export function DocumentReader({ api: apiOverride, dateLabel, onOpenSession, ini
     onRenameAvailable?.(renameTitle);
     return () => onRenameAvailable?.(null);
   }, [onRenameAvailable, renameTitle]);
-  const author = document?.author ?? (mode === 'local' ? host.viewer : null);
+  const documentAuthor = document?.author ?? (mode === 'local' ? host.viewer : null);
+  // Older servers omit uploaded avatar markers from document responses.
+  // Use the signed-in profile only when it belongs to this exact author.
+  const author = documentAuthor?.accountId && documentAuthor.accountId === host.viewer?.accountId
+    && !documentAuthor.avatarUrl && host.viewer.avatarUrl
+    ? { ...documentAuthor, avatarUrl: host.viewer.avatarUrl }
+    : documentAuthor;
   const agentName = document?.agent?.displayName ?? host.agentName;
   const viewerIsOwner = mode === 'local' || document?.viewer === 'owner';
   const badge: DocumentBadge = mode === 'local' ? 'local' : null;
@@ -209,6 +216,7 @@ export function DocumentReader({ api: apiOverride, dateLabel, onOpenSession, ini
                 collab={collab}
                 onCollab={setCollabState}
                 onSnapshot={reader.replaceDocument}
+                storeDocument={reader.storeDocument}
                 createProvider={collabTransport?.createProvider}
                 roomTiming={collabTransport?.timing}
                 blocks={reader.editorBlocks}
@@ -253,7 +261,7 @@ export function DocumentReader({ api: apiOverride, dateLabel, onOpenSession, ini
           shared={blockShared}
         />
       ) : null}
-      {reader.actionError && !shareOpen ? <div className="app-document-error" role="alert">{reader.actionError}</div> : null}
+      {reader.actionError && !shareOpen ? <ErrorLine className="app-document-error">{reader.actionError}</ErrorLine> : null}
       {reader.saveNotice ? (
         <div className="app-document-toast" role="status">{reader.saveNotice}</div>
       ) : null}

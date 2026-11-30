@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { Download, ExternalLink, LoaderCircle } from 'lucide-react';
+import { Copy, Download, ExternalLink, LoaderCircle } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { ErrorLine } from '@/components/ui/ErrorLine';
+import { copyAttachmentImage } from '@/features/chat/attachmentImageClipboard';
 import { defaultCloudAuthClient } from '@/features/cloud/authClient';
 import {
   downloadCloudAttachmentToLocalPath,
@@ -28,10 +30,25 @@ export function AttachmentActions({ attachment, variant = 'icon' }: {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadedPath, setDownloadedPath] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copying' | 'copied'>('idle');
   const canDownload = Boolean((attachment.localPath && isNativeShell()) || attachment.attachmentId);
   const canOpen = Boolean(((downloadedPath ?? attachment.localPath) && isNativeShell()));
+  const canCopy = attachment.kind === 'image'
+    && Boolean(attachment.localPath || attachment.attachmentId || attachment.downloadUrl);
 
-  if (!canDownload && !canOpen) return null;
+  if (!canDownload && !canOpen && !(variant === 'menu' && canCopy)) return null;
+
+  async function handleCopy() {
+    setCopyStatus('copying');
+    setError(null);
+    try {
+      await copyAttachmentImage(attachment);
+      setCopyStatus('copied');
+    } catch (copyError) {
+      setCopyStatus('idle');
+      setError(copyError instanceof Error ? copyError.message : 'Unable to copy image.');
+    }
+  }
 
   async function ensureLocalPath() {
     if (attachment.localPath) return attachment.localPath;
@@ -129,22 +146,28 @@ export function AttachmentActions({ attachment, variant = 'icon' }: {
   }
 
   if (variant === 'menu') {
-    const menuButtonClass = 'app-transient-flat-action app-transient-action-row flex w-full items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-left transition disabled:cursor-not-allowed disabled:opacity-55';
+    const menuButtonClass = 'app-dense-menu-row disabled:cursor-not-allowed';
     return (
       <div className="flex min-w-[170px] flex-col">
-        <button type="button" role="menuitem" onClick={() => void handleDownload()} disabled={isDownloading} className={menuButtonClass} aria-label={`Download ${attachment.name}`}>
+        {canCopy ? (
+          <button type="button" role="menuitem" onClick={() => void handleCopy()} disabled={copyStatus === 'copying'} className={menuButtonClass} aria-label={`Copy image ${attachment.name}`}>
+            <Copy className="app-transient-action-icon" />
+            <span role="status" className="app-transient-action-label">{copyStatus === 'copying' ? 'Copying…' : copyStatus === 'copied' ? 'Copied' : 'Copy image'}</span>
+          </button>
+        ) : null}
+        {canDownload ? <button type="button" role="menuitem" onClick={() => void handleDownload()} disabled={isDownloading} className={menuButtonClass} aria-label={`Download ${attachment.name}`}>
           <Download className="app-transient-action-icon" />
           <span className="app-transient-action-label">{attachment.livePhoto ? 'Download Live Photo originals' : downloadedPath ? 'Download again' : 'Download'}</span>
-        </button>
+        </button> : null}
         {canOpen ? (
           <button type="button" role="menuitem" onClick={() => void handleOpen()} className={menuButtonClass} aria-label={`Open ${attachment.name} with local app`}>
             <ExternalLink className="app-transient-action-icon" />
             <span className="app-transient-action-label">Open with local app</span>
           </button>
         ) : null}
-        {isDownloading ? <span className="app-transient-muted app-transient-status px-2.5 pb-1">Downloading…</span> : null}
-        {downloadedPath && !isDownloading ? <span className="app-transient-muted app-transient-status px-2.5 pb-1">Downloaded</span> : null}
-        {error ? <span className="app-error-text app-transient-status max-w-[190px] px-2.5 pb-1 text-rose-300">{error}</span> : null}
+        {isDownloading ? <span className="app-dense-menu-label">Downloading…</span> : null}
+        {downloadedPath && !isDownloading ? <span className="app-dense-menu-label">Downloaded</span> : null}
+        {error ? <ErrorLine className="mt-0 max-w-[190px] px-2.5 pb-1">{error}</ErrorLine> : null}
       </div>
     );
   }
@@ -164,7 +187,7 @@ export function AttachmentActions({ attachment, variant = 'icon' }: {
       </div>
       {isDownloading ? <span className="text-[10px] text-slate-400">Downloading…</span> : null}
       {downloadedPath && !isDownloading ? <span className="text-[10px] text-slate-400">Downloaded</span> : null}
-      {error ? <span className="app-error-text max-w-[160px] text-right text-[10px] text-rose-300">{error}</span> : null}
+      {error ? <ErrorLine align="end" className="mt-0 max-w-[160px]">{error}</ErrorLine> : null}
     </div>
   );
 }

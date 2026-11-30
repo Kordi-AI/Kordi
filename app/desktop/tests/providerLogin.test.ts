@@ -279,3 +279,16 @@ test('a busy loopback port names the port and keeps the paste field', () => {
   assert.equal(loginCallbackHint(detail), null, 'a prompt for another detail gets no port hint');
   assert.equal(providerLoginReducer(busy, { type: 'start' }).callbackPort, null);
 });
+
+test('a live GitLab callback from an older worker names the app receiving the code', () => {
+  const directions = "Copy the full callback URL from VS Code and paste it back into OMP.";
+  const state = providerLoginReducer(initialProviderLoginView, {
+    type: 'session',
+    session: {
+      sessionId: 'gitlab', status: 'running', version: 1, auth: null,
+      step: { type: 'open-url', url: 'https://gitlab.com/oauth/authorize', instructions: directions },
+    },
+  });
+  assert.equal(state.auth?.instructions, directions.replace('OMP', 'Kordi'));
+  assert.equal(state.statusLine, state.auth?.instructions);
+});

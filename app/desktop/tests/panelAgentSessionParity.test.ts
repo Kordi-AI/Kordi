@@ -143,7 +143,7 @@ test('shared Agent session pane and composer include transcript, attachments, fo
 });
 
 test('thread panel keeps conversation reply but cannot open a nested thread', () => {
-  const source = readFileSync(new URL('../src/pages/ChatsPage.tsx', import.meta.url), 'utf8');
+  const source = readFileSync(new URL('../src/pages/chatsPage.discussionPane.tsx', import.meta.url), 'utf8');
   const threadPanel = blockBetween(source, '<ChatThreadPanel', '/>');
 
   assert.match(threadPanel, /onReplyMessage: handleReplyMessage/);
@@ -159,7 +159,7 @@ test('side-panel Agent composer exposes the same visible attachment trigger and 
   assert.match(side, /<ComposerAttachmentAddMenu[\s\S]*inputRef=\{attachmentInputRef\}/, 'side-panel composer should expose the shared attachment add menu');
   assert.match(side, /<Plus\b/, 'shared attachment control should use a plus trigger');
   assert.match(side, /data-composer-attachment-add-menu="true"/, 'shared attachment control should expose an anchored menu');
-  assert.match(side, /<span className="app-transient-action-label">Files and folders<\/span>/, 'attachment menu should expose the currently supported picker action');
+  assert.match(side, /<span>Files and folders<\/span>/, 'attachment menu should expose the currently supported picker action');
   assert.match(side, /aria-label="Add attachment"/, 'side-panel attachment control should use the same accessible label as main composer');
   assert.match(side, /data-companion-attachment-control="true"/, 'side-panel attachment control should be identifiable for parity regression coverage');
   assert.match(side, /data-companion-composer-frame="true"[\s\S]*shrink-0 px-5 pb-4 pt-3/, 'side-panel composer should use the same outer frame spacing as the main composer so input blocks align');
@@ -207,7 +207,7 @@ test('side-panel cloud Agent model controls clone main bridge-routing menu behav
   assert.match(side, /onSelectProviderChoice=\{\(_scope, option\) => \{[\s\S]*actions\.onUpdate/, 'side-panel cloud agent provider changes should update bridge routing through the shared action');
   assert.match(source, /targetSessionId: companion\.conversation\?\.canonicalSessionId[\s\S]*\?\? companion\.conversation\?\.id[\s\S]*\?\? null/, 'side-panel bridge routing should resolve the companion session id, not the active main session');
   assert.match(source, /applyUpdate\(\{[\s\S]*agent: companionAgent,[\s\S]*targetSessionId: companion\.conversation/, 'side-panel cloud route changes should pass the companion session id through the shared bridge routing updater');
-  assert.match(source, /shared\.updateRouting\([\s\S]*routing\.fallbackAuthChoice,\s*targetSessionId,\s*\)/, 'the shared bridge routing updater should pass its target session through the bridge callback');
+  assert.match(source, /shared\.updateRouting\([\s\S]*routing\.fallbackAuthChoice,\s*targetSessionId,\s*(?:options,\s*)?\)/, 'the shared bridge routing updater should pass its target session through the bridge callback');
   assert.match(collaborationNavigationActions, /targetSessionIdOverride\?: string \| null/, 'cloud bridge route updater should accept an explicit target session override');
   assert.match(collaborationNavigationActions, /targetSessionIdOverride\?\.trim\(\)[\s\S]*\|\| activeConversation\.canonicalSessionId/, 'cloud bridge route updater should prefer the explicit side-panel session id before falling back to the active conversation');
   assert.doesNotMatch(side, /companionPaneKind === 'agent' && !companionConversationUsesCollaborationTransport[\s\S]*<ComposerModelControls/, 'side-panel model menu must not disappear for bridge-backed agent sessions');
@@ -366,7 +366,8 @@ test('sending from main or side-panel chat schedules a jump to the sent message'
   const mainSendStart = mainWorkspace.indexOf(
     'const handleSend = (draftOverride?: string, attachmentOverride?: AttachmentItem[]) => {',
   );
-  const splitStart = mainWorkspace.indexOf('\n\n  return (', mainSendStart);
+  // The handler ends at its own closing brace; early returns may follow it.
+  const splitStart = mainWorkspace.indexOf('\n  };\n', mainSendStart);
   assert.notEqual(mainSendStart, -1, 'main chat send handler should exist');
   assert.notEqual(splitStart, -1, 'main chat send block should have an end boundary');
   const mainSendBlock = mainWorkspace.slice(mainSendStart, splitStart);
@@ -482,8 +483,8 @@ test('side-panel local-agent sends materialize an unhydrated runtime transcript 
   assert.ok(materializeIndex < sendIndex, 'runtime transcript materialization must finish before the live turn starts');
   assert.match(sharedSendBlock, /resolvedMaterializedState[\s\S]*appendOptimisticOutboundMessage/, 'the shared send should receive the materialized target state');
   assert.match(materializerBlock, /await fetchMaterializedLocalChatTarget\(sessionId, desktopChatState\)/, 'the action should use the shared target materializer');
-  assert.match(targetSource, /await fetchDesktopChatState\(sessionId\)/, 'materialization should fetch the complete target runtime transcript');
-  assert.match(targetSource, /materializedState\.activeSessionId !== sessionId[\s\S]*materializedState\.activeSession\.id !== sessionId/, 'materialization should fail closed if the runtime returns another session');
+  assert.match(targetSource, /readState: \(sessionId: string\) => Promise<DesktopChatState \| null> = fetchDesktopChatState/, 'materialization should fetch the complete target runtime transcript');
+  assert.match(targetSource, /state\.activeSessionId === sessionId && state\.activeSession\.id === sessionId/, 'materialization never returns another session as the target');
   assert.match(materializerBlock, /mergeBackgroundDesktopChatState\(current, materializedState\)/, 'side-session materialization must preserve the main session selection');
   assert.match(queuedSendBlock, /if \(routeRunsOnKordiCloud\(route\)\) \{[\s\S]*?await startLocalAgentTurn\(/,
     'a queued hosted request must enter the shared hosted dispatch boundary before any native local turn');

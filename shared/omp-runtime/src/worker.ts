@@ -1,20 +1,27 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parentPort } from 'node:worker_threads';
-import { declareWorkerHostEntry, installWorkerInbox } from '@oh-my-pi/pi-utils/worker-host';
+import { declareWorkerHostEntry } from '@oh-my-pi/pi-utils/worker-host';
+import { installDeferredWorkerInbox } from './workerInbox';
 import { parseCommand, RuntimeError, type JsonObject, type RunRequest, type ToolResult } from './protocol';
 import runtimePackage from '../package.json';
+import { wellFormedReplacer } from './wellFormed';
 
 if (process.argv.includes('--version')) {
   process.stdout.write(`kordi-omp ${runtimePackage.dependencies['@oh-my-pi/pi-coding-agent']}\n`);
   process.exit(0);
 }
 
+// OMP 19 uses one daemon per user and can upgrade a running daemon in place.
+// Give Kordi its own socket and state, including when the browser native host re-enters.
+process.env.OMP_DAEMON_DIR ??= join(homedir(), '.kordi', 'run', 'omp-daemon');
 if (Bun.isMainThread) declareWorkerHostEntry();
 const selectedWorker = process.argv.find(argument => [
   '__omp_worker_computer', '__omp_worker_tab', '__omp_worker_js_eval',
 ].includes(argument));
 if (selectedWorker) {
-  if (parentPort) installWorkerInbox(parentPort);
+  if (parentPort) installDeferredWorkerInbox(parentPort);
   if (selectedWorker === '__omp_worker_computer') {
     const { startComputerWorker } = await import('@oh-my-pi/pi-coding-agent/tools/computer/worker-entry');
     startComputerWorker();
@@ -24,17 +31,15 @@ if (selectedWorker) {
     await import('@oh-my-pi/pi-coding-agent/eval/js/worker-entry');
   }
 }
-if (!selectedWorker && process.argv.includes('__omp_worker_daemon_broker')) {
-  const { startDaemonBrokerFromEnvironment } = await import('@oh-my-pi/pi-coding-agent/launch/broker');
-  await startDaemonBrokerFromEnvironment();
+if (!selectedWorker && process.argv.includes('__omp_worker_daemon')) {
+  const { startDaemonFromEnvironment } = await import('@oh-my-pi/pi-coding-agent/daemon/server');
+  await startDaemonFromEnvironment();
   process.exit(0);
 }
 if (!selectedWorker && process.argv.includes('browser-relay')) {
-  const { runBrowserRelayCommand, DEFAULT_RELAY_PORT } = await import('@oh-my-pi/pi-coding-agent/cli/browser-relay-cli');
-  const portArg = process.argv.indexOf('--port');
-  const port = portArg >= 0 ? Number(process.argv[portArg + 1]) : DEFAULT_RELAY_PORT;
-  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) throw new Error('Invalid OMP browser relay port.');
-  await runBrowserRelayCommand({ action: 'serve', port });
+  if (process.argv[process.argv.indexOf('browser-relay') + 1] !== 'native-host') throw new Error('Unknown browser relay action.');
+  const { runBrowserRelayCommand } = await import('@oh-my-pi/pi-coding-agent/cli/browser-relay-cli');
+  await runBrowserRelayCommand({ action: 'native-host' });
   process.exit(0);
 }
 // OMP's Eval kernel re-enters the compiled executable with this private selector.
@@ -79,7 +84,7 @@ if (!selectedWorker && process.argv.includes('__kordi_smoke_eval')) {
           if (message.type === 'ready') {
             computerWorker.send({ type: 'capabilities', id: 'packaged-smoke',
               session: { cwd: process.cwd(), sessionId: 'packaged-smoke', captureMaxWidth: 1280,
-                captureMaxHeight: 896, display: 'primary', readOnly: true, backgroundFallback: 'refuse' },
+                captureMaxHeight: 896, display: 'primary', readOnly: true, takeover: 'refuse' },
               escape: { key: 'packaged-smoke', acknowledged: 0 } });
           } else if (message.type === 'capabilities') {
             if (message.ok) resolve(message.capabilities as unknown as Record<string, unknown>);
@@ -135,12 +140,12 @@ if (!selectedWorker && process.argv.includes('__kordi_smoke_eval')) {
   }
   if (process.env.KORDI_OMP_SMOKE_BLANK_BROWSER === '1') {
     const [{ mkdtemp, rm }, { tmpdir }, { join }, { createBrowserPrelude },
-      { closeDaemonClients, daemonClientForProject }, { sharedBrowserDaemonName }] = await Promise.all([
+      { isolateDaemonForSmokeTest }] = await Promise.all([
       import('node:fs/promises'), import('node:os'), import('node:path'),
-      import('@oh-my-pi/pi-coding-agent/tools/browser'), import('@oh-my-pi/pi-coding-agent/launch/client'),
-      import('@oh-my-pi/pi-coding-agent/tools/browser/shared-daemon'),
+      import('@oh-my-pi/pi-coding-agent/tools/browser'), import('@oh-my-pi/pi-coding-agent/daemon/client'),
     ]);
     const browserCwd = await mkdtemp(join(tmpdir(), 'kordi-omp-browser-smoke-'));
+    const closeSmokeDaemon = await isolateDaemonForSmokeTest();
     const browserSettings = Settings.isolated({ 'browser.enabled': true, 'browser.headless': true,
       'browser.relay': false, 'computer.enabled': false });
     const browserSession = { cwd: browserCwd, settings: browserSettings } as never;
@@ -153,10 +158,7 @@ if (!selectedWorker && process.argv.includes('__kordi_smoke_eval')) {
     } finally {
       await browserPrelude.invoke({ action: 'close', name: 'kordi-blank-smoke' },
         { session: browserSession, toolCallId: 'packaged-browser-close' }).catch(() => undefined);
-      const broker = await daemonClientForProject(browserCwd).catch(() => undefined);
-      await broker?.request({ op: 'stop', name: sharedBrowserDaemonName(true), timeoutMs: 5_000 }).catch(() => undefined);
-      await broker?.request({ op: 'shutdown' }).catch(() => undefined);
-      await closeDaemonClients();
+      await closeSmokeDaemon();
       await rm(browserCwd, { recursive: true, force: true });
     }
   } else {
@@ -175,8 +177,9 @@ let sequence = 0;
 let terminal = false;
 const controller = new AbortController();
 const pending = new Map<string, { kind: 'tool_result' | 'hook_result'; resolve: (result: any) => void; reject: (error: Error) => void; cleanup: () => void }>();
+// Every string is made well-formed: the host rejects a lone surrogate escape.
 const frame = (value: JsonObject) => `${JSON.stringify({ schemaVersion: 1,
-  ...(request ? { runId: request.runId, attemptId: request.attemptId, sequence: sequence + 1 } : {}), ...value })}\n`;
+  ...(request ? { runId: request.runId, attemptId: request.attemptId, sequence: sequence + 1 } : {}), ...value }, wellFormedReplacer)}\n`;
 function send(value: JsonObject) {
   if (terminal) return;
   let line = frame(value);
@@ -197,7 +200,8 @@ function send(value: JsonObject) {
 function finishError(error: unknown) {
   send({ type: 'error', code: error instanceof RuntimeError ? error.code : 'runtime_error',
     message: error instanceof RuntimeError ? error.message : 'The agent runtime could not complete this request.',
-    ...(error instanceof RuntimeError && error.providerReason ? { providerReason: error.providerReason } : {}) });
+    ...(error instanceof RuntimeError && error.providerReason ? { providerReason: error.providerReason } : {}),
+    ...(error instanceof RuntimeError && error.limitResetsAt !== undefined ? { limitResetsAt: error.limitResetsAt } : {}) });
   terminal = true;
 }
 function cancelPending() {

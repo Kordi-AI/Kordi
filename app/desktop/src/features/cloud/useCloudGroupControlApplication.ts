@@ -1,8 +1,11 @@
+import { useBrowserGroupHistoryReplay } from './useBrowserGroupHistoryReplay';
+import type { BrowserGroupHistoryReplay } from '@web/runtime/browserGroupHistoryReplay';
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
+  useState,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -33,6 +36,7 @@ import type {
   CloudAgentDefinition,
 } from './cloudAgents';
 import { CloudAgentTurnCoordinator } from './cloudAgentTurnCoordinator';
+import { CloudGroupDeferredMentions } from './cloudGroupDeferredMentions';
 import type {
   CloudSessionActivityStore,
 } from './cloudSessionActivity';
@@ -258,6 +262,9 @@ export function useCloudGroupControlApplication({
     [account?.accountId],
   );
   useEffect(() => () => turnCoordinator.dispose(), [turnCoordinator]);
+  const [deferredMentions] = useState(() => new CloudGroupDeferredMentions());
+  // Kept mentions belong to the account that received them.
+  useEffect(() => () => deferredMentions.clear(), [account?.accountId, deferredMentions]);
   const sessionPreparationCacheRef = useRef<{
     accountId: string | null;
     entries: CloudGroupSessionPreparationCache;
@@ -300,6 +307,7 @@ export function useCloudGroupControlApplication({
     client,
     turnCoordinator,
     ready: runtimeReady,
+    deferMention: (requestId, retry) => deferredMentions.defer(requestId, retry),
     messageIndex: () => messageIndexRef.current,
     sessionActivity: () => sessionActivityRef.current,
     setSessionActivity,
@@ -323,6 +331,7 @@ export function useCloudGroupControlApplication({
     agentDefinitionsById,
     client,
     defaultRoute,
+    deferredMentions,
     mergeMessage,
     messageIndexRef,
     processedRequestIdsRef,
@@ -336,6 +345,10 @@ export function useCloudGroupControlApplication({
     turnCoordinator,
     turnIdsByRequestIdRef,
   ]);
+  // Mentions skipped while the runtime was not ready are claimed once it is.
+  useEffect(() => {
+    if (runtimeReady) deferredMentions.applyAll(agentRuntime());
+  }, [agentRuntime, deferredMentions, runtimeReady]);
   const agentPolicy = useMemo<CloudGroupAgentPolicy>(() => ({
     isRecentMention: isRecentCloudAgentMention,
     messageTargetsLocalAgent: cloudGroupMessageTargetsLocalAgent,
@@ -372,6 +385,8 @@ export function useCloudGroupControlApplication({
       catalogGroupTitle?: string | null;
       catalogGroupAvatar?: CloudGroupControlEnvelope['groupAvatar'];
       catalogGroupOrigin?: string | null;
+      catalogGroupClosedAt?: string | null;
+      replay?: BrowserGroupHistoryReplay;
     } = {},
   ) => {
     const currentAccountId = account?.accountId ?? null;
@@ -383,21 +398,25 @@ export function useCloudGroupControlApplication({
     }
     // Canonical state stays behind a ref so replay does not rebuild this
     // callback after every canonical write and re-enter the replay effect.
+    const publish = options.replay?.canonical.setState ?? publishCanonicalState;
     const sessionContext = await applyCloudGroupSessionControl({
+      persistence: options.replay?.persistence,
       cloudMessage,
       envelope,
       historyReplay: options.historyReplay,
+      useCatalogProfiles: Boolean(options.replay),
       catalogGroupTitle: options.catalogGroupTitle,
       catalogGroupAvatar: options.catalogGroupAvatar,
       catalogGroupOrigin: options.catalogGroupOrigin,
+      catalogGroupClosedAt: options.catalogGroupClosedAt,
       runtime: {
         account,
         client,
         profileCache: profileCacheRef.current,
         sessionPreparationCache:
-          sessionPreparationCacheRef.current.entries,
+          options.replay?.preparations ?? sessionPreparationCacheRef.current.entries,
       },
-      canonical: {
+      canonical: options.replay?.canonical ?? {
         getState: () => canonicalStateRef.current,
         setState: publishCanonicalState,
       },
@@ -416,7 +435,7 @@ export function useCloudGroupControlApplication({
 
     const messageContext = await applyCloudGroupMessageControl({
       context: sessionContext,
-      setCanonicalState: publishCanonicalState,
+      setCanonicalState: publish,
       stateOps: {
         objectContent: cloudObjectContent,
         cleanText: cleanCloudText,
@@ -464,5 +483,6 @@ export function useCloudGroupControlApplication({
     publishCanonicalStateImmediately,
     setCanonicalState,
   ]);
-  return { apply, flushCanonicalState };
+  const applyHistoryPage = useBrowserGroupHistoryReplay(apply, publishCanonicalState, flushCanonicalState);
+  return { apply, applyHistoryPage, flushCanonicalState };
 }

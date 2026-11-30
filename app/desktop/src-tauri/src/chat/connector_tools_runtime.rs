@@ -3,6 +3,7 @@
 //! each call goes back to the server broker with the lease and claim ids,
 //! authenticated with the signed-in desktop session. The broker holds every
 //! provider credential and returns only the tool result.
+use crate::cloud_session_organization::CloudBearerAuth;
 use std::sync::Arc;
 
 use kordi_cli::desktop_runtime::DesktopCloudExecutionLease;
@@ -42,7 +43,7 @@ pub(super) fn build(lease: &DesktopCloudExecutionLease) -> Option<ConnectorTools
         return None;
     };
     eprintln!("[connectors] lease tools offered: {names:?}");
-    let mut runtime = http_runtime(descriptors, lease, api_base, session.token);
+    let mut runtime = http_runtime(descriptors, lease, api_base, session.account_id);
     runtime.offer_request_connect = offer_request_connect;
     Some(runtime)
 }
@@ -66,6 +67,19 @@ pub(super) fn owner_local() -> ConnectorToolsRuntime {
 
 fn lease_is_owner_private(lease: &DesktopCloudExecutionLease) -> bool {
     lease.connector_audience.as_deref() == Some("owner_private")
+}
+
+/// Guidance for the owner's own request on a lease the server marked
+/// `shared`: that run gets no connector tools, so the agent is told where
+/// they work. `None` for any other lease, any other requester, a missing
+/// audience, or a turn without a lease.
+pub(super) fn shared_turn_guidance(
+    lease: Option<&DesktopCloudExecutionLease>,
+    owner_request: bool,
+) -> Option<&'static str> {
+    lease
+        .filter(|lease| owner_request && lease.connector_audience.as_deref() == Some("shared"))
+        .map(|_| kordi_tools::connector_tools::SHARED_RUN_CONNECTOR_GUIDANCE)
 }
 
 /// Connector-shaped descriptors from the lease; `None` when there are none.
@@ -164,11 +178,11 @@ fn http_runtime(
     descriptors: Vec<ConnectorToolDescriptor>,
     lease: &DesktopCloudExecutionLease,
     api_base: String,
-    token: String,
+    account_id: String,
 ) -> ConnectorToolsRuntime {
     let post: PostFn = Arc::new(move |path: String, body: Value| {
-        let (api_base, token) = (api_base.clone(), token.clone());
-        Box::pin(async move { post_broker(&api_base, &token, &path, &body).await })
+        let (api_base, account_id) = (api_base.clone(), account_id.clone());
+        Box::pin(async move { post_broker(&api_base, &account_id, &path, &body).await })
             as ConnectorCallFuture
     });
     let (call_lease, call_post) = (lease.clone(), post.clone());
@@ -188,13 +202,18 @@ fn http_runtime(
     }
 }
 
+/// Each call resolves a current token for the lease owner, so a turn that
+/// outlives an access token keeps working.
 async fn post_broker(
     api_base: &str,
-    token: &str,
+    account_id: &str,
     path: &str,
     body: &Value,
 ) -> Result<Value, KordiError> {
     let unavailable = || KordiError::Tool("The connector broker could not be reached.".into());
+    let token = crate::cloud_session_refresh::fresh_token_for(account_id)
+        .await
+        .ok_or_else(unavailable)?;
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::none())
@@ -202,7 +221,7 @@ async fn post_broker(
         .map_err(|_| unavailable())?;
     let mut response = client
         .post(format!("{}{path}", api_base.trim_end_matches('/')))
-        .bearer_auth(token)
+        .cloud_bearer_auth(token)
         .json(body)
         .send()
         .await
@@ -286,7 +305,7 @@ mod tests {
             descriptors.clone(),
             &lease,
             "https://kordi.test".into(),
-            "kordi_cs_test".into(),
+            "acct_owner".into(),
         );
         assert_eq!(runtime.descriptors, descriptors);
         let body = broker_body(&lease, &descriptors[1], json!({"to": "a"}));
@@ -335,6 +354,25 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["connectors_request_connect"]
         );
+    }
+
+    #[test]
+    fn only_the_owner_on_a_shared_lease_is_told_where_connectors_work() {
+        let mut shared = lease(None);
+        shared.connector_audience = Some("shared".into());
+        assert_eq!(
+            shared_turn_guidance(Some(&shared), true),
+            Some(kordi_tools::connector_tools::SHARED_RUN_CONNECTOR_GUIDANCE)
+        );
+        assert_eq!(shared_turn_guidance(Some(&shared), false), None);
+        let mut private = lease(None);
+        private.connector_audience = Some("owner_private".into());
+        assert_eq!(shared_turn_guidance(Some(&private), true), None);
+        assert_eq!(shared_turn_guidance(Some(&lease(None)), true), None);
+        assert_eq!(shared_turn_guidance(None, true), None);
+        let guidance = kordi_tools::connector_tools::SHARED_RUN_CONNECTOR_GUIDANCE;
+        assert!(guidance.contains("private chat"));
+        assert!(guidance.contains("desktop automation"));
     }
 
     #[tokio::test]

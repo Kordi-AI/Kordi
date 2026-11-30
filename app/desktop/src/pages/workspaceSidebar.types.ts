@@ -26,6 +26,7 @@ import type {
   CloudAccountSettingsTabId,
 } from '@/pages/CloudAccountSettingsDialog';
 import type { AddContactLookupResult } from '@/pages/ChatCreateDialog';
+import type { SessionActionTarget } from '@/pages/SessionActionOverlays';
 
 export type WorkspaceSidebarConversation = {
   id: string;
@@ -73,6 +74,7 @@ export type WorkspaceSidebarLayout = {
   onRetryUpdate?: () => Promise<void | DesktopUpdaterState>;
   onSubscribeToUpdate?: (listener: (state: DesktopUpdaterState) => void) => () => void;
   onOpenUpdateUrl?: (url: string) => Promise<void> | void;
+  onRevealUpdateApp?: () => Promise<void> | void;
 };
 
 export type WorkspaceSidebarChats = {
@@ -97,7 +99,8 @@ export type WorkspaceSidebarChats = {
   onSelectChatSession: (sessionId: string) => void;
   onStartChatWithPerson: (contact: Contact) => Promise<void> | void;
   onStartChatWithAgent: (agent: Agent) => Promise<void> | void;
-  onCreateChatGroup: (request: CreateChatGroupRequest) => Promise<void> | void;
+  /** Resolves to the new group session id when the group was created. */
+  onCreateChatGroup: (request: CreateChatGroupRequest) => Promise<string | void> | void;
   onAddContactByNodeId: (nodeId: string) => Promise<void> | void;
   onLookupContact?: (idOrEmail: string) => Promise<AddContactLookupResult | null>;
   addContactPlaceholder?: string;
@@ -119,8 +122,12 @@ export type WorkspaceSidebarChats = {
     isAdmin: boolean,
   ) => Promise<void> | void;
   onDeleteChatSession: (sessionId: string) => void | Promise<void>;
+  /** Group owners and admins: dissolve the whole group, or one channel other than its first. */
+  onDissolveChatGroup?: (groupSpaceId: string, sessionIds: string[]) => Promise<void>;
+  onDissolveChatChannel?: (groupSpaceId: string, sessionId: string) => Promise<void>;
   onArchiveChatSession: (sessionId: string) => void | Promise<void>;
   onRestoreChatSession: (sessionId: string) => void | Promise<void>;
+  onExportChatSession: (target: SessionActionTarget) => void | Promise<void>;
   onSetChatSessionPinned: (sessionId: string, pinned: boolean) => void | Promise<void>;
   onSetChatSessionMuted: (sessionId: string, muted: boolean) => void | Promise<void>;
   onSetChatSessionUnread: (sessionId: string, unread: boolean) => void | Promise<void>;
@@ -184,7 +191,6 @@ export type WorkspaceSidebarAccount = {
     input: CloudGroupInvitationCreateInput,
   ) => Promise<CloudGroupInvitation>;
   onListGroupInvites?: (groupSpaceId: string) => Promise<CloudGroupInvitationSummary[]>;
-  onRevokeGroupInvite?: (invitationId: string) => Promise<void>;
 };
 
 export type WorkspaceSidebarProps = {

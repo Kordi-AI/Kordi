@@ -1,20 +1,10 @@
+import { clientDistribution } from '@/features/cloud/distribution';
 import type { CloudAuthError } from '@/features/cloud/authClient';
+import { rateLimitedMessage } from '@/features/cloud/cloudAuthError';
 
-export const PASSWORD_MIN_LENGTH = 8;
-
-export function cloudLoginErrorMessage(
-  error: CloudAuthError,
-  showDebugAuthDiagnostics: boolean,
-): string {
+/** Readable text for account errors, such as verifying the account email. */
+export function cloudLoginErrorMessage(error: CloudAuthError): string {
   switch (error.code) {
-    case 'invalid_email':
-      return 'That email address looks malformed.';
-    case 'weak_password':
-      return `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
-    case 'email_in_use':
-      return 'An account with that email already exists. Try signing in instead.';
-    case 'invalid_credentials':
-      return 'Email or password is incorrect.';
     case 'email_already_verified':
       return error.message || 'This email is already verified.';
     case 'email_delivery_unavailable':
@@ -22,7 +12,7 @@ export function cloudLoginErrorMessage(
     case 'email_missing':
       return error.message || 'This account has no email address to verify.';
     case 'rate_limited':
-      return 'Too many attempts. Wait a moment, then try again.';
+      return rateLimitedMessage(error);
     case 'invalid_session':
     case 'account_missing':
       return 'Your session expired. Please sign in again.';
@@ -30,18 +20,16 @@ export function cloudLoginErrorMessage(
       return 'Could not reach the cloud server. Check your connection and try again.';
     case 'server_error':
       return 'The server hit an unexpected error. Please try again.';
-    case 'invalid_avatar_seed':
-      return 'Could not prepare that generated avatar. Try another look.';
-    case 'invalid_avatar':
-      return 'Could not process that avatar. Try another image.';
-    case 'oauth_email_requires_sign_in':
-      return error.message
-        || 'A Kordi account already uses this email. Sign in with the method you used to create it.';
-    case 'oauth_not_configured':
-      return showDebugAuthDiagnostics
-        ? 'That social sign-in method is not available here. Use email and password.'
-        : 'Could not start social sign-in. Please try again in a moment.';
     default:
       return error.message || 'Something went wrong.';
   }
+}
+
+/** The welcome screen title, from the build's distribution when it sets one. */
+export function loginHeading(): string {
+  return clientDistribution()?.loginPage?.title ?? 'Welcome to Kordi';
+}
+
+export function loginSubtitle(): string {
+  return clientDistribution()?.loginPage?.subtitle ?? 'Building Next-generation Supercollaboration';
 }

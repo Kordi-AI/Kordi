@@ -1,10 +1,13 @@
+import { providerLoginInstructions } from '@/features/cloud/providerLogin';
 import { canonicalCloudProviderId } from '@/features/cloud/providerAuthSnapshot';
 import { withChatGptModelCatalog } from '@/features/cloud/chatgptModelCatalog';
 import { withClaudeModelCatalog } from '@/features/cloud/claudeModelCatalog';
+import { providerDefaultModel } from '@/features/cloud/providerModels';
 import { DEVICE_ACTIVE_CHOICES } from '@/features/cloud/routeAccountChoice';
 import type { CloudProviderAuthSnapshot } from '@/features/cloud/cloudAgentRuntimeTypes';
 import type { OmpLoginKind, OmpLoginSpec } from '@/features/cloud/providerLogin';
 import type { DesktopAuthProvider, DesktopAuthState } from '@/kordi-app/types';
+import { readableAccountLabel } from './accountLabel';
 import { buildAuthDisplayProviders, isLocalProvider, kordiSignInProviderIds } from './model';
 import type { AuthDisplayMethod, AuthDisplayProvider, AuthHostedLogin, OmpProviderAuth } from './model';
 
@@ -54,7 +57,8 @@ type PinnedCatalogPayload = typeof import('../../../../../shared/omp-catalog/omp
 
 /** OMP's entry with Kordi's ChatGPT and Claude model order and defaults. */
 function withKordiModelDefaults<T extends OmpCatalogEntry>(entry: T): T {
-  return withClaudeModelCatalog(withChatGptModelCatalog(entry));
+  const login = entry.login && { ...entry.login, instructions: providerLoginInstructions(entry.login.instructions) };
+  return withClaudeModelCatalog(withChatGptModelCatalog({ ...entry, login }));
 }
 
 /** Resolves a provider's `modelThinking` profile ids against the catalog's shared `thinkingProfiles`. */
@@ -170,8 +174,7 @@ function preferredCatalogModel(providerId: string, preferredModel: string | null
   const modelId = modelProvider === providerId || (providerId === 'openai-codex' && modelProvider === 'openai')
     ? modelParts.join('/') : '';
   if (modelId && entry.models.includes(modelId)) return `${providerId}/${modelId}`;
-  const fallback = entry.defaultModel && entry.models.includes(entry.defaultModel)
-    ? entry.defaultModel : entry.models[0];
+  const fallback = providerDefaultModel(providerId, entry.models, entry.defaultModel);
   return fallback ? `${providerId}/${fallback}` : null;
 }
 
@@ -256,7 +259,7 @@ export function mergeOmpAuthState(
       profileId: snapshot.snapshotId,
       method: snapshotMethod(snapshot, targetId, entry),
       source: 'Cloud',
-      label: snapshot.label || 'Saved account',
+      label: readableAccountLabel(snapshot.label, ompProviderName(targetId, entry), snapshot.createdAt) ?? 'Saved account',
       modelHint: snapshot.modelHint,
       active: false,
     });

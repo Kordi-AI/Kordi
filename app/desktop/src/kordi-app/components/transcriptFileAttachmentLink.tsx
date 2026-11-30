@@ -1,8 +1,10 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, Download, ExternalLink, FolderOpen, LoaderCircle, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import {
   AppDialog,
   AppDialogActions,
@@ -20,7 +22,7 @@ import { loadSession } from '@/features/cloud/session';
 import { attachmentFileFamily, attachmentFileTileLabel, splitAttachmentName } from '@/features/chat/attachmentFileFamily';
 import { revealDesktopAttachment, saveDesktopAttachmentAs } from '@/features/chat/attachmentDesktopActions';
 import { isMp4VideoAttachment } from '@/features/chat/attachmentMediaGallery';
-import { openAttachmentInCompanion, withUploadedAttachmentId } from '@/features/documents/companionDocument';
+import { canPreviewAttachment, openAttachmentInCompanion, withUploadedAttachmentId } from '@/features/documents/companionDocument';
 import { documentDisplayName, useDocumentTitle } from '@/features/documents/documentTitles';
 import { attachmentFormatLabel } from '@/features/chat/composerAttachments';
 import {
@@ -126,17 +128,20 @@ async function copyTextToClipboard(text: string) {
   document.body.removeChild(textarea);
 }
 
-function FileMenuAction({ icon: Icon, label, busy = false, onClick }: {
+function FileMenuAction({ icon: Icon, label, busy = false, disabled = false, title, onClick }: {
   icon: typeof FolderOpen;
   label: string;
   busy?: boolean;
+  disabled?: boolean;
+  title?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       role="menuitem"
-      disabled={busy}
+      disabled={busy || disabled}
+      title={title}
       onClick={onClick}
       className="app-transient-flat-action app-transient-action-row flex w-full items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-left transition disabled:cursor-wait disabled:opacity-55"
     >
@@ -178,7 +183,7 @@ export function TranscriptFileAttachmentLink({
     if (!attachment.attachmentId) return null;
     const session = await loadSession();
     if (!session?.token) throw new Error('Not signed in.');
-    if (isNativeShell()) {
+    if (isNativeShell() || isBrowserAppRuntime()) {
       return downloadCloudAttachmentToLocalPath(
         session.token,
         attachment.attachmentId,
@@ -197,7 +202,6 @@ export function TranscriptFileAttachmentLink({
   }
 
   async function handleDownload() {
-    if (openAttachmentInCompanion(attachment)) return;
     setIsDownloading(true);
     setError(null);
     try {
@@ -213,20 +217,21 @@ export function TranscriptFileAttachmentLink({
   }
 
   async function handleOpen() {
-    if (openAttachmentInCompanion(attachment)) return;
-    const target = downloadedPath ?? attachment.localPath;
-    if (!target) return;
+    setIsDownloading(true);
     setError(null);
     try {
-      await openDesktopExternalUrl(target);
+      const target = downloadedPath ?? await ensureLocalPath();
+      if (target) await openDesktopExternalUrl(target);
     } catch (openError) {
       setError(openError instanceof Error ? openError.message : 'Unable to open attachment');
+    } finally {
+      setIsDownloading(false);
     }
   }
 
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [menuAction, setMenuAction] = useState<'reveal' | 'save' | null>(null);
-  const [menuNotice, setMenuNotice] = useState<string | null>(null);
+  const [menuNotice, setMenuNotice] = useState<{ text: string; failed: boolean } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const closeMenu = useCallback(() => {
@@ -267,7 +272,7 @@ export function TranscriptFileAttachmentLink({
       await revealDesktopAttachment(target);
       closeMenu();
     } catch (revealError) {
-      setMenuNotice(revealError instanceof Error ? revealError.message : 'Unable to show in Finder');
+      setMenuNotice({ text: revealError instanceof Error ? revealError.message : 'Unable to show in Finder', failed: true });
     } finally {
       setMenuAction(null);
     }
@@ -285,7 +290,7 @@ export function TranscriptFileAttachmentLink({
         closeMenu();
       }
     } catch (saveError) {
-      setMenuNotice(saveError instanceof Error ? saveError.message : 'Unable to save attachment');
+      setMenuNotice({ text: saveError instanceof Error ? saveError.message : 'Unable to save attachment', failed: true });
     } finally {
       setMenuAction(null);
     }
@@ -294,14 +299,15 @@ export function TranscriptFileAttachmentLink({
   async function handleCopyFilename() {
     try {
       await copyTextToClipboard(attachment.name);
-      setMenuNotice('Copied');
+      setMenuNotice({ text: 'Copied', failed: false });
       window.setTimeout(closeMenu, 600);
     } catch {
-      setMenuNotice('Unable to copy');
+      setMenuNotice({ text: 'Unable to copy', failed: true });
     }
   }
 
-  const isActionable = canDownload || canOpen;
+  const canPreview = canPreviewAttachment(attachment);
+  const isActionable = canPreview || canDownload || canOpen;
   const family = attachmentFileFamily(attachment);
   const typeLabel = attachmentFormatLabel(attachment.name, attachment.mimeType ?? undefined);
   const tileLabel = attachmentFileTileLabel(typeLabel);
@@ -368,8 +374,8 @@ export function TranscriptFileAttachmentLink({
           onContextMenu={openMenu}
           disabled={isDownloading}
           className="app-attachment-file-chip"
-          aria-label={`${canOpen ? 'Open' : 'Download'} ${attachment.name}`}
-          title={`${canOpen ? 'Open' : 'Download'} ${attachment.name} · Right-click for file actions`}
+          aria-label={`${canPreview || canOpen ? 'Open' : 'Download'} ${attachment.name}`}
+          title={`${canPreview || canOpen ? 'Open' : 'Download'} ${attachment.name} · Right-click for file actions`}
         >
           {chipContent}
         </button>
@@ -383,7 +389,7 @@ export function TranscriptFileAttachmentLink({
           {chipContent}
         </span>
       )}
-      {error ? <span className="app-error-text app-attachment-file-status">{error}</span> : null}
+      {error ? <ErrorLine className="mt-0">{error}</ErrorLine> : null}
       {menu && typeof document !== 'undefined' && document.body
         ? createPortal(
           <div
@@ -401,9 +407,18 @@ export function TranscriptFileAttachmentLink({
                   onClick={() => { closeMenu(); void handlePrimary(); }}
                 />
               ) : null}
+              {isActionable && isNativeShell() ? (
+                <FileMenuAction
+                  icon={ExternalLink}
+                  label="Open in default app"
+                  onClick={() => { closeMenu(); void handleOpen(); }}
+                />
+              ) : null}
               <FileMenuAction
                 icon={FolderOpen}
                 label="Show in Finder"
+                disabled={isBrowserAppRuntime()}
+                title={isBrowserAppRuntime() ? 'Available in the Kordi desktop app. Use Save As to download this file.' : undefined}
                 busy={menuAction === 'reveal'}
                 onClick={() => void handleRevealInFinder()}
               />
@@ -418,8 +433,10 @@ export function TranscriptFileAttachmentLink({
                 label="Copy Filename"
                 onClick={() => void handleCopyFilename()}
               />
-              {menuNotice ? (
-                <span className="app-transient-muted px-2.5 pb-1 text-[10px]">{menuNotice}</span>
+              {menuNotice?.failed ? (
+                <ErrorLine className="mt-0 px-2.5 pb-1">{menuNotice.text}</ErrorLine>
+              ) : menuNotice ? (
+                <span className="app-transient-muted px-2.5 pb-1 text-[10px]">{menuNotice.text}</span>
               ) : null}
             </div>
           </div>,

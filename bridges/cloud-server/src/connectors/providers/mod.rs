@@ -23,6 +23,7 @@ pub mod http;
 mod oauth2;
 pub mod service;
 pub mod slack;
+pub mod slack_channels;
 mod specs;
 #[cfg(test)]
 pub(crate) mod stub;
@@ -30,7 +31,7 @@ pub(crate) mod stub;
 #[cfg(test)]
 pub(crate) use oauth2::token_grant_from_json;
 pub use oauth2::OAuth2ConnectorProvider;
-pub use service::{ServiceAdapter, ServiceProvider};
+pub use service::{ServiceAdapter, ServiceProvider, SettingOptionsError};
 pub use specs::{
     provider_spec, GITHUB, GMAIL, GOOGLE_CALENDAR, NOT_YET_AVAILABLE_PROVIDERS, PROVIDER_SPECS,
     SLACK,
@@ -66,12 +67,14 @@ pub struct ProviderSpec {
 }
 
 impl ProviderSpec {
-    /// Scopes to request for `grant`. Both grant kinds ask for the read and
-    /// act scopes in one consent: `read` is the first connect, which makes
-    /// the service fully usable at once, and `act` is the re-grant for a
-    /// connector whose provider returned read-only scopes. Asking for read
-    /// again also keeps read working at providers that replace scopes.
-    pub fn requested_scopes(&self, _grant: ConnectorToolGroup) -> Vec<&'static str> {
+    /// Calendar starts read only; an explicit act grant includes both sets.
+    /// Other services retain their combined initial consent. Act grants also
+    /// include read scopes for providers that replace the credential's scopes.
+    pub fn requested_scopes(&self, grant: ConnectorToolGroup) -> Vec<&'static str> {
+        // Calendar's read consent must not request permission to change events.
+        if self.id == "google_calendar" && grant == ConnectorToolGroup::Read {
+            return self.read_scopes.to_vec();
+        }
         self.read_scopes
             .iter()
             .chain(self.act_scopes.iter())
@@ -160,10 +163,8 @@ pub fn oauth_client_from_env(spec: &ProviderSpec) -> Result<ConnectorOAuthClient
 
 pub fn not_configured_message(spec: &ProviderSpec) -> String {
     format!(
-        "{} connections are not available on this server yet. Set {} and {}.",
+        "{} connections are not available on this server yet. Ask your Kordi administrator to enable them, then try again.",
         spec.display_name,
-        client_id_env(spec),
-        client_secret_env(spec)
     )
 }
 
@@ -250,14 +251,15 @@ pub enum ProviderError {
     NotConfigured(String),
     #[error("unknown connector tool")]
     UnknownTool,
-    /// The credential is gone for good (`invalid_grant`, or a 401 from a
+    /// The credential is gone for good (a dead-grant code from the token
+    /// endpoint, a refresh token issued to another client, or a 401 from a
     /// tool call). The connector needs a new sign-in.
     #[error("the provider rejected the credential")]
     Unauthorized,
     /// The provider could not be reached. Retryable.
     #[error("provider request failed: {0}")]
     Request(String),
-    /// The provider answered with an error other than `invalid_grant`.
+    /// The provider answered with an error that a new sign-in does not fix.
     /// Retryable; the connector stays connected.
     #[error("provider rejected the request: {0}")]
     Rejected(String),
@@ -345,6 +347,27 @@ pub trait ConnectorProvider: Send + Sync {
             Some(map) if map.is_empty() => Ok(settings.clone()),
             _ => Err(format!("{} has no settings.", self.spec().display_name)),
         }
+    }
+
+    /// Choices the person can pick for settings (Slack: the channels they
+    /// can see). `granted` is the connector's stored read scopes.
+    async fn setting_options(
+        &self,
+        _secret: &ConnectorSecret,
+        _granted: &[String],
+    ) -> Result<Value, SettingOptionsError> {
+        Err(SettingOptionsError::Unsupported)
+    }
+
+    /// Adjusts a tool's description and argument schema for one connector's
+    /// settings before the tool goes on a lease (Slack: the chosen channels).
+    fn tailor_tool(
+        &self,
+        _tool: &str,
+        _settings: &Value,
+        _description: &mut String,
+        _schema: &mut Value,
+    ) {
     }
 
     /// The provider account behind a fresh credential, stored at grant time

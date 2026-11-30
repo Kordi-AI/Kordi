@@ -40,7 +40,7 @@ fi
 tests=(
   signup_email_tests::upgrade_from_109_preserves_existing_accounts_without_certifying_email
   pin_stack_tests::upgrade_from_107_preserves_pins_and_rolling_writes
-  projection_tests::upgrade_from_98_backfills_projection_and_pip_context_boundaries
+  projection_tests::upgrade_from_98_backfills_projection_and_system_agent_context_boundaries
   upgrade_from_91_retains_pin_actions_and_captures_rolling_writes
   upgrade_from_75_preserves_history_and_new_identity_guards
   upgrade_from_digest_76_preserves_existing_report_and_calendar
@@ -80,6 +80,31 @@ tests=(
   memory_tests::upgrade_from_150_adds_memory_card_overrides
   proactive_tests::upgrade_from_153_adds_proactive_agents
   proactive_tests::upgrade_from_154_counts_evaluation_memory_searches
+  common_ground_nearby_tests::upgrade_from_155_adds_common_ground_nearby
+  personal_agent_tests::upgrade_from_156_adds_personal_agents
+  personal_agent_tests::upgrade_from_157_indexes_personal_agent_reads
+  organization_tests::upgrade_from_161_adds_personal_organizations_and_ownership
+  resource_pool_tests::upgrade_from_165_adds_resource_pool_usage
+  organization_tests::upgrade_from_166_adds_organization_admission
+  organization_tests::upgrade_from_167_adds_organization_selection
+  resource_pool_tests::upgrade_from_168_adds_pool_worker_runs
+  account_email_tests::upgrade_from_169_adds_account_security_codes
+  organization_claim_tests::upgrade_from_170_adds_organization_claims
+  identity_email_tests::upgrade_from_167_backfills_identity_matching_email
+  resource_pool_tests::upgrade_from_173_adds_usage_pauses
+  safety_tests::upgrade_from_180_adds_blocks_and_reports
+  contact_permission_tests::upgrade_from_183_adds_contact_permissions
+  apple_token_tests::upgrade_from_184_adds_apple_token_revocations
+  profile_mode_tests::upgrade_from_187_adds_profile_field_modes
+  read_outbox_tests::upgrade_from_191_backfills_read_watermarks
+  memory_tests::upgrade_from_195_adds_several_categories_per_memory
+  memory_tests::upgrade_after_197_backfills_missing_memory_categories
+  common_ground_rematch_tests::upgrade_from_199_adds_card_rematch_marks
+  common_ground_join_request_tests::upgrade_from_201_adds_room_join_requests
+  common_ground_group_invitation_tests::upgrade_from_204_adds_group_invitations
+  common_ground_gallery_tests::upgrade_from_206_adds_the_room_gallery
+  common_ground_gallery_tests::upgrade_from_207_strips_block_ids_from_document_previews
+  deleted_account_credential_tests::upgrade_from_208_adds_deleted_account_credentials
 )
 index=0
 for test_name in "${tests[@]}"; do
@@ -94,6 +119,10 @@ migration_create_database kordi_migration_test_runtime
 # shared fixture. Serialize them so one test cannot sweep another test's rows.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --test cloud_agent_runtime_e2e --test chat_sync_e2e -- --test-threads=1
+# Block and report tests (docs/trust-and-safety/) fail in CI without
+# DATABASE_URL, so they cannot pass by skipping.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --test safety_e2e -- --test-threads=1
 # Connector acceptance tests need a database; their fixture fails in CI when
 # DATABASE_URL is missing, so they cannot pass by skipping.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
@@ -109,9 +138,92 @@ DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --lib auth::routes::contact_profile:: -- --test-threads=1
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --lib auth::routes::contact_removal:: -- --test-threads=1
+# Contact permission tests (docs/contact-permissions.md) use the same fixture.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib contact_permissions:: -- --test-threads=1
+# Memory category and deduplication regressions must exercise real stored rows.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib auth::routes::memory_tests:: -- --test-threads=1
 # Agent avatar tests (docs/avatar-system.md) use the Common ground fixture.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --lib avatars::agent_avatar_db_tests:: -- --test-threads=1
 # Proactive agent tests (docs/development/proactive-agent.md) follow the same rule.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --lib proactive:: -- --test-threads=1
+# Personal agent tests (docs/development/personal-agent.md) follow the same rule.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib personal_agent:: -- --test-threads=1
+# Organization tests (docs/development/organizations.md) follow the same rule.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib organizations:: -- --test-threads=1
+# Resource pool tests (docs/development/resource-pools.md): admission under
+# concurrency, settlement, silent exhaustion, per-organization routing, and
+# usage pauses and snapshots for Settings.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib -- resource_pools system_agent::pool_tests \
+    system_agent::usage_pause_tests common_ground::runs::pool_tests pool_workers \
+    --include-ignored --test-threads=1
+
+# Simulator regression tests use their own fresh database and scripted local
+# model. Never enable the opt-in live-provider tests in unattended CI.
+migration_create_database kordi_migration_test_simulator
+KORDI_SIM_TEST_DATABASE_URL="$(migration_database_url kordi_migration_test_simulator)" \
+  KORDI_CHAT_SYNC_CURSOR_SECRET=synthetic-simulator-ci-cursor-signing-secret \
+  cargo test -p kordi-cloud-server --lib human_simulator --locked -- \
+    --include-ignored --skip live_provider_real_http_headless_human \
+    --skip live_two_simulators_exchange_messages --test-threads=1
+KORDI_SIM_TEST_DATABASE_URL="$(migration_database_url kordi_migration_test_simulator)" \
+  KORDI_CHAT_SYNC_CURSOR_SECRET=synthetic-simulator-ci-cursor-signing-secret \
+  cargo test -p kordi-cloud-server --lib simulator_accounts --locked -- \
+    --include-ignored --test-threads=1
+
+# Admission integration tests must run against disposable data, never skip silently.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib auth::routes::identity_handlers::completion::tests -- --ignored --test-threads=1
+
+# Account deletion (docs/development/account-deletion.md): what is kept and
+# removed, the `account_deleted` answers and 4410 closes for a deleted
+# account's credentials and sockets, and signing up again afterwards.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib -- account_deletion:: \
+    chat_sync::realtime::tests_socket ws::tests_socket --test-threads=1
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib -- auth::routes::account_security_handlers:: \
+    auth::routes::identity_handlers::reregistration_tests --ignored --test-threads=1
+
+# Browser sign-in (authorization code with PKCE) needs disposable data too.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib auth::routes::app_sign_in_handlers:: -- --ignored --test-threads=1
+
+# Revalidate restricted admission for both session-bound and legacy realtime tickets.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib chat_sync::realtime::tests::realtime_revalidates_instance_admission_for_session_and_legacy_tickets -- --ignored --exact
+
+# Run payload retention clears old finished runs in place and keeps the rows.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib cloud_agent_runtime::runs::retention:: -- --ignored --test-threads=1
+
+# Plan-card regressions need PostgreSQL, including rejected replacements,
+# stale-context protection, and per-attendee calendar projections.
+migration_create_database kordi_migration_test_plan_cards
+KORDI_DIGEST_TEST_DATABASE_URL="$(migration_database_url kordi_migration_test_plan_cards)" \
+  cargo test -p kordi-cloud-server --lib plan_cards:: --locked -- \
+    --include-ignored --test-threads=1
+
+# The System agent quality harness, replayed with its scripted stub model
+# through the real sweep, plan_card handler and run completion. Each test
+# creates and drops its own database on this server; the named database is
+# only the administration connection. The brief check calls the configured
+# provider, so it stays an opt-in run (docs/testing/system-agent-quality.md).
+migration_create_database kordi_migration_test_system_agent_eval
+KORDI_SYSTEM_AGENT_EVAL_DATABASE_URL="$(migration_database_url kordi_migration_test_system_agent_eval)" \
+  cargo test -p kordi-system-agent-eval --locked -- --include-ignored --skip brief_check_tests::brief_check \
+    --test-threads=1
+
+# Authentication cache and expiry regressions must exercise real PostgreSQL.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib -- auth::session::tests auth::session_cache:: auth::session_signals:: \
+    --test-threads=1
+# Timezone cache validation must also run, including fallback behavior.
+KORDI_DIGEST_TEST_DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib digest::timezones:: -- --include-ignored --test-threads=1

@@ -1,7 +1,26 @@
 import SwiftUI
 
-/// Add (or Requested, Accept, Message) and Meet for one person, as glass
-/// tiles. Message and Meet lead into the Kordi chat.
+/// Keeps communication actions discoverable before a contact accepts.
+struct CommonGroundPersonActionAvailability {
+    let contactAction: CommonGroundContactAction
+    let busy: Bool
+
+    init(relationship: CommonGroundRelationship?, busy: Bool) {
+        contactAction = CommonGroundContactAction(relationship)
+        self.busy = busy
+    }
+
+    var showsActions: Bool { contactAction != .hidden }
+    var showsContactAction: Bool { showsActions && contactAction != .message }
+    var contactActionEnabled: Bool { showsContactAction && contactAction != .requested && !busy }
+    var communicationEnabled: Bool { contactAction == .message && !busy }
+    /// Invite to a group works for contacts and non-contacts alike.
+    var inviteEnabled: Bool { showsActions && !busy }
+    var columns: Int { showsContactAction ? 4 : 3 }
+}
+
+/// Add (or Requested, Accept), Message, Meet and Invite for one person, as
+/// glass tiles. Message and Meet stay disabled until both people are contacts.
 struct CommonGroundPersonActions: View {
     @Environment(\.kordiChatTheme) private var chatTheme
     @EnvironmentObject private var model: CommonGroundModel
@@ -9,28 +28,45 @@ struct CommonGroundPersonActions: View {
     @Environment(\.commonGroundOpenConversation) private var openConversation
     let person: CommonGroundPerson
     @State private var meets = false
+    @State private var invites = false
     /// The chat a sent proposal landed in, opened once the sheet closes.
     @State private var meetConversationId: String?
 
     private var relationship: CommonGroundRelationship? { model.relationship(for: person.accountId) }
-    private var action: CommonGroundContactAction { CommonGroundContactAction(relationship) }
-    private var canMeet: Bool { CommonGroundContactAction.canMeet(relationship) }
+    private var availability: CommonGroundPersonActionAvailability {
+        CommonGroundPersonActionAvailability(relationship: relationship, busy: model.busy != nil)
+    }
 
     var body: some View {
-        if action != .hidden {
-            CommonGroundActions(columns: canMeet ? 2 : 1) {
-                SessionProfileActionButton(title: action.title, symbol: action.symbol, tint: chatTheme.accent) {
-                    Task { await perform(action) }
-                }
-                .disabled(action == .requested || model.busy != nil)
-                if canMeet {
-                    SessionProfileActionButton(title: "Meet", symbol: "calendar", tint: chatTheme.accent) {
-                        meets = true
+        let state = availability
+        if state.showsActions {
+            CommonGroundActions(columns: state.columns) {
+                if state.showsContactAction {
+                    actionButton(
+                        title: state.contactAction.title,
+                        symbol: state.contactAction.symbol,
+                        enabled: state.contactActionEnabled
+                    ) {
+                        Task { await perform(state.contactAction) }
                     }
-                    .disabled(model.busy != nil)
+                }
+                actionButton(title: "Message", symbol: "message", enabled: state.communicationEnabled) {
+                    Task { await perform(.message) }
+                }
+                .accessibilityHint(relationship?.contact == true ? "" : "Available after the contact request is accepted.")
+                actionButton(title: "Meet", symbol: "calendar", enabled: state.communicationEnabled) {
+                    meets = true
+                }
+                .accessibilityHint(relationship?.contact == true ? "" : "Available after the contact request is accepted.")
+                actionButton(title: "Invite", symbol: "person.2", enabled: state.inviteEnabled) {
+                    invites = true
                 }
             }
-            .frame(maxWidth: canMeet ? .infinity : 180)
+            .frame(maxWidth: .infinity)
+            .sheet(isPresented: $invites) {
+                CommonGroundInviteToGroupSheet(person: person)
+                    .environmentObject(model)
+            }
             .sheet(isPresented: $meets, onDismiss: openMeetChat) {
                 CommonGroundMeetSheet(name: person.displayName) { input in
                     guard let response = await model.meet(person.accountId, input: input) else { return false }
@@ -42,6 +78,15 @@ struct CommonGroundPersonActions: View {
                 .presentationDragIndicator(.visible)
             }
         }
+    }
+
+    private func actionButton(title: String, symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        SessionProfileActionButton(
+            title: title, symbol: symbol,
+            tint: enabled ? chatTheme.accent : Color(uiColor: .tertiaryLabel),
+            action: action
+        )
+        .disabled(!enabled)
     }
 
     private func openMeetChat() {
@@ -62,6 +107,7 @@ struct CommonGroundPersonActions: View {
                 await model.addContact(id)
             }
         case .message:
+            guard relationship?.contact == true else { return }
             guard let response = await model.openChat(id) else { return }
             await open(conversationId: response.conversationId, sessionId: response.sessionId)
         case .requested, .hidden:

@@ -1,3 +1,4 @@
+use super::member_snapshots::member_rows;
 use super::*;
 
 pub(super) fn fingerprint<T: Serialize>(value: &T) -> Result<String, StoreError> {
@@ -14,24 +15,6 @@ pub(super) fn parse_kind(value: &str) -> Result<ConversationKind, StoreError> {
         _ => Err(StoreError::InvariantViolation(
             "stored conversation kind is invalid",
         )),
-    }
-}
-
-pub(super) fn member_from_row(row: MemberRow) -> MemberSnapshot {
-    MemberSnapshot {
-        default_agent_id: format!("cloud-agent:{}", row.0),
-        account_id: row.0,
-        display_name: row.1,
-        avatar_url: row.2,
-        default_agent_display_name: row.3,
-        default_agent_avatar_url: row.4,
-        role: row.5,
-        membership_state: row.6,
-        version: row.7,
-        last_delivered_sequence: row.8,
-        last_read_sequence: row.9,
-        joined_at: row.10,
-        left_at: row.11,
     }
 }
 
@@ -100,28 +83,6 @@ pub(super) async fn advisory_session_lock(
     Ok(())
 }
 
-pub(super) async fn member_rows(
-    transaction: &mut Transaction<'_, Postgres>,
-    conversation_id: Uuid,
-) -> Result<Vec<MemberSnapshot>, StoreError> {
-    let rows: Vec<MemberRow> = query_as(
-        "SELECT member.account_id, account.display_name, account.avatar_url, \
-                agent.display_name, agent.avatar_url, \
-                member.role, member.membership_state, member.version, \
-                member.last_delivered_sequence, member.last_read_sequence, \
-                member.joined_at, member.left_at \
-         FROM cloud_chat_conversation_members member \
-         JOIN cloud_accounts account ON account.account_id = member.account_id \
-         JOIN cloud_default_agent_profiles agent ON agent.owner_account_id = member.account_id \
-         WHERE member.conversation_id = $1 \
-         ORDER BY member.joined_at ASC, member.account_id ASC",
-    )
-    .bind(conversation_id)
-    .fetch_all(&mut **transaction)
-    .await?;
-    Ok(rows.into_iter().map(member_from_row).collect())
-}
-
 pub(super) async fn load_conversation(
     transaction: &mut Transaction<'_, Postgres>,
     conversation_id: Uuid,
@@ -154,6 +115,8 @@ pub(super) async fn load_conversation(
     .fetch_optional(&mut **transaction)
     .await?;
     let (personal_title, preferences_version) = preferences.ok_or(StoreError::Forbidden)?;
+    let personal_agent =
+        super::personal_session::conversation_personal_agent(transaction, conversation_id).await?;
     Ok(ConversationSnapshot {
         id: row.0,
         kind: parse_kind(&row.1)?,
@@ -165,6 +128,9 @@ pub(super) async fn load_conversation(
         group_title: row.7,
         group_avatar: row.13,
         origin: super::grounding_origin::conversation_origin(transaction, conversation_id).await?,
+        personal_agent,
+        organization: super::organization::label(transaction, conversation_id).await?,
+        closed: super::closed_state::conversation_closed(transaction, conversation_id).await?,
         forked_from_session_id: row.8,
         forked_from_message_id: row.9,
         latest_message_sequence: row.10,
@@ -212,6 +178,10 @@ pub(super) async fn load_active_conversation_projections(
     .await?;
     let members = member_rows(transaction, conversation_id).await?;
     let origin = super::grounding_origin::conversation_origin(transaction, conversation_id).await?;
+    let organization = super::organization::label(transaction, conversation_id).await?;
+    let closed = super::closed_state::conversation_closed(transaction, conversation_id).await?;
+    let personal_agent =
+        super::personal_session::conversation_personal_agent(transaction, conversation_id).await?;
     let kind = parse_kind(&row.1)?;
     Ok(preferences
         .into_iter()
@@ -229,6 +199,9 @@ pub(super) async fn load_active_conversation_projections(
                     group_title: row.7.clone(),
                     group_avatar: row.13.clone(),
                     origin: origin.clone(),
+                    personal_agent: personal_agent.clone(),
+                    organization: organization.clone(),
+                    closed: closed.clone(),
                     forked_from_session_id: row.8.clone(),
                     forked_from_message_id: row.9.clone(),
                     latest_message_sequence: row.10,

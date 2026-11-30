@@ -14,22 +14,31 @@ use crate::calls::{CallMediaConfig, CallMediaConfigError};
 use crate::events::{EventBus, EventBusError};
 use crate::notifications::{PushNotificationConfigError, PushNotificationService};
 use crate::pg::{init_pool, PgPoolError};
-use crate::pip::{PendingPipConfig, PipConfigError, PipService};
 use crate::support::{PendingSupportConfig, SupportConfigError, SupportService};
+use crate::system_agent::{PendingSystemAgentConfig, SystemAgentConfigError, SystemAgentService};
 use crate::updates::store::{
     MinioReleaseStore, ReleaseCatalogStore, ReleaseStoreConfig, ReleaseStoreError,
 };
 
+mod admission_state;
+mod logging;
+mod rate_limiter;
+mod readiness;
+mod realtime_tickets;
 mod workers;
 
 pub struct ServerState {
+    admission: crate::auth::admission::AdmissionPolicy,
+    organization_admission: Arc<crate::organizations::admission::OrganizationAdmission>,
     pool: PgPool,
     events: EventBus,
     chat_sync_wakes: Arc<crate::chat_sync::realtime::ChatSyncWakeHub>,
+    session_signals: Arc<crate::auth::session_signals::SessionSignalHub>,
+    realtime_tickets: crate::chat_sync::realtime::TicketAdmission,
     s3: Option<S3Config>,
     release_store: Option<ReleaseCatalogStore>,
     support: Option<SupportService>,
-    pip: Option<PipService>,
+    system_agent: Option<SystemAgentService>,
     call_media: Option<CallMediaConfig>,
     notifications: Option<PushNotificationService>,
     signup_email: Option<crate::auth::signup_email::SignupEmailService>,
@@ -41,19 +50,23 @@ pub struct ServerState {
 impl ServerState {
     pub fn new(pool: PgPool, events: EventBus) -> Self {
         Self {
+            admission: Default::default(),
+            organization_admission: Default::default(),
+            document_rooms: crate::document_shares::collab::RoomRegistry::new(pool.clone()),
             pool,
             events,
             chat_sync_wakes: crate::chat_sync::realtime::ChatSyncWakeHub::new(),
+            session_signals: crate::auth::session_signals::SessionSignalHub::new(),
+            realtime_tickets: crate::chat_sync::realtime::TicketAdmission::from_env(),
             s3: None,
             release_store: None,
             support: None,
-            pip: None,
+            system_agent: None,
             call_media: None,
             notifications: None,
             signup_email: None,
             legacy_signup_until: None,
             connectors: crate::connectors::ConnectorRuntime::from_env(),
-            document_rooms: crate::document_shares::collab::RoomRegistry::new(),
         }
     }
 
@@ -92,8 +105,8 @@ impl ServerState {
         self
     }
 
-    pub fn with_pip(mut self, pip: PipService) -> Self {
-        self.pip = Some(pip);
+    pub fn with_system_agent(mut self, system_agent: SystemAgentService) -> Self {
+        self.system_agent = Some(system_agent);
         self
     }
 
@@ -130,7 +143,7 @@ impl ServerState {
         &self.connectors
     }
 
-    pub(crate) fn document_rooms(&self) -> &crate::document_shares::collab::RoomRegistry {
+    pub(crate) fn document_rooms(&self) -> &Arc<crate::document_shares::collab::RoomRegistry> {
         &self.document_rooms
     }
 
@@ -146,6 +159,10 @@ impl ServerState {
         &self.chat_sync_wakes
     }
 
+    pub(crate) fn session_signals(&self) -> &Arc<crate::auth::session_signals::SessionSignalHub> {
+        &self.session_signals
+    }
+
     pub fn s3(&self) -> Option<&S3Config> {
         self.s3.as_ref()
     }
@@ -154,8 +171,8 @@ impl ServerState {
         self.release_store.as_ref()
     }
 
-    pub fn pip(&self) -> Option<&PipService> {
-        self.pip.as_ref()
+    pub fn system_agent(&self) -> Option<&SystemAgentService> {
+        self.system_agent.as_ref()
     }
 
     pub fn support(&self) -> Option<&SupportService> {
@@ -194,6 +211,8 @@ pub fn router_with_shared_rate_limiter(
         .allow_methods(Any)
         .allow_headers(Any);
 
+    let readiness_state = state.clone();
+    let readiness_limiter = rate_limiter.clone();
     let ws_router = Router::new()
         .route("/v1/cloud/ws", axum::routing::get(crate::ws::ws_handler))
         .route(
@@ -210,7 +229,7 @@ pub fn router_with_shared_rate_limiter(
 
     Router::new()
         .merge(playback_router)
-        .merge(crate::avatars::routes(state.clone()))
+        .merge(crate::avatars::routes(state.clone(), &rate_limiter))
         .merge(crate::blob_emoji::routes())
         .merge(crate::auth::routes::routes_with_shared_rate_limiter(
             state.clone(),
@@ -223,6 +242,7 @@ pub fn router_with_shared_rate_limiter(
         )
         .merge(crate::calls::routes(state.clone()))
         .merge(crate::cloud_agents::routes::routes(state.clone()))
+        .merge(crate::contact_permissions::routes(state.clone()))
         .merge(crate::connectors::routes::routes(state.clone()))
         .merge(crate::document_shares::routes(
             state.clone(),
@@ -236,17 +256,27 @@ pub fn router_with_shared_rate_limiter(
             crate::cloud_agent_runtime::routes::routes(state.clone())
                 .layer(axum::Extension(rate_limiter.clone())),
         )
+        .merge(crate::safety::routes(state.clone(), rate_limiter.clone()))
         .merge(
             crate::scheduled_tasks::routes::routes(state.clone())
                 .layer(axum::Extension(rate_limiter)),
         )
         .merge(crate::digest::routes(state.clone()))
         .merge(crate::plan_cards::routes(state.clone()))
+        .merge(crate::system_agent::workflows::routes(state.clone()))
+        .merge(crate::pool_workers::routes(state.clone()))
         .merge(crate::projects::routes(state.clone()))
         .merge(crate::support::routes(state.clone()))
         .merge(crate::updates::routes::routes(state.clone()))
         .merge(ws_router)
+        .merge(crate::web_pages::routes_from_env())
         .route("/health", axum::routing::get(health))
+        .route(
+            "/ready",
+            axum::routing::get(move || {
+                readiness::ready(readiness_state.clone(), readiness_limiter.clone())
+            }),
+        )
         .layer(cors)
 }
 
@@ -256,11 +286,13 @@ async fn health() -> axum::Json<serde_json::Value> {
 
 #[derive(Debug)]
 pub enum RunError {
+    Configuration(&'static str),
+    InvalidBudgets(String),
     Pool(PgPoolError),
     Events(EventBusError),
     RateLimiter(RateLimiterError),
     Support(SupportConfigError),
-    Pip(PipConfigError),
+    SystemAgent(SystemAgentConfigError),
     CallMedia(CallMediaConfigError),
     Notifications(PushNotificationConfigError),
     Bind(std::io::Error),
@@ -270,11 +302,13 @@ pub enum RunError {
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Configuration(err) => write!(f, "{err}"),
+            Self::InvalidBudgets(err) => write!(f, "{err}"),
             Self::Pool(err) => write!(f, "{err}"),
             Self::Events(err) => write!(f, "{err}"),
             Self::RateLimiter(err) => write!(f, "{err}"),
             Self::Support(err) => write!(f, "configure support: {err}"),
-            Self::Pip(err) => write!(f, "configure PiP: {err}"),
+            Self::SystemAgent(err) => write!(f, "configure the System agent: {err}"),
             Self::CallMedia(err) => write!(f, "configure call media: {err}"),
             Self::Notifications(err) => write!(f, "configure Apple notifications: {err}"),
             Self::Bind(err) => write!(f, "bind: {err}"),
@@ -291,38 +325,33 @@ impl std::error::Error for RunError {}
 /// required; `nats_url` and `redis_url` are optional — when unset the
 /// server falls back to no-op events and an in-memory limiter so
 /// dev/CI work without those dependencies.
-fn redact_url_credentials(value: &str) -> String {
-    let Some(scheme_end) = value.find("://") else {
-        return value.to_string();
-    };
-    let scheme_prefix_end = scheme_end + 3;
-    let after_scheme = &value[scheme_prefix_end..];
-    let Some(at_index) = after_scheme.find('@') else {
-        return value.to_string();
-    };
-    let credentials = &after_scheme[..at_index];
-    let Some(password_separator) = credentials.find(':') else {
-        return value.to_string();
-    };
-
-    format!(
-        "{}{}:***@{}",
-        &value[..scheme_prefix_end],
-        &credentials[..password_separator],
-        &after_scheme[at_index + 1..]
-    )
-}
-
 pub async fn run(
     port: u16,
     database_url: &str,
     nats_url: Option<&str>,
     redis_url: Option<&str>,
 ) -> Result<(), RunError> {
+    let signup_email = crate::auth::signup_email::SignupEmailService::from_env()
+        .map_err(RunError::Configuration)?;
+    if std::env::var("KORDI_REQUIRE_CORE_SERVICES").as_deref() == Ok("true")
+        && (nats_url.is_none()
+            || redis_url.is_none()
+            || S3Config::from_env().is_none()
+            || signup_email.is_none())
+    {
+        return Err(RunError::Configuration(
+            "Hosted deployment requires NATS, Redis, S3, and signup email configuration",
+        ));
+    }
+    let admission =
+        crate::auth::admission::AdmissionPolicy::from_env().map_err(RunError::Configuration)?;
     let pool = init_pool(database_url).await.map_err(RunError::Pool)?;
+    let organizations = crate::organizations::admission::load(&pool)
+        .await
+        .map_err(RunError::Configuration)?;
     let events = match nats_url {
         Some(url) => {
-            println!("Kordi cloud server connecting to NATS at {url}");
+            println!("Kordi cloud server connecting to NATS");
             EventBus::connect(url).await.map_err(RunError::Events)?
         }
         None => {
@@ -330,24 +359,12 @@ pub async fn run(
             EventBus::noop()
         }
     };
-    let rate_limiter = Arc::new(match redis_url {
-        Some(url) => {
-            println!(
-                "Kordi cloud server connecting to Redis at {}",
-                redact_url_credentials(url)
-            );
-            CloudRateLimiter::redis(url, CloudRateLimitConfig::production())
-                .await
-                .map_err(RunError::RateLimiter)?
-        }
-        None => {
-            println!("Kordi cloud server starting without Redis (rate limiter is in-memory)");
-            CloudRateLimiter::memory(CloudRateLimitConfig::production())
-        }
-    });
-    let mut state =
-        ServerState::new(pool, events).with_connector_call_limiter(rate_limiter.clone());
-    if let Some(service) = crate::auth::signup_email::SignupEmailService::from_env() {
+    let rate_limiter = Arc::new(rate_limiter::connect(redis_url).await?);
+    let mut state = ServerState::new(pool, events)
+        .with_connector_call_limiter(rate_limiter.clone())
+        .with_admission(admission)
+        .with_organization_admission(organizations);
+    if let Some(service) = signup_email {
         state = state.with_signup_email(service);
         println!("Kordi signup email verification is configured");
     } else {
@@ -387,17 +404,28 @@ pub async fn run(
         println!("Kordi support contact is disabled");
     }
     crate::system_account::bootstrap(state.db_pool()).await;
-    if let Some(pending) = PendingPipConfig::from_env().map_err(RunError::Pip)? {
-        let pip_config = crate::pip::bootstrap_pip_agent(state.db_pool(), pending)
-            .await
-            .map_err(RunError::Pip)?;
+    if let Some(pending) = PendingSystemAgentConfig::from_env().map_err(RunError::SystemAgent)? {
+        let system_agent_config =
+            crate::system_agent::bootstrap_system_agent(state.db_pool(), pending)
+                .await
+                .map_err(RunError::SystemAgent)?;
         println!(
-            "Kordi PiP plan agent configured as {} ({})",
-            pip_config.name, pip_config.account_id
+            "Kordi System agent configured as {} ({})",
+            system_agent_config.name, system_agent_config.account_id
         );
-        state = state.with_pip(PipService::new(pip_config));
+        crate::resource_pools::registry::start(
+            system_agent_config.resource_pool_registry(),
+            state.db_pool(),
+        )
+        .await
+        .map_err(|error| {
+            RunError::SystemAgent(crate::system_agent::SystemAgentConfigError::ResourcePools(
+                error,
+            ))
+        })?;
+        state = state.with_system_agent(SystemAgentService::new(system_agent_config));
     } else {
-        println!("Kordi PiP plan agent is disabled");
+        println!("Kordi System agent is disabled");
     }
     if let Some(s3) = S3Config::from_env() {
         println!(
@@ -429,7 +457,7 @@ pub async fn run(
         );
     }
     let state = Arc::new(state);
-    workers::spawn_background_workers(&state, database_url);
+    workers::spawn_background_workers(&state, database_url, &rate_limiter);
     let sweeper_state = state.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(crate::presence::presence_sweep_interval());
@@ -458,29 +486,4 @@ pub async fn run(
     .await
     .map_err(RunError::Serve)?;
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::redact_url_credentials;
-
-    #[test]
-    fn redacts_credentials_from_logged_urls() {
-        assert_eq!(
-            redact_url_credentials(
-                "redis://default:secret-password@redis.kordi-cloud.svc.cluster.local:6379/0"
-            ),
-            "redis://default:***@redis.kordi-cloud.svc.cluster.local:6379/0"
-        );
-        assert_eq!(
-            redact_url_credentials(
-                "redis://default:secret/with+reserved=chars@redis.kordi-cloud.svc.cluster.local:6379/0"
-            ),
-            "redis://default:***@redis.kordi-cloud.svc.cluster.local:6379/0"
-        );
-        assert_eq!(
-            redact_url_credentials("nats://nats.kordi-cloud.svc.cluster.local:4222"),
-            "nats://nats.kordi-cloud.svc.cluster.local:4222"
-        );
-    }
 }

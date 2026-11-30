@@ -1,15 +1,32 @@
-import type { ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { ChevronLeft } from 'lucide-react';
 
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import { KordiFlyingBird } from '@/features/cloud/KordiFlyingBird';
+import { GroupAvatar } from '@/kordi-app/components/GroupAvatar';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
 import { cn } from '@/lib/utils';
+import { unreadLinkLine } from './buildRequest';
 import { topicTone } from './format';
-import type { CgPerson } from './types';
+import type { CgPerson, CgUnreadLink } from './types';
 
 type AvatarPerson = Pick<CgPerson, 'accountId' | 'name' | 'avatarUrl'>;
 
+type SignedInAccount = { accountId: string; avatarUrl: string | null };
+
+const SignedInAccountContext = createContext<SignedInAccount | null>(null);
+
+/** Names the signed-in account so its own avatar wins over any older copy inside a server list. */
+export function CgSignedInAccount({ account, children }: { account: SignedInAccount; children: ReactNode }) {
+  return <SignedInAccountContext.Provider value={account}>{children}</SignedInAccountContext.Provider>;
+}
+
+function ownAvatarUrl(account: SignedInAccount | null, person: AvatarPerson) {
+  return account?.avatarUrl && account.accountId === person.accountId ? account.avatarUrl : person.avatarUrl;
+}
+
 export function CgAvatar({ person, size, ring = false, isSelf = false }: { person: AvatarPerson; size: number; ring?: boolean; isSelf?: boolean }) {
+  const account = useContext(SignedInAccountContext);
   return (
     <span className={cn('cg-avatar', ring && 'is-ring')} style={{ width: size, height: size }}>
       <IdentityAvatar
@@ -17,7 +34,7 @@ export function CgAvatar({ person, size, ring = false, isSelf = false }: { perso
         seed={person.accountId}
         isSelf={isSelf}
         name={person.name}
-        imageUrl={person.avatarUrl}
+        imageUrl={ownAvatarUrl(account, person)}
         cornerRadius="50%"
         className="h-full w-full"
       />
@@ -25,40 +42,25 @@ export function CgAvatar({ person, size, ring = false, isSelf = false }: { perso
   );
 }
 
-/** Up to nine people in a circle, like a group avatar. */
+/** Use the same square member collage as the main conversation and Contacts lists. */
 export function CgAvatarGrid({ people, size }: { people: AvatarPerson[]; size: number }) {
-  const shown = people.slice(0, 9);
-  const columns = shown.length <= 1 ? 1 : shown.length <= 4 ? 2 : 3;
-  const gap = columns === 1 ? 0 : 2;
-  const tile = (size - gap * (columns - 1)) / columns;
+  const account = useContext(SignedInAccountContext);
   return (
-    <span
-      className="cg-avatar-grid"
-      style={{ width: size, height: size, gap, gridTemplateColumns: `repeat(${columns}, ${tile}px)`, gridAutoRows: `${tile}px` }}
-      aria-hidden="true"
-    >
-      {shown.map((person) => <CgAvatar key={person.accountId} person={person} size={tile} />)}
+    <span className="cg-avatar-grid" style={{ width: size, height: size }} aria-hidden="true">
+      <GroupAvatar
+        avatars={people.map((person) => ({ kind: 'human', seed: person.accountId, imageUrl: ownAvatarUrl(account, person) }))}
+        className="h-full w-full"
+      />
     </span>
   );
 }
 
-/** Up to three overlapping avatars, then "+N" for the rest of the members. */
-export function CgAvatarStack({ people, total, size }: { people: AvatarPerson[]; total: number; size: number }) {
-  const shown = people.slice(0, 3);
-  const extra = Math.max(0, total - shown.length);
-  return (
-    <span className="cg-stack" style={{ height: size }} aria-hidden="true">
-      {shown.map((person) => <CgAvatar key={person.accountId} person={person} size={size} ring />)}
-      {extra ? <span className="cg-stack-more" style={{ height: size, minWidth: size }}>+{extra}</span> : null}
-    </span>
-  );
-}
-
-export function CgBack({ onBack }: { onBack: () => void }) {
+/** Back, or the name of the screen it returns to (a Gallery item shows the room's name). */
+export function CgBack({ onBack, label = 'Back' }: { onBack: () => void; label?: string }) {
   return (
     <button type="button" className="cg-back" onClick={onBack}>
       <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-      Back
+      {label}
     </button>
   );
 }
@@ -74,9 +76,9 @@ export function CgHero({ avatar, title, line, children }: { avatar: ReactNode; t
   );
 }
 
-export function CgSection({ title, children, className }: { title?: ReactNode; children: ReactNode; className?: string }) {
+export function CgSection({ title, children, className, helpTarget }: { title?: ReactNode; children: ReactNode; className?: string; helpTarget?: string }) {
   return (
-    <section className={cn('cg-section', className)}>
+    <section className={cn('cg-section', className)} data-help-target={helpTarget}>
       {title ? <h2 className="cg-section-title">{title}</h2> : null}
       {children}
     </section>
@@ -87,13 +89,14 @@ export function CgGroup({ children, className }: { children: ReactNode; classNam
   return <div className={cn('cg-group', className)}>{children}</div>;
 }
 
-export function CgRow({ lead, title, sub, trailing, onClick, label }: {
+export function CgRow({ lead, title, sub, trailing, onClick, label, helpTarget }: {
   lead?: ReactNode;
   title: ReactNode;
   sub?: ReactNode;
   trailing?: ReactNode;
   onClick?: () => void;
   label?: string;
+  helpTarget?: string;
 }) {
   const body = (
     <>
@@ -106,8 +109,8 @@ export function CgRow({ lead, title, sub, trailing, onClick, label }: {
     </>
   );
   return onClick
-    ? <button type="button" className="cg-row is-button" onClick={onClick} aria-label={label}>{body}</button>
-    : <div className="cg-row">{body}</div>;
+    ? <button type="button" className="cg-row is-button" onClick={onClick} aria-label={label} data-help-target={helpTarget}>{body}</button>
+    : <div className="cg-row" data-help-target={helpTarget}>{body}</div>;
 }
 
 export function CgButton({ children, onClick, disabled, quiet = false, danger = false, type = 'button', label }: {
@@ -130,14 +133,15 @@ export function CgPrimary({ children, onClick, disabled }: { children: ReactNode
   return <button type="button" className="cg-primary" onClick={onClick} disabled={disabled}>{children}</button>;
 }
 
-export function CgSegmented<T extends string>({ value, options, onChange, label }: {
+export function CgSegmented<T extends string>({ value, options, onChange, label, helpTarget }: {
   value: T;
   options: Array<[T, string]>;
   onChange: (value: T) => void;
   label: string;
+  helpTarget?: string;
 }) {
   return (
-    <div className="cg-seg" role="tablist" aria-label={label}>
+    <div className="cg-seg" role="tablist" aria-label={label} data-help-target={helpTarget}>
       {options.map(([key, text]) => (
         <button key={key} type="button" role="tab" aria-selected={value === key} className={cn(value === key && 'is-on')} onClick={() => onChange(key)}>
           {text}
@@ -148,9 +152,10 @@ export function CgSegmented<T extends string>({ value, options, onChange, label 
 }
 
 /** The Kordi mark and one line, while the agent works. */
-export function CgProgress({ line }: { line: string }) {
+/** `inline` is the small one-line status shown under a list while it fills in. */
+export function CgProgress({ line, inline = false }: { line: string; inline?: boolean }) {
   return (
-    <div className="cg-progress" role="status">
+    <div className={cn('cg-progress', inline && 'is-inline')} role="status">
       <KordiFlyingBird className="cg-mark" />
       <span>{line}</span>
     </div>
@@ -163,11 +168,36 @@ export function CgIcon({ children, tone = 'accent' }: { children: ReactNode; ton
 }
 
 export function CgNotice({ text }: { text: string | null }) {
-  return text ? <div className="cg-notice" role="alert">{text}</div> : null;
+  return text ? <ErrorLine className="mt-2.5">{text}</ErrorLine> : null;
+}
+
+/**
+ * One line per link the last build could not read, saying why. On Build the lines are errors, links to a
+ * site that needs sign-in are flagged before a build is spent on them, and `onUseNotes` offers Notes instead.
+ */
+export function CgUnreadLinks({ links, signIn = [], onUseNotes, quiet = false }: {
+  links: CgUnreadLink[];
+  signIn?: string[];
+  onUseNotes?: () => void;
+  quiet?: boolean;
+}) {
+  if (!links.length && !signIn.length) return null;
+  return (
+    <ul className={cn('cg-unread-links', !quiet && 'is-error')} aria-live="polite">
+      {links.map(({ url, reason }) => <li key={url} title={url} className="cg-unread-link">{unreadLinkLine(url, reason)}</li>)}
+      {signIn.map((url) => <li key={url} title={url}>{unreadLinkLine(url, 'sign_in')}</li>)}
+      {onUseNotes ? <li><button type="button" className="cg-unread-action" onClick={onUseNotes}>Paste the text into Notes</button></li> : null}
+    </ul>
+  );
 }
 
 export function CgScore({ score }: { score: number | null | undefined }) {
   return typeof score === 'number' ? <span className="cg-trail">{score}%</span> : null;
+}
+
+/** A small neutral ring in place of the score while the model is still matching a person. */
+export function CgMatching() {
+  return <span className="cg-matching" role="img" aria-label="Matching" />;
 }
 
 export function CgTag({ topic, muted = false, onRemove, small = false }: { topic: string; muted?: boolean; onRemove?: () => void; small?: boolean }) {

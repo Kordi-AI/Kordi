@@ -2,7 +2,7 @@ import { useId, useRef, useState } from 'react';
 import { Check, Minus, Plus, Trash2 } from 'lucide-react';
 
 import { AppDialog, AppDialogActions, AppDialogDescription, AppDialogTitle } from '@/components/ui/dialog';
-import { MemoryCategoryChip } from '@/features/memory/MemoryCategoryChip';
+import { MemoryCategoryChips } from '@/features/memory/MemoryCategoryChip';
 import { lessonDateLabel } from '@/features/memory/memoryModel';
 import { CgButton } from './parts';
 import { cardChoices, type CgCardChoice } from './storeMemories';
@@ -77,24 +77,26 @@ export function CardMemories({ memories, profiles, profileId, cardsEnabled = fal
               <span className="cg-mem-text">
                 <span className="cg-mem-title">{memory.text}</span>
                 <span className="cg-mem-sub">
-                  <MemoryCategoryChip category={memory.category} className="ml-0" />
+                  <MemoryCategoryChips memory={memory} className="ml-0" />
                   {date ? <span>{date}</span> : null}
                   {memory.everyProfile ? <span>· Every card</span> : null}
                 </span>
               </span>
-              {choices.length ? (
-                <button type="button" className="cg-line-act" data-cg-add-card="" aria-haspopup="menu" aria-expanded={open} onClick={() => setMenu(open ? null : memory.memoryId)}>
-                  <Plus className="h-[13px] w-[13px]" aria-hidden="true" />Add to card…
+              <span className="cg-mem-acts">
+                {choices.length ? (
+                  <button type="button" className="cg-line-act" data-cg-add-card="" aria-haspopup="menu" aria-expanded={open} onClick={() => setMenu(open ? null : memory.memoryId)}>
+                    <Plus className="h-[13px] w-[13px]" aria-hidden="true" />Add to card…
+                  </button>
+                ) : null}
+                {cardsEnabled ? (
+                  <button type="button" className="cg-line-act" data-cg-remove-card="" onClick={() => onRemoveFromCard(memory.memoryId)}>
+                    <Minus className="h-[13px] w-[13px]" aria-hidden="true" />Remove from card
+                  </button>
+                ) : null}
+                <button type="button" className="cg-line-act" data-cg-delete-memory="" onClick={() => setDeleting(memory)}>
+                  <Trash2 className="h-[13px] w-[13px]" aria-hidden="true" />Delete
                 </button>
-              ) : null}
-              {cardsEnabled ? (
-                <button type="button" className="cg-line-act" data-cg-remove-card="" onClick={() => onRemoveFromCard(memory.memoryId)}>
-                  <Minus className="h-[13px] w-[13px]" aria-hidden="true" />Remove from card
-                </button>
-              ) : null}
-              <button type="button" className="cg-line-act" data-cg-delete-memory="" onClick={() => setDeleting(memory)}>
-                <Trash2 className="h-[13px] w-[13px]" aria-hidden="true" />Delete
-              </button>
+              </span>
               {open ? (
                 <CardChecklist
                   choices={choices}

@@ -1,3 +1,7 @@
+import { publishSourceKit } from '../licenses/source-delivery.mjs';
+import { verifyReleaseLicenseEvidence } from '../licenses/release-evidence.mjs';
+import { assertVersionParity } from './desktop-release-version-parity.mjs';
+import { checkMacOSRuntimeMinimum, versionParts } from '../check-macos-runtime-minimum.mjs';
 import {
   createHash,
   createPublicKey,
@@ -35,13 +39,15 @@ import {
   verifyUnpublishedChannelWithConvergence as verifyUnpublishedChannel,
 } from './desktop-release-public.mjs';
 import { releaseNotesForPublication } from './desktop-release-notes.mjs';
-import { releaseTreeScanArguments, vendoredRuntimeScanArguments } from './desktop-release-privacy-scan.mjs';
+import { assertReleaseAddressesClean, releaseTreeScanArguments, vendoredRuntimeScanArguments } from './desktop-release-privacy-scan.mjs';
 import { VERSION_PATTERN, MANIFEST_KEY_PATTERN } from './desktop-release-version.mjs';
 
 export { releaseTreeScanArguments, vendoredRuntimeScanArguments };
+export { redactPublisherText } from './desktop-release-privacy-scan.mjs';
 
 export { PRODUCT_ORIGIN } from './desktop-release-public.mjs';
-export const TAURI_UPDATER_PUBLIC_KEY = 'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY3N0JBRkMwRDRDNzFEOUIKUldTYkhjZlV3Szk3WjVXWWVmNzZGanNDakFlRkxTZ3UwZ1dLelpJenl3NnY3YmkvZCtEcUxxUWcK';
+import { releaseArtifactNames, releaseDistribution, updaterPublicKey } from './release-distribution.mjs';
+export const TAURI_UPDATER_PUBLIC_KEY = updaterPublicKey;
 
 const REPO_ROOT = dirname(fileURLToPath(new URL('../../package.json', import.meta.url)));
 const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
@@ -223,8 +229,7 @@ export async function prepareDesktopRelease(options, dependencies = {}) {
   await requireDirectory(normalized.releaseDir, 'Release directory');
   await requireDirectory(normalized.appBundle, 'Application bundle');
 
-  const manualName = `Kordi_${normalized.version}_aarch64.dmg`;
-  const updaterName = 'Kordi.app.tar.gz';
+  const { manualName, updaterName } = releaseArtifactNames(normalized.version);
   const signatureName = `${updaterName}.sig`;
   const manualPath = join(normalized.releaseDir, manualName);
   const updaterPath = join(normalized.releaseDir, updaterName);
@@ -245,7 +250,7 @@ export async function prepareDesktopRelease(options, dependencies = {}) {
   if (!verifier || typeof verifier.verify !== 'function') {
     throw new Error('A local release verifier is required');
   }
-  await verifier.verify({
+  const verification = await verifier.verify({
     ...normalized,
     manualPath,
     updaterPath,
@@ -255,6 +260,9 @@ export async function prepareDesktopRelease(options, dependencies = {}) {
     signature,
     updaterPublicKey: TAURI_UPDATER_PUBLIC_KEY,
   });
+
+  const minimumSystemVersion = verification?.minimumSystemVersion;
+  versionParts(minimumSystemVersion);
 
   const releasePrefix = `desktop/releases/${normalized.version}`;
   const manualKey = `${releasePrefix}/macos/aarch64/${manualName}`;
@@ -285,6 +293,7 @@ export async function prepareDesktopRelease(options, dependencies = {}) {
     },
     platforms: {
       'darwin-aarch64': {
+        minimumSystemVersion,
         objectKey: updaterKey,
         fileName: updaterName,
         contentType: 'application/gzip',
@@ -342,6 +351,7 @@ export async function prepareDesktopRelease(options, dependencies = {}) {
 
   return {
     ...normalized,
+    sourceKit: verification?.sourceKit,
     release,
     releaseBytes,
     checksumsBytes,
@@ -467,8 +477,12 @@ function assertDigest(value, label) {
 function validateStoredAsset(asset, version, { updater }) {
   const keys = ['objectKey', 'fileName', 'contentType', 'sha256', 'sizeBytes'];
   if (updater) keys.push('signature');
+  if (updater && Object.hasOwn(asset, 'minimumSystemVersion')) {
+    versionParts(asset.minimumSystemVersion);
+    keys.push('minimumSystemVersion');
+  }
   assertExactKeys(asset, keys, updater ? 'Prior updater asset' : 'Prior manual asset');
-  const expectedName = updater ? 'Kordi.app.tar.gz' : `Kordi_${version}_aarch64.dmg`;
+  const expectedName = updater ? `${releaseDistribution().clients.updates.artifactName}.app.tar.gz` : `${releaseDistribution().clients.updates.artifactName}_${version}_aarch64.dmg`;
   if (asset.fileName !== expectedName) throw new Error('Prior release asset filename is invalid');
   if (asset.objectKey !== `desktop/releases/${version}/macos/aarch64/${expectedName}`) {
     throw new Error('Prior release asset key is invalid');
@@ -766,6 +780,7 @@ export async function publishDesktopRelease(options, dependencies = {}) {
     throw new Error('A public HTTP verification adapter is required');
   }
 
+  if (prepared.sourceKit) await publishSourceKit(prepared.sourceKit, store, publicHttp);
   const missing = [];
   for (const object of prepared.immutableObjects) {
     const existing = await store.getObject(object.key);
@@ -839,21 +854,6 @@ export async function publishDesktopRelease(options, dependencies = {}) {
   return { ...prepared, dryRun: false, published: true };
 }
 
-export function redactPublisherText(value, env = process.env) {
-  let redacted = String(value ?? '');
-  for (const [name, secret] of Object.entries(env)) {
-    if (!/(KEY|PASSWORD|SECRET|TOKEN|CREDENTIAL)/i.test(name)) continue;
-    if (typeof secret !== 'string' || secret.length < 3) continue;
-    redacted = redacted.split(secret).join('[REDACTED]');
-  }
-  redacted = redacted.replace(
-    /https?:\/\/[^\s/]*(?:minio|\.internal|\.svc(?:\.cluster\.local)?)[^\s]*/gi,
-    '[REDACTED_INTERNAL_URL]',
-  );
-  redacted = redacted.replace(/Developer ID Application:[^\r\n"]*(?:\([^\r\n)]*\))?/gi, 'Developer ID Application: [REDACTED_IDENTITY]');
-  return redacted;
-}
-
 function defaultRun(command, args = [], options = {}) {
   const result = spawnSync(command, args, {
     encoding: 'utf8',
@@ -875,57 +875,19 @@ function requireRun(run, command, args, message, options) {
   return result;
 }
 
-function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-async function assertVersionParity(repoRoot, version) {
-  const desktopRoot = join(repoRoot, 'app', 'desktop');
-  const [pkg, packageLock, tauri, cloudTauri, cargoToml, cargoLock, workspaceLock, releaseTest] = await Promise.all([
-    readFile(join(desktopRoot, 'package.json'), 'utf8').then(JSON.parse),
-    readFile(join(desktopRoot, 'package-lock.json'), 'utf8').then(JSON.parse),
-    readFile(join(desktopRoot, 'src-tauri', 'tauri.conf.json'), 'utf8').then(JSON.parse),
-    readFile(join(desktopRoot, 'src-tauri', 'tauri.cloud.conf.json'), 'utf8').then(JSON.parse),
-    readFile(join(desktopRoot, 'src-tauri', 'Cargo.toml'), 'utf8'),
-    readFile(join(desktopRoot, 'src-tauri', 'Cargo.lock'), 'utf8'),
-    readFile(join(repoRoot, 'Cargo.lock'), 'utf8'),
-    readFile(join(desktopRoot, 'tests', 'releaseVersion.test.mjs'), 'utf8'),
-  ]);
-  const escaped = escapeRegex(version);
-  const releaseName = `V${version.replace(/-beta\./, '.beta')}`;
-  const cargoPattern = new RegExp(`name = "kordi-desktop"\\nversion = "${escaped}"`);
-  const checks = [
-    [pkg.version === version, 'desktop package'],
-    [packageLock.version === version && packageLock.packages?.['']?.version === version, 'desktop package lock'],
-    [tauri.version === version, 'Tauri configuration'],
-    [tauri.plugins?.updater?.pubkey === TAURI_UPDATER_PUBLIC_KEY, 'Tauri updater public key'],
-    [JSON.stringify(tauri.plugins?.updater?.endpoints) === JSON.stringify([
-      'https://kordi.ai/updates/desktop/{{target}}/{{arch}}/{{current_version}}',
-    ]), 'Tauri updater endpoint'],
-    [cloudTauri.version === undefined || cloudTauri.version === version, 'Cloud Tauri configuration'],
-    [cargoPattern.test(cargoToml), 'desktop Cargo manifest'],
-    [cargoPattern.test(cargoLock), 'desktop Cargo lock'],
-    [cargoPattern.test(workspaceLock), 'workspace Cargo lock'],
-    [releaseTest.includes(`const releaseName = '${releaseName}'`) && releaseTest.includes(`const appVersion = '${version}'`), 'release contract test'],
-  ];
-  const failed = checks.find(([ok]) => !ok);
-  if (failed) throw new Error(`${failed[1]} does not match release version ${version}`);
-}
-
 async function assertAcceptanceConfigParity(repoRoot) {
   const tauriRoot = join(repoRoot, 'app', 'desktop', 'src-tauri');
   const [target, bootstrap] = await Promise.all([
     readFile(join(tauriRoot, 'tauri.cloud.acceptance.conf.json'), 'utf8').then(JSON.parse),
     readFile(join(tauriRoot, 'tauri.cloud.acceptance-bootstrap.conf.json'), 'utf8').then(JSON.parse),
   ]);
-  const endpoint = 'https://kordi.ai/updates/desktop/acceptance/{{target}}/{{arch}}/{{current_version}}';
   for (const config of [target, bootstrap]) {
     if (
-      config.productName !== 'Kordi'
-      || config.identifier !== 'io.kordi.cloud'
+      config.productName !== undefined
+      || config.identifier !== undefined
       || config.bundle?.macOS?.signingIdentity !== '-'
       || config.plugins?.updater?.pubkey !== undefined
-      || JSON.stringify(config.plugins?.updater?.endpoints) !== JSON.stringify([endpoint])
+      || JSON.stringify(config.plugins?.updater?.endpoints) !== JSON.stringify([])
     ) {
       throw new Error('Acceptance Tauri configuration does not match the ad-hoc preview contract');
     }
@@ -937,7 +899,7 @@ async function assertAcceptanceConfigParity(repoRoot) {
 
 export function assertAppBundleContract(run, appBundle, {
   version,
-  identifier = 'io.kordi.cloud',
+  identifier = releaseDistribution().clients.desktopIdentifier,
   releaseProfile,
 }) {
   const plist = (key) => requireRun(
@@ -954,9 +916,9 @@ export function assertAppBundleContract(run, appBundle, {
   }
   const trust = verifyMacAppSignature({ run, appBundle, profile: releaseProfile });
   const acceptanceEndpoint =
-    'https://kordi.ai/updates/desktop/acceptance/{{target}}/{{arch}}/{{current_version}}';
+    `${PRODUCT_ORIGIN}/updates/desktop/acceptance/{{target}}/{{arch}}/{{current_version}}`;
   const productionEndpoint =
-    'https://kordi.ai/updates/desktop/{{target}}/{{arch}}/{{current_version}}';
+    `${PRODUCT_ORIGIN}/updates/desktop/{{target}}/{{arch}}/{{current_version}}`;
   const endpoint = releaseProfile === 'adhoc-preview' ? acceptanceEndpoint : productionEndpoint;
   const forbiddenEndpoint = releaseProfile === 'adhoc-preview' ? productionEndpoint : acceptanceEndpoint;
   requireRun(
@@ -988,12 +950,9 @@ function scanReleaseTree(run, root) {
     if (privacy.status === 0) throw new Error('Release privacy scan found a forbidden value');
     if (privacy.status !== 1) throw new Error('Release privacy scan could not inspect the application bundle');
   }
-  requireRun(
-    run,
-    'rg',
-    productOriginScanArguments(root),
-    'Application bundle does not contain the kordi.ai product origin',
-  );
+  assertReleaseAddressesClean(run, root);
+  const missingOrigin = 'Application bundle does not contain the kordi.ai product origin';
+  requireRun(run, 'rg', productOriginScanArguments(root), missingOrigin);
 }
 
 async function findAppBundle(root, depth = 0) {
@@ -1001,7 +960,7 @@ async function findAppBundle(root, depth = 0) {
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const path = join(root, entry.name);
-    if (entry.name === 'Kordi.app') return path;
+    if (entry.name === `${releaseDistribution().clients.updates.artifactName}.app`) return path;
     const nested = await findAppBundle(path, depth + 1);
     if (nested) return nested;
   }
@@ -1035,6 +994,8 @@ function createArtifactVerifier({
   detachDmgImpl = detachDmg,
   validateDmgVolumeLayoutImpl = validateDmgVolumeLayout,
   inspectUpdaterArchiveImpl = inspectUpdaterArchive,
+  checkMacOSRuntimeMinimumImpl = checkMacOSRuntimeMinimum,
+  verifyReleaseLicenseEvidenceImpl = verifyReleaseLicenseEvidence,
 }) {
   return {
     async verify(input) {
@@ -1042,7 +1003,10 @@ function createArtifactVerifier({
       if (status.stdout.trim()) throw new Error('Release worktree must be clean');
       const head = requireRun(run, 'git', ['rev-parse', 'HEAD'], 'Unable to read release commit', { cwd: repoRoot }).stdout.trim();
       if (head !== input.expectedCommit) throw new Error('Current commit does not match expected release commit');
-      await assertVersionParity(repoRoot, input.version);
+      await assertVersionParity(repoRoot, input.version, TAURI_UPDATER_PUBLIC_KEY);
+      const tauri = JSON.parse(await readFile(join(repoRoot, 'app/desktop/src-tauri/tauri.conf.json'), 'utf8'));
+      const minimumSystemVersion = tauri.bundle?.macOS?.minimumSystemVersion;
+      versionParts(minimumSystemVersion);
       if (releaseProfile === 'adhoc-preview') await assertAcceptanceConfigParity(repoRoot);
 
       if (!(env.TAURI_SIGNING_PRIVATE_KEY ?? '').trim() || !(env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '').trim()) {
@@ -1051,10 +1015,13 @@ function createArtifactVerifier({
       if (releaseProfile === 'production') assertProductionSigningIdentity(run);
 
       verifyTauriUpdaterSignature(input.updaterBytes, input.signature, input.updaterPublicKey);
+      let sourceKit;
       const verifyBundle = (appBundle) => {
+        sourceKit = verifyReleaseLicenseEvidenceImpl(appBundle, env.KORDI_LICENSE_RELEASE_EVIDENCE, repoRoot, { directory: env.KORDI_LICENSE_SOURCE_KIT, version: input.version, releaseCommit: input.expectedCommit, verifiedKit: sourceKit });
+        checkMacOSRuntimeMinimumImpl(appBundle, { expectedMinimum: minimumSystemVersion, run });
         assertAppBundleContract(run, appBundle, {
           version: input.version,
-          identifier: 'io.kordi.cloud',
+          identifier: releaseDistribution().clients.desktopIdentifier,
           releaseProfile,
         });
         scanReleaseTree(run, appBundle);
@@ -1064,13 +1031,14 @@ function createArtifactVerifier({
 
       const mounted = mountDmgImpl(input.manualPath);
       try {
-        validateDmgVolumeLayoutImpl(mounted.mountPoint, { appName: 'Kordi' });
-        const mountedApp = join(mounted.mountPoint, 'Kordi.app');
+        validateDmgVolumeLayoutImpl(mounted.mountPoint, { appName: releaseDistribution().clients.updates.artifactName });
+        const mountedApp = join(mounted.mountPoint, `${releaseDistribution().clients.updates.artifactName}.app`);
         verifyBundle(mountedApp);
         scanReleaseTree(run, mounted.mountPoint);
       } finally {
         detachDmgImpl(mounted.device);
       }
+      return { minimumSystemVersion, sourceKit };
     },
   };
 }

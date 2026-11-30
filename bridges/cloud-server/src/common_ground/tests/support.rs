@@ -214,21 +214,42 @@ pub(super) async fn answer_match(pool: &PgPool, viewer: &str) -> String {
     run_id
 }
 
+/// Answers the open room-theme run with these themes, each given by the
+/// account ids of its people. Returns the ids of the cards the run read.
+pub(super) async fn answer_themes(pool: &PgPool, themes: &[(&str, &[&String])]) -> Vec<String> {
+    let (run_id, read) = claim_open(pool, "room", None).await;
+    let themes: Vec<Value> = themes
+        .iter()
+        .map(|(label, people)| {
+            let people: Vec<usize> = people
+                .iter()
+                .map(|id| read.iter().position(|r| r == *id).unwrap())
+                .collect();
+            json!({"label": label, "people": people})
+        })
+        .collect();
+    let reply = json!({ "themes": themes }).to_string();
+    complete(pool, &run_id, RUNNER, &reply).await.unwrap();
+    read
+}
+
 /// Signed-in people with cards in one fresh room, in join order, with the
-/// app (PiP configured) and the room code.
+/// app (the System agent configured) and the room code.
 pub(super) async fn people_in_a_room(
     pool: &PgPool,
     labels: &[&str],
 ) -> (axum::Router, String, Vec<(String, String)>) {
     use super::db_fixture::{account, app, signed_in};
-    // PiP's account is process-wide once set, and member counts leave it out;
-    // settle it first so a group's PiP is never counted as a person, even
-    // when tests run in parallel.
-    if crate::pip::service_account_id().is_none() {
+    // The System agent's account is process-wide once set, and member counts
+    // leave it out; settle it first so a group's System agent is never counted
+    // as a person, even when tests run in parallel.
+    if crate::system_agent::service_account_id().is_none() {
         let candidate = account(pool, "service").await;
-        crate::pip::PipService::new(crate::pip::test_config(&candidate));
+        crate::system_agent::SystemAgentService::new(crate::system_agent::test_config(&candidate));
     }
-    let service = crate::pip::service_account_id().unwrap().to_string();
+    let service = crate::system_agent::service_account_id()
+        .unwrap()
+        .to_string();
     let app = app(pool, Some(&service));
     let mut people = Vec::new();
     for label in labels {
@@ -253,4 +274,18 @@ pub(super) async fn make_contacts(pool: &PgPool, a: &str, b: &str) {
             .await
             .unwrap();
     }
+}
+
+/// Makes the stored themes of the open room under `code` old enough that a
+/// change of members runs them again (`THEME_REFRESH`).
+pub(super) async fn age_themes_of(pool: &PgPool, code: &str) {
+    query(
+        "UPDATE cloud_common_ground_room_themes t SET computed_at = now() - interval '3 minutes'
+         FROM cloud_common_ground_rooms r
+         WHERE r.room_id = t.room_id AND r.code = $1 AND r.closed_at IS NULL",
+    )
+    .bind(code)
+    .execute(pool)
+    .await
+    .unwrap();
 }

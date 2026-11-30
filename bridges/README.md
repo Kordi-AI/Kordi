@@ -316,4 +316,4 @@ npm pack --dry-run
 
 ## License
 
-MIT
+[MIT License](LICENSE). See [NOTICE](NOTICE) for preserved attribution notices.

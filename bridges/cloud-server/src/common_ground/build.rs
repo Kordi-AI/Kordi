@@ -1,15 +1,18 @@
-//! Card builds: gather the sources the owner turned on, redact them, and
-//! queue one background run on the Kordi-operated key. The run's reply
-//! becomes the card when it completes.
+//! Card builds: gather the sources the owner turned on and the profile's
+//! focus line, redact them, and queue one background run on the
+//! Kordi-operated key. The run's reply becomes the card when it completes.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 mod documents;
 mod gather;
+mod links;
 mod related;
 
+pub(super) use gather::{event_item, focus_item, item, memory_item, provider_label};
 #[cfg(test)]
-pub(super) use gather::{link_url_for_tests, request_for_tests};
+pub(super) use gather::{link_entries_for_tests, link_url_for_tests, request_for_tests};
 #[cfg(test)]
 pub(super) use related::{related_ids, user_block, Candidate};
 
@@ -19,26 +22,39 @@ use serde_json::{json, Value};
 use sqlx_core::{query::query, query_as::query_as};
 use sqlx_postgres::PgPool;
 
+use super::profiles::SourcePicks;
 use super::prompt::{self, Gathered};
 use super::runs::{self, NewRun, CARD_PREFIX};
-use super::{card, db_error, err, limited, profiles, BUILD_LIMIT};
+use super::{card, db_error, err, limited, profiles, BUILD_ACCOUNT_LIMIT, BUILD_LIMIT};
 use crate::auth::rate_limit::{CloudRateLimiter, RateLimitDecision};
 use crate::memory_store::ProfileTarget;
+use crate::organizations::requests::RequestOrganization;
 use crate::{auth::routes::CloudSession, server::ServerState};
 use documents::{gather_documents, DOCUMENTS_SOURCE};
 use gather::{gather, BuildRequest};
+
+enum Start {
+    Started,
+    InProgress,
+    /// The resource pool did not admit the build.
+    Declined,
+}
 
 pub(super) async fn start(
     State(state): State<Arc<ServerState>>,
     Extension(rate_limiter): Extension<Arc<CloudRateLimiter>>,
     Extension(session): Extension<CloudSession>,
+    organization: Option<Extension<RequestOrganization>>,
     Json(request): Json<BuildRequest>,
 ) -> Response {
-    let Some(pip) = state.pip() else {
-        return super::unavailable();
-    };
     let pool = state.db_pool();
     let account = session.account_id.as_str();
+    if let Err(response) = crate::ai_consent::require(pool, &[account]).await {
+        return *response;
+    }
+    let Some(system_agent) = state.system_agent() else {
+        return super::unavailable();
+    };
     let requested = request.profile_id.as_deref();
     let existing = match profiles::resolve(pool, account, requested).await {
         Ok(profile) => profile,
@@ -75,6 +91,12 @@ pub(super) async fn start(
         Ok(_) => {}
         Err(error) => return db_error(error),
     }
+    // The focus line is the owner's own words. It goes last, so no other
+    // item's index moves, and it is not a source the owner picks (`used`).
+    let focus = existing
+        .as_ref()
+        .and_then(|p| focus_item(p.focus.as_deref()));
+    evidence.extend(focus);
     if evidence.is_empty() {
         return err(
             "common_ground_no_sources",
@@ -82,12 +104,13 @@ pub(super) async fn start(
             StatusCode::BAD_REQUEST,
         );
     }
-    if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_account_limit(BUILD_LIMIT, account)
-        .await
-    {
+    // The work profile an account without one gets below counts as "new".
+    let profile_key = existing.as_ref().map_or("new", |p| p.profile_id.as_str());
+    if let Some(retry_after) = build_limited(&rate_limiter, account, profile_key).await {
         return limited(retry_after);
     }
+    // Pages are read only for a build that may start, after the rate limit.
+    let unread_links = links::read(&mut evidence).await;
     // Clients that never send a profile build the work profile.
     let mut profile = match existing {
         Some(profile) => profile,
@@ -97,6 +120,30 @@ pub(super) async fn start(
         },
     };
     let profile_id = profile.profile_id.as_str();
+    let picks = request.picks.map(|picks| picks.cleaned());
+    // Every source was a link that could not be read: the build fails now,
+    // without a run that would find nothing.
+    if links::nothing_read(&evidence, &unread_links) {
+        let recorded =
+            record_unread_links(pool, account, profile_id, &unread_links, picks.as_ref()).await;
+        return match recorded {
+            Ok(true) => {
+                if picks.is_some() {
+                    profile.sources = picks;
+                }
+                match card::owner_view(pool, account, Some(&profile)).await {
+                    Ok(mut view) => {
+                        use axum::response::IntoResponse;
+                        view["used"] = json!(used);
+                        (StatusCode::OK, Json(view)).into_response()
+                    }
+                    Err(error) => db_error(error),
+                }
+            }
+            Ok(false) => in_progress(),
+            Err(error) => db_error(error),
+        };
+    }
     let mut system_prompt = prompt::system_prompt(&profile);
     let mut user_prompt =
         prompt::user_prompt(&Utc::now().date_naive().to_string(), &profile, &evidence);
@@ -104,9 +151,8 @@ pub(super) async fn start(
         system_prompt = format!("{system_prompt}\n\n{}", related::SYSTEM_BLOCK);
         user_prompt.push_str(&related::user_block(&candidates));
     }
-    let config = pip.config();
+    let config = system_agent.config();
     let run_id = runs::new_run_id(CARD_PREFIX);
-    let picks = request.picks.map(|picks| picks.cleaned());
     let result = async {
         let mut tx = pool.begin().await?;
         query(
@@ -117,9 +163,12 @@ pub(super) async fn start(
         .bind(account)
         .execute(&mut *tx)
         .await?;
+        // A manual build wins over an automatic update in flight: the update
+        // is let go, so its late reply is discarded.
         let sql = format!(
             "UPDATE cloud_common_ground_cards card SET active_run_id = $2, build_started_at = now(),
                  build_evidence_json = $3, build_candidates_json = $4, build_error_code = NULL,
+                 link_errors_json = $5, auto_run_id = NULL, auto_evidence_json = NULL,
                  updated_at = now()
              WHERE card.profile_id = $1 AND NOT ({})",
             card::BUILD_IN_FLIGHT_SQL
@@ -129,10 +178,11 @@ pub(super) async fn start(
             .bind(&run_id)
             .bind(serde_json::to_value(&evidence).unwrap_or_default())
             .bind(related::stored_ids(&candidates))
+            .bind(serde_json::to_value(&unread_links).unwrap_or_default())
             .execute(&mut *tx)
             .await?;
         if reserved.rows_affected() == 0 {
-            return Ok(false);
+            return Ok(Start::InProgress);
         }
         // The picks are remembered only with a build that starts.
         if let Some(picks) = &picks {
@@ -148,19 +198,26 @@ pub(super) async fn start(
         let new_run = NewRun {
             run_id: &run_id,
             requester: account,
+            conversation_id: None,
+            organization_id: organization
+                .as_ref()
+                .map(|Extension(organization)| organization.organization_id.as_str()),
             prompt: user_prompt,
             system_prompt: &system_prompt,
         };
-        runs::insert(&mut tx, config, new_run).await?;
+        if !runs::insert(&mut tx, config, new_run).await? {
+            // The resource pool's daily limit is used up; nothing changes.
+            return Ok(Start::Declined);
+        }
         tx.commit().await?;
-        Ok::<_, sqlx_core::Error>(true)
+        Ok::<_, sqlx_core::Error>(Start::Started)
     }
     .await;
-    if matches!(result, Ok(true)) && picks.is_some() {
+    if matches!(result, Ok(Start::Started)) && picks.is_some() {
         profile.sources = picks;
     }
     match result {
-        Ok(true) => match card::owner_view(pool, account, Some(&profile)).await {
+        Ok(Start::Started) => match card::owner_view(pool, account, Some(&profile)).await {
             Ok(mut view) => {
                 use axum::response::IntoResponse;
                 view["used"] = json!(used);
@@ -168,13 +225,90 @@ pub(super) async fn start(
             }
             Err(error) => db_error(error),
         },
-        Ok(false) => err(
-            "common_ground_build_in_progress",
-            "Your card is already being built.",
-            StatusCode::CONFLICT,
-        ),
+        Ok(Start::Declined) => super::unavailable(),
+        Ok(Start::InProgress) => in_progress(),
         Err(error) => db_error(error),
     }
+}
+
+/// Charges one build start to the profile's budget and then to the
+/// account's ceiling, and returns the wait when either refuses. A spent
+/// ceiling refuses before the profile's budget is charged.
+async fn build_limited(
+    limiter: &CloudRateLimiter,
+    account: &str,
+    profile_key: &str,
+) -> Option<Duration> {
+    let profile_subject = format!("{account}:{profile_key}");
+    if let RateLimitDecision::Limited { retry_after } = limiter
+        .peek_account_limit(BUILD_ACCOUNT_LIMIT, account)
+        .await
+    {
+        return Some(retry_after);
+    }
+    for (limit, subject) in [
+        (BUILD_LIMIT, profile_subject.as_str()),
+        (BUILD_ACCOUNT_LIMIT, account),
+    ] {
+        if let RateLimitDecision::Limited { retry_after } =
+            limiter.observe_account_limit(limit, subject).await
+        {
+            return Some(retry_after);
+        }
+    }
+    None
+}
+
+fn in_progress() -> Response {
+    err(
+        "common_ground_build_in_progress",
+        "Your card is already being built.",
+        StatusCode::CONFLICT,
+    )
+}
+
+/// Records a build that failed because none of its links could be read. The
+/// card, if there is one, stays as it was. False when a build is in flight.
+async fn record_unread_links(
+    pool: &PgPool,
+    account: &str,
+    profile_id: &str,
+    unread: &[card::UnreadLink],
+    picks: Option<&SourcePicks>,
+) -> sqlx_core::Result<bool> {
+    let mut tx = pool.begin().await?;
+    query(
+        "INSERT INTO cloud_common_ground_cards (profile_id, account_id) VALUES ($1, $2)
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(profile_id)
+    .bind(account)
+    .execute(&mut *tx)
+    .await?;
+    let sql = format!(
+        "UPDATE cloud_common_ground_cards card SET build_error_code = $2, link_errors_json = $3,
+             updated_at = now()
+         WHERE card.profile_id = $1 AND NOT ({})",
+        card::BUILD_IN_FLIGHT_SQL
+    );
+    let recorded = query(&sql)
+        .bind(profile_id)
+        .bind(card::LINKS_UNREAD)
+        .bind(serde_json::to_value(unread).unwrap_or_default())
+        .execute(&mut *tx)
+        .await?;
+    if recorded.rows_affected() == 0 {
+        return Ok(false);
+    }
+    if let Some(picks) = picks {
+        query("UPDATE cloud_common_ground_profiles SET sources_json = $2 WHERE profile_id = $1")
+            .bind(profile_id)
+            .bind(picks.to_json())
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(true)
 }
 
 /// Stores the card from a finished run. A reply that is not a card fails
@@ -200,19 +334,26 @@ pub(super) async fn complete(
         return Err(sqlx_core::Error::RowNotFound);
     };
     let gathered: Vec<Gathered> = serde_json::from_value(gathered).unwrap_or_default();
-    let Some((topics, evidence)) = prompt::parse_reply(text, &gathered) else {
-        eprintln!("[common-ground] Rejected run {run_id}: the reply is not a card");
-        return fail(pool, run_id, Some(runner_id), "invalid_output").await;
+    let (topics, evidence) = match prompt::parse_reply(text, &gathered) {
+        Ok(card) => card,
+        Err(error) => {
+            eprintln!("[common-ground] Rejected run {run_id}: {}", error.code());
+            return fail(pool, run_id, Some(runner_id), error.code()).await;
+        }
     };
     let mut tx = pool.begin().await?;
     if !runs::mark_completed(&mut tx, run_id, runner_id).await? {
         return Err(sqlx_core::Error::RowNotFound);
     }
-    // A rebuild starts with nothing hidden: the topics are new.
+    // A rebuild starts with nothing hidden: the topics are new. It reads
+    // everything, so what automatic updates had read no longer matters. The
+    // card's matches are run again (`matching::rematch`).
     query(
         "UPDATE cloud_common_ground_cards SET topics_json = $2, evidence_json = $3,
              hidden_json = '[]'::jsonb, active_run_id = NULL, build_evidence_json = NULL,
-             build_candidates_json = NULL, build_error_code = NULL, built_at = now(), revision = revision + 1, updated_at = now()
+             build_candidates_json = NULL, build_error_code = NULL, built_at = now(),
+             auto_seen_at = NULL, revision = revision + 1, rematch_at = now(),
+             updated_at = now()
          WHERE profile_id = $1 AND active_run_id = $4",
     )
     .bind(&profile_id)
@@ -231,6 +372,7 @@ pub(super) async fn complete(
     )
     .await?;
     tx.commit().await?;
+    super::rooms::announce_profile(pool, &profile_id).await;
     related::audit(pool, &account, &profile_id, added).await;
     Ok(())
 }

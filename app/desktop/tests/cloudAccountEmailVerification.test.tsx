@@ -57,6 +57,17 @@ test('rate limit answers carry the Retry-After header as seconds', async () => {
     requestAccountEmailCode(client, 'session-token'),
     (error: unknown) => error instanceof CloudAuthError && error.code === 'rate_limited' && error.retryAfterSeconds === 42,
   );
+  const bodyOnly = new CloudAuthClient({
+    baseUrl: 'http://srv',
+    fetchImpl: async () => Response.json(
+      { errorCode: 'rate_limited', message: 'Too many attempts. Try again in 7 seconds.', retryAfterSeconds: 7 },
+      { status: 429 },
+    ),
+  });
+  await assert.rejects(
+    requestAccountEmailCode(bodyOnly, 'session-token'),
+    (error: unknown) => error instanceof CloudAuthError && error.retryAfterSeconds === 7,
+  );
   const now = Date.parse('2026-10-06T00:00:00Z');
   assert.equal(parseRetryAfterSeconds('Tue, 06 Oct 2026 00:00:30 GMT', now), 30);
   assert.equal(parseRetryAfterSeconds(null, now), undefined);
@@ -89,16 +100,28 @@ test('verifying the account email sends the challenge fields and resolves on 204
 });
 
 test('account email errors have readable messages and verification state changes the account', () => {
-  assert.equal(cloudLoginErrorMessage(new CloudAuthError('email_already_verified', '', 409), false), 'This email is already verified.');
+  assert.equal(cloudLoginErrorMessage(new CloudAuthError('email_already_verified', '', 409)), 'This email is already verified.');
   assert.equal(
-    cloudLoginErrorMessage(new CloudAuthError('email_delivery_unavailable', '', 503), false),
+    cloudLoginErrorMessage(new CloudAuthError('email_delivery_unavailable', '', 503)),
     'Email verification is temporarily unavailable. Try again later.',
   );
-  assert.equal(cloudLoginErrorMessage(new CloudAuthError('email_missing', '', 400), false), 'This account has no email address to verify.');
+  assert.equal(cloudLoginErrorMessage(new CloudAuthError('email_missing', '', 400)), 'This account has no email address to verify.');
   const serverText = 'Email verification is temporarily unavailable. Try again later or continue with Google or GitHub.';
   for (const code of ['email_already_verified', 'email_delivery_unavailable', 'email_missing'] as const) {
-    assert.equal(cloudLoginErrorMessage(new CloudAuthError(code, serverText, 400), false), serverText);
+    assert.equal(cloudLoginErrorMessage(new CloudAuthError(code, serverText, 400)), serverText);
   }
+  assert.equal(
+    cloudLoginErrorMessage(new CloudAuthError('rate_limited', '', 429, 42)),
+    'Too many attempts. Try again in 42 seconds.',
+  );
+  assert.equal(
+    cloudLoginErrorMessage(new CloudAuthError('rate_limited', '', 429, 600)),
+    'Too many attempts. Try again in 10 minutes.',
+  );
+  assert.equal(
+    cloudLoginErrorMessage(new CloudAuthError('rate_limited', '', 429)),
+    'Too many attempts. Wait a moment, then try again.',
+  );
 
   assert.equal(cloudAccountsEqual(baseAccount, { ...baseAccount, primaryEmailVerified: true }), false);
 });
@@ -235,6 +258,25 @@ test('email row requests a code, reports a wrong code, cancels, and marks the em
   }
 });
 
+test('email row permits immediate resend when the clock advances between reads', async (t) => {
+  const view = await renderRow({
+    email: 'ada@example.com',
+    verified: false,
+    onRequestCode: async () => ({ ...challenge, retryAfterSeconds: 0 }),
+    onVerify: async () => {},
+  });
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now++);
+  try {
+    await act(async () => view.button('Verify email')!.click());
+    const resend = view.button('Resend code');
+    assert.ok(resend, 'a zero-second cooldown must not become a one-second cooldown');
+    assert.equal(resend.disabled, false);
+  } finally {
+    await view.cleanup();
+  }
+});
+
 test('email row keeps the verify action disabled after cancel until the resend cooldown ends', async () => {
   let requests = 0;
   const view = await renderRow({
@@ -283,7 +325,7 @@ test('email row refreshes the account at once when the server says the email is 
       assert.match(view.host.textContent!, /Verified/, stage);
       assert.doesNotMatch(view.host.textContent!, /Not verified/, stage);
       assert.match(view.host.querySelector('[role="status"]')!.textContent!, /This email is already verified\./, stage);
-      assert.equal(view.host.querySelector('.app-error-text'), null, stage);
+      assert.equal(view.host.querySelector('.app-error-line'), null, stage);
     } finally {
       await view.cleanup();
     }
@@ -303,7 +345,7 @@ test('email row shows the server delivery message and falls back to readable tex
     });
     try {
       await act(async () => view.button('Verify email')!.click());
-      assert.match(view.host.querySelector('.app-error-text')!.textContent!, expected);
+      assert.match(view.host.querySelector('.app-error-line')!.textContent!, expected);
       assert.equal(view.button('Verify email')?.disabled, false);
     } finally {
       await view.cleanup();
@@ -324,7 +366,7 @@ test('a rate limited request arms the countdown from Retry-After', async () => {
   });
   try {
     await act(async () => view.button('Verify email')!.click());
-    assert.match(view.host.querySelector('.app-error-text')!.textContent!, /Too many attempts/);
+    assert.match(view.host.querySelector('.app-error-line')!.textContent!, /Too many attempts/);
     const held = view.button('Verify email (42s)');
     assert.ok(held);
     assert.equal(held.disabled, true);

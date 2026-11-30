@@ -127,11 +127,15 @@ struct MessageBubble: View, Equatable {
     let backgroundSessions: [BackgroundAgentSessionPresentation]
     let fullScreenVideoAttachmentID: String?
     let onOpenAuthorProfile: () -> Void
+    /// False for a sender with no profile, such as the Deleted account: its
+    /// avatar is a picture, not a button.
+    var opensAuthorProfile = true
     let onOpenMentionProfile: (String) -> Void
     let onRetry: () async -> Void
     let onSelect: () -> Void
     let onOpenActions: (CGRect, ChatAttachment?) -> Void
     var onPlanCardAction: ((PlanCardAction) async -> PlanCard?)? = nil
+    var onFacilitatorCardRequest: ((UUID, FacilitatorCardAction?) async throws -> FacilitatorCard)? = nil
     let onUpdateActionFrame: (CGRect) -> Void
     let actionPreviewScroll: MessageActionPreviewScroll?
     let onReactToAttachment: (ChatAttachment, String) -> Void
@@ -212,6 +216,7 @@ struct MessageBubble: View, Equatable {
             && lhs.selfDisplayName == rhs.selfDisplayName
             && lhs.showsAvatarSlot == rhs.showsAvatarSlot
             && lhs.authorAvatar == rhs.authorAvatar
+            && lhs.opensAuthorProfile == rhs.opensAuthorProfile
             && lhs.ownAccountId == rhs.ownAccountId
             && lhs.automaticallyPresentsActions == rhs.automaticallyPresentsActions
             && lhs.backgroundSessions == rhs.backgroundSessions
@@ -220,28 +225,22 @@ struct MessageBubble: View, Equatable {
     }
 
     var body: some View {
-        HStack(alignment: isThreadLayout || usesBorderlessMediaSurface ? .top : .bottom, spacing: 8) {
+        HStack(alignment: isThreadLayout || usesBorderlessMediaSurface || message.author == .agent ? .top : .bottom, spacing: 8) {
             if isThreadLayout || (showsAvatarSlot && message.author != .me) {
                 if isThreadLayout ? !groupedWithPrevious || visibleReplySource != nil : showAvatar {
-                    Button(action: onOpenAuthorProfile) {
-                        Color.clear
-                            .frame(width: 44, height: 44)
-                            .overlay(alignment: isThreadLayout || usesBorderlessMediaSurface ? .top : .bottom) {
-                                IdentityAvatar(
-                                    name: authorAvatar.name,
-                                    imageSource: authorAvatar.source,
-                                    kind: message.author == .agent ? .agent : .person,
-                                    size: 28,
-                                    seed: authorAvatar.seed ?? authorAvatar.name
-                                )
-                            }
-                            .contentShape(Rectangle())
+                    Group {
+                        if opensAuthorProfile {
+                            Button(action: onOpenAuthorProfile) { authorAvatarSlot }
+                                .buttonStyle(.plain)
+                                .disabled(selectionMode)
+                                .accessibilityHidden(selectionMode)
+                                .accessibilityLabel("Open profile for \(authorAvatar.name)")
+                        } else {
+                            // The message itself names the sender; the picture offers nothing to do.
+                            authorAvatarSlot.accessibilityHidden(true)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(selectionMode)
                     .opacity(selectionMode ? 0 : 1)
-                    .accessibilityHidden(selectionMode)
-                    .accessibilityLabel("Open profile for \(authorAvatar.name)")
                     .padding(.bottom, 2)
                     .padding(.top, isThreadLayout && visibleReplySource != nil ? 32 : 0)
                 } else {
@@ -408,6 +407,10 @@ struct MessageBubble: View, Equatable {
                     quoteLine(source)
                 }
 
+                if message.author == .agent, !message.sources.isEmpty {
+                    MessageSourceChips(sources: message.sources).padding(.horizontal, 4)
+                }
+
                 MessageBubbleAccessoryRow(
                     reactions: message.reactions,
                     threadReplyCount: threadReplyCount,
@@ -527,7 +530,7 @@ struct MessageBubble: View, Equatable {
                 || message.reactionTargetMessageId.flatMap(UUID.init(uuidString:)) != nil)
             && message.deliveryState != .sending
             && message.deliveryState != .failed
-            && (!message.text.isEmpty || !message.attachments.isEmpty || message.planCard != nil)
+            && (!message.text.isEmpty || !message.attachments.isEmpty || message.planCard != nil || message.facilitatorCard != nil)
     }
 
     @ViewBuilder
@@ -559,7 +562,9 @@ struct MessageBubble: View, Equatable {
             }
         } else if usesBorderlessVideoSurface {
             VStack(spacing: 7) {
-                ForEach(message.attachments) { attachment in
+                // Keyed by position: when the server confirms a send, the attachment
+                // ID changes, and keying by ID would rebuild the video and flash it.
+                ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
                     MessageVideoAttachment(
                         attachment: attachment,
                         deliveryState: message.deliveryState,
@@ -583,11 +588,7 @@ struct MessageBubble: View, Equatable {
             if showsMediaDeliveryStatus {
                 mediaDeliveryStatusOverlay
             } else {
-                MessageDeliveryGlyph(
-                    state: message.deliveryState,
-                    readByCount: message.readByCount,
-                    tint: bubbleDeliveryColor
-                )
+                MessageDeliveryGlyph(state: message.deliveryState, tint: bubbleDeliveryColor)
                 .font(.caption2)
                 .foregroundStyle(bubbleSecondaryTextColor)
                 .padding(.trailing, 8)
@@ -703,6 +704,21 @@ struct MessageBubble: View, Equatable {
         return 248
     }
 
+    private var authorAvatarSlot: some View {
+        Color.clear
+            .frame(width: 44, height: 44)
+            .overlay(alignment: isThreadLayout || usesBorderlessMediaSurface || message.author == .agent ? .top : .bottom) {
+                IdentityAvatar(
+                    name: authorAvatar.name,
+                    imageSource: authorAvatar.source,
+                    kind: message.author == .agent ? .agent : .person,
+                    size: 28,
+                    seed: authorAvatar.seed ?? authorAvatar.name
+                )
+            }
+            .contentShape(Rectangle())
+    }
+
     private var authorHeader: some View {
         Text(message.authorName)
             .font(.caption.weight(.semibold))
@@ -744,6 +760,7 @@ struct MessageBubble: View, Equatable {
                 if !execution.orderedGroups.isEmpty {
                     OrderedAgentExecution(
                         execution: execution,
+                        ending: message.author == .agent ? message.agentReplyEnding : nil,
                         stopRequestID: message.author == .agent && !execution.completed ? message.requestMessageId : nil,
                         conversationID: message.conversationId,
                         onExpansionChange: onContentExpansionChange
@@ -767,7 +784,6 @@ struct MessageBubble: View, Equatable {
                     reservesDeliveryStatus: message.author == .me && (!isThreadLayout || message.deliveryState != .read),
                     onPrepare: onPrepareVoiceMessage,
                     deliveryState: message.author == .me && message.agentQueuePosition == nil && (!isThreadLayout || message.deliveryState != .read) ? message.deliveryState : nil,
-                    readByCount: message.readByCount,
                     deliveryTint: bubbleDeliveryColor,
                     transcriptions: voiceTranscriptions,
                     isSender: message.author == .me,
@@ -780,6 +796,10 @@ struct MessageBubble: View, Equatable {
             if let planCard = message.planCard {
                 PlanCardView(card: planCard, ownAccountId: ownAccountId, onAction: onPlanCardAction)
                     .id("\(message.id):plan:\(planCard.eventId)")
+            }
+            if let card = message.facilitatorCard, let onFacilitatorCardRequest {
+                FacilitatorCardView(snapshot: card, accountId: ownAccountId, request: onFacilitatorCardRequest)
+                    .id(card.id)
             }
 
             if hasVisibleMessageText && (Self.agentExecutionForDisplay(message)?.orderedGroups.isEmpty ?? true) {
@@ -840,7 +860,8 @@ struct MessageBubble: View, Equatable {
                     .frame(maxWidth: .infinity, alignment: .center)
                 } else {
                     VStack(spacing: 7) {
-                        ForEach(message.attachments) { attachment in
+                        // Keyed by position so a confirmed send does not rebuild the card.
+                        ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
                             MessageAttachmentCard(
                                 attachment: attachment,
                                 deliveryState: message.deliveryState,
@@ -874,11 +895,7 @@ struct MessageBubble: View, Equatable {
                     }
                     Text("edited", comment: "Message metadata indicating that its text was changed after sending.")
                     if message.author == .me, !isThreadLayout || message.deliveryState != .read {
-                        MessageDeliveryGlyph(
-                            state: message.deliveryState,
-                            readByCount: message.readByCount,
-                            tint: bubbleDeliveryColor
-                        )
+                        MessageDeliveryGlyph(state: message.deliveryState, tint: bubbleDeliveryColor)
                     }
                 }
                 .font(.caption2)
@@ -985,10 +1002,7 @@ struct MessageBubble: View, Equatable {
         } else {
             HStack(spacing: 4) {
                 Text(message.createdAt, format: .dateTime.hour().minute())
-                MessageDeliveryGlyph(
-                    state: message.deliveryState,
-                    readByCount: message.readByCount
-                )
+                MessageDeliveryGlyph(state: message.deliveryState)
             }
             .font(.caption2.weight(.semibold))
             .monospacedDigit()
@@ -1047,7 +1061,7 @@ struct MessageBubble: View, Equatable {
     }
 
     private var hasVisibleMessageText: Bool {
-        if message.voiceMessage != nil { return false }
+        if message.voiceMessage != nil || (message.facilitatorCard != nil && onFacilitatorCardRequest != nil) { return false }
         let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return !text.isEmpty && (
             message.author != .agent
@@ -1059,7 +1073,8 @@ struct MessageBubble: View, Equatable {
         guard message.author != .agent,
               message.attachments.isEmpty,
               message.voiceMessage == nil,
-              message.planCard == nil else { return nil }
+              message.planCard == nil,
+              message.facilitatorCard == nil else { return nil }
         return KordiMarkdownParser.standaloneExternalURL(in: message.text)
     }
 
@@ -1148,6 +1163,7 @@ struct MessageBubble: View, Equatable {
             && !groupedWithNext
             && !usesBorderlessImageSurface
             && !usesDetachedImageGroup
+            && !usesStandalonePlanCard
     }
 
     private var bubbleTailAlignment: Alignment {
@@ -1293,14 +1309,13 @@ struct MessageBubble: View, Equatable {
     }
 
     private var accessibilityLabel: String {
-        let receipt = if message.deliveryState == .read, let count = message.readByCount, count > 0 {
-            "Seen by \(count)"
-        } else {
-            message.deliveryState.label
-        }
+        // Your own message says Sent or Seen, with no reader count (#2455).
+        // Someone else's says nothing about receipts unless its reply failed.
+        let receipt = message.author == .me || ![MessageDeliveryState.sent, .read].contains(message.deliveryState)
+            ? ", \(message.deliveryState.label)" : ""
         let attachmentLabel = message.voiceMessage != nil
             ? ", voice message"
-            : message.attachments.contains(where: { $0.isMP4Video })
+            : message.attachments.contains(where: { $0.isPlayableVideo })
                 ? ", video message"
                 : message.attachments.isEmpty ? "" : ", \(attachmentCountText(message.attachments.count))"
         let messageText = ComposerMentionTargetCatalog.accessibilityText(
@@ -1310,7 +1325,7 @@ struct MessageBubble: View, Equatable {
         )
         // A voice transcript update sets editedAt, but the message itself did not change.
         let editedLabel = message.isEdited && message.voiceMessage == nil ? ", edited" : ""
-        return "\(message.authorName), \(messageText)\(attachmentLabel)\(editedLabel), \(receipt)"
+        return "\(message.authorName), \(messageText)\(attachmentLabel)\(editedLabel)\(receipt)"
     }
 
     private func attachmentCountText(_ count: Int) -> String {
@@ -1454,21 +1469,65 @@ struct MessageBubbleAccessoryRow: View {
     }
 }
 
+/// More background sessions than this start folded into one summary line.
+let foldedBackgroundSessionRows = 3
+
+/// The folded line: "5 background sessions · 2 running · 1 failed".
+func backgroundSessionGroupSummary(_ states: [BackgroundAgentSession.State]) -> String {
+    let running = states.filter { $0 == .running }.count
+    let failed = states.filter { $0 == .failed }.count
+    var parts = ["\(states.count) background \(states.count == 1 ? "session" : "sessions")"]
+    if running > 0 { parts.append("\(running) running") }
+    if failed > 0 { parts.append("\(failed) failed") }
+    return parts.joined(separator: " · ")
+}
+
 private struct BackgroundAgentSessionList: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var userFolded: Bool?
     let sessions: [BackgroundAgentSessionPresentation]
     let agentName: String
     let isEnabled: Bool
     let onOpen: (BackgroundAgentSession) -> Void
 
+    private var foldable: Bool { sessions.count > foldedBackgroundSessionRows }
+    private var folded: Bool { foldable && (userFolded ?? !Self.previewUnfolds) }
+
+    private static var previewUnfolds: Bool {
+        ProcessInfo.processInfo.arguments.contains("--preview-background-unfolded")
+    }
+
     var body: some View {
-        VStack(spacing: 2) {
-            ForEach(sessions) { presentation in
-                BackgroundAgentSessionRow(
-                    presentation: presentation,
-                    agentName: agentName,
-                    isEnabled: isEnabled,
-                    onOpen: onOpen
-                )
+        VStack(alignment: .leading, spacing: 2) {
+            if foldable {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { userFolded = !folded }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(backgroundSessionGroupSummary(sessions.map { model.subsessions[$0.id]?.state ?? $0.state }))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Image(systemName: folded ? "chevron.right" : "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: 28, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(folded ? "Folded" : "Expanded")
+                .accessibilityIdentifier("background-sessions-summary")
+            }
+            if !folded {
+                ForEach(sessions) { presentation in
+                    BackgroundAgentSessionRow(
+                        presentation: presentation,
+                        agentName: agentName,
+                        isEnabled: isEnabled,
+                        onOpen: onOpen
+                    )
+                }
             }
         }
         .padding(.leading, 16)
@@ -1774,7 +1833,7 @@ enum MessageAttachmentPresentation {
 
     static func usesBorderlessVideoSurface(for message: ChatMessage) -> Bool {
         !message.attachments.isEmpty
-            && message.attachments.allSatisfy(\.isMP4Video)
+            && message.attachments.allSatisfy(\.isPlayableVideo)
             && message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && message.replyToMessageId == nil
             && message.messageAction == nil
@@ -1929,7 +1988,7 @@ private struct MessageAttachmentCard: View {
                 onPrepareActions: onPrepareActions,
                 onRequestActions: onRequestActions
             )
-        } else if attachment.isMP4Video {
+        } else if attachment.isPlayableVideo {
             MessageVideoAttachment(
                 attachment: attachment,
                 deliveryState: deliveryState,
@@ -2476,25 +2535,80 @@ struct VideoPreviewPresentation: Identifiable {
 
 private struct NativeFullScreenVideoPlayer: UIViewControllerRepresentable {
     let player: AVPlayer
+    var onDismissOffset: (CGFloat) -> Void = { _ in }
+    var onDismiss: () -> Void = {}
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.showsPlaybackControls = true
         controller.videoGravity = .resizeAspect
+        context.coordinator.parent = self
+        context.coordinator.attachDismissDrag(to: controller.view)
         return controller
     }
 
     func updateUIViewController(_ controller: AVPlayerViewController, context: Context) {
         if controller.player !== player { controller.player = player }
+        context.coordinator.parent = self
     }
 
     static func dismantleUIViewController(
         _ controller: AVPlayerViewController,
-        coordinator: ()
+        coordinator: Coordinator
     ) {
         controller.player?.pause()
         controller.player = nil
+    }
+
+    /// A mostly downward drag closes the video, as in the image viewer. The
+    /// drag is measured in window coordinates because SwiftUI moves the view.
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var parent: NativeFullScreenVideoPlayer?
+
+        func attachDismissDrag(to view: UIView) {
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDismissDrag))
+            drag.maximumNumberOfTouches = 1
+            drag.delegate = self
+            view.addGestureRecognizer(drag)
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: nil)
+            let movement = velocity == .zero ? pan.translation(in: nil) : velocity
+            return movement.y > 0 && movement.y > abs(movement.x) * 1.1
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func handleDismissDrag(_ recognizer: UIPanGestureRecognizer) {
+            guard let parent else { return }
+            let point = recognizer.translation(in: nil)
+            let translation = CGSize(width: point.x, height: point.y)
+            let distance = MediaPreviewDismissal.verticalOffset(for: translation)
+            switch recognizer.state {
+            case .began, .changed:
+                parent.onDismissOffset(distance)
+            case .ended:
+                let velocity = recognizer.velocity(in: nil)
+                let predicted = CGSize(width: point.x + velocity.x * 0.25, height: point.y + velocity.y * 0.25)
+                let height = recognizer.view?.window?.bounds.height ?? recognizer.view?.bounds.height ?? 0
+                if MediaPreviewDismissal.shouldDismiss(translation: translation, predictedEndTranslation: predicted, viewportHeight: height) {
+                    parent.onDismiss()
+                } else {
+                    parent.onDismissOffset(0)
+                }
+            default:
+                parent.onDismissOffset(0)
+            }
+        }
     }
 }
 
@@ -2512,8 +2626,6 @@ private struct MessageVideoAttachment: View {
     @State private var posterAspectRatio: CGFloat?
     @State private var isLoading = false
     @State private var loadFailed = false
-    @State private var playbackHasStarted = false
-    @State private var playbackTimeObserver: Any?
 
     var body: some View {
         Group {
@@ -2521,63 +2633,8 @@ private struct MessageVideoAttachment: View {
                 resolvingSurface
             } else if deliveryState == .sending && (uploadProgress ?? 0) < 1 {
                 sendingSurface
-            } else if let player {
-                ZStack(alignment: .topTrailing) {
-                    if isPresentedFullScreen {
-                        if let poster {
-                            Image(uiImage: poster)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Color(uiColor: .secondarySystemBackground)
-                        }
-                    } else {
-                        VideoPlayer(player: player)
-                            .aspectRatio(videoAspectRatio, contentMode: .fit)
-                            .frame(maxWidth: .infinity)
-                            .background(.black)
-                            .accessibilityLabel("Play \(attachment.name)")
-                        if !playbackHasStarted {
-                            ZStack {
-                                if let poster {
-                                    Image(uiImage: poster)
-                                        .resizable()
-                                        .scaledToFill()
-                                } else {
-                                    Color(uiColor: .secondarySystemBackground)
-                                }
-                                Color.black.opacity(poster == nil ? 0 : 0.18)
-                                ProgressView()
-                                    .controlSize(.large)
-                                    .tint(.white)
-                            }
-                            .clipped()
-                            .allowsHitTesting(false)
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("Loading \(attachment.name)")
-                        } else {
-                            Button {
-                                onExpand(attachment, player, poster)
-                            } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .font(.caption.weight(.semibold))
-                                    .frame(width: 34, height: 34)
-                                    .foregroundStyle(.white)
-                                    .background(Color.black.opacity(0.44), in: Circle())
-                                    .overlay {
-                                        Circle().stroke(Color.white.opacity(0.12), lineWidth: 0.5)
-                                    }
-                                    .frame(width: 44, height: 44)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(4)
-                            .zIndex(1)
-                            .accessibilityLabel("Play \(attachment.name) in full screen")
-                        }
-                    }
-                }
             } else {
-                Button(action: loadAndPlay) {
+                Button(action: openFullScreen) {
                     ZStack {
                         Color(uiColor: .secondarySystemBackground)
                         if let poster {
@@ -2605,6 +2662,7 @@ private struct MessageVideoAttachment: View {
                             Circle()
                                 .stroke(Color.white.opacity(0.2), lineWidth: 0.5)
                         }
+                        .opacity(isPresentedFullScreen ? 0 : 1)
                         .accessibilityHidden(true)
                     }
                     .aspectRatio(videoAspectRatio, contentMode: .fit)
@@ -2628,19 +2686,20 @@ private struct MessageVideoAttachment: View {
         .background(poster == nil ? Color(uiColor: .secondarySystemBackground) : .black)
         .compositingGroup()
         .clipShape(.rect(cornerRadius: 13))
+        // Sending ends with a crossfade instead of a jump to the played-state look.
+        .animation(.easeOut(duration: 0.2), value: deliveryState == .sending)
         .task(id: attachment.id) {
             let image = await onPreparePreview(attachment)
-            if !Task.isCancelled {
+            // Keep the current poster until a replacement exists; the confirmed
+            // attachment's preview may take a moment to load.
+            if !Task.isCancelled, let image {
                 poster = image
-                if let image, image.size.width > 0, image.size.height > 0 {
+                if image.size.width > 0, image.size.height > 0 {
                     posterAspectRatio = image.size.width / image.size.height
                 }
             }
         }
-        .onDisappear {
-            clearPlaybackTimeObserver()
-            player?.pause()
-        }
+        .onDisappear { player?.pause() }
     }
 
     private var sendingSurface: some View {
@@ -2707,7 +2766,7 @@ private struct MessageVideoAttachment: View {
     }
 
     private var resolvingSurface: some View {
-        Button(action: loadAndPlay) {
+        Button(action: openFullScreen) {
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(Color(uiColor: .secondarySystemBackground))
@@ -2740,10 +2799,12 @@ private struct MessageVideoAttachment: View {
         )
     }
 
-    private func loadAndPlay() {
+    /// A tap opens the video full screen, where a drag down closes it. The
+    /// video is prepared once and reused for later taps.
+    private func openFullScreen() {
         guard !isLoading else { return }
         if let player {
-            player.play()
+            onExpand(attachment, player, poster)
             return
         }
         isLoading = true
@@ -2767,32 +2828,10 @@ private struct MessageVideoAttachment: View {
                 }
             }
             let preparedPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-            observePlaybackStart(preparedPlayer)
             player = preparedPlayer
             isLoading = false
-            preparedPlayer.play()
+            onExpand(attachment, preparedPlayer, poster)
         }
-    }
-
-    private func observePlaybackStart(_ player: AVPlayer) {
-        clearPlaybackTimeObserver()
-        playbackHasStarted = false
-        playbackTimeObserver = player.addBoundaryTimeObserver(
-            forTimes: [NSValue(time: CMTime(seconds: 0.05, preferredTimescale: 600))],
-            queue: .main
-        ) { [weak player] in
-            playbackHasStarted = true
-            if let observer = playbackTimeObserver {
-                player?.removeTimeObserver(observer)
-                playbackTimeObserver = nil
-            }
-        }
-    }
-
-    private func clearPlaybackTimeObserver() {
-        guard let playbackTimeObserver else { return }
-        player?.removeTimeObserver(playbackTimeObserver)
-        self.playbackTimeObserver = nil
     }
 
     private var videoAspectRatio: CGFloat {
@@ -2823,50 +2862,74 @@ private struct MessageVideoAttachment: View {
 
 struct FullScreenMessageVideo: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let player: AVPlayer
     let name: String
     let poster: UIImage?
+    /// Closes the video when it is hosted outside a SwiftUI presentation.
+    var onClose: (() -> Void)? = nil
     @State private var playbackHasStarted = false
     @State private var playbackTimeObserver: Any?
+    @State private var dismissOffset: CGFloat = 0
+    @State private var isClosing = false
+    @State private var videoSize: CGSize?
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            NativeFullScreenVideoPlayer(player: player)
-                .ignoresSafeArea()
-                .accessibilityLabel("Play \(name)")
-            if !playbackHasStarted {
+        // The same drag and close motion as the chat image viewer.
+        let backdrop = isClosing ? 0 : MediaPreviewDismissal.backdropOpacity(offset: dismissOffset)
+        let scale = MediaPreviewDismissal.dragScale(offset: dismissOffset) * (isClosing ? MediaPreviewDismissal.closingScale : 1)
+        ZStack {
+            Color.black.opacity(backdrop).ignoresSafeArea()
+            GeometryReader { geometry in
                 ZStack {
-                    if let poster {
-                        Image(uiImage: poster)
-                            .resizable()
-                            .scaledToFit()
-                    } else {
-                        Color(uiColor: .secondarySystemBackground)
-                            .ignoresSafeArea()
+                    NativeFullScreenVideoPlayer(
+                        player: player,
+                        onDismissOffset: { offset in
+                            if offset == 0 {
+                                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { dismissOffset = 0 }
+                            } else {
+                                dismissOffset = offset
+                            }
+                        },
+                        onDismiss: close
+                    )
+                    .accessibilityLabel("Play \(name)")
+                    if !playbackHasStarted {
+                        ZStack {
+                            if let poster {
+                                Image(uiImage: poster)
+                                    .resizable()
+                                    .scaledToFit()
+                            }
+                            ProgressView()
+                                .controlSize(.large)
+                                .tint(.white)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Loading \(name)")
                     }
-                    Color.black.opacity(poster == nil ? 0 : 0.12)
-                        .ignoresSafeArea()
-                    ProgressView()
-                        .controlSize(.large)
-                        .tint(.white)
                 }
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Loading \(name)")
+                // While dragged, only the video frame shows, not the player's black bars.
+                .mask { videoMask(in: geometry.size) }
             }
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(.white)
-                    .background(.black.opacity(0.62), in: Circle())
+            .ignoresSafeArea()
+            .scaleEffect(scale)
+            .opacity(isClosing ? 0 : 1)
+            .offset(y: dismissOffset)
+        }
+        .presentationBackground(.clear)
+        .environment(\.colorScheme, .dark)
+        // Drag down closes the video; VoiceOver can use escape or this action.
+        .accessibilityAction(.escape, close)
+        .accessibilityAction(named: "Close video", close)
+        .task {
+            videoSize = poster?.size
+            guard let item = player.currentItem else { return }
+            for await size in item.publisher(for: \.presentationSize).values where size.width > 0 && size.height > 0 {
+                videoSize = size
+                return
             }
-            .buttonStyle(.plain)
-            .padding(16)
-            .accessibilityLabel("Exit full screen video")
         }
         .onAppear {
             observePlaybackStart()
@@ -2876,6 +2939,28 @@ struct FullScreenMessageVideo: View {
             clearPlaybackTimeObserver()
             player.pause()
         }
+    }
+
+    @ViewBuilder
+    private func videoMask(in container: CGSize) -> some View {
+        if (dismissOffset > 0 || isClosing), let videoSize, videoSize.width > 0, videoSize.height > 0 {
+            let fit = min(container.width / videoSize.width, container.height / videoSize.height)
+            Rectangle()
+                .frame(width: videoSize.width * fit, height: videoSize.height * fit)
+                .frame(width: container.width, height: container.height)
+        } else {
+            Rectangle()
+        }
+    }
+
+    private func close() {
+        guard !isClosing else { return }
+        guard !reduceMotion else { return finishClosing() }
+        withAnimation(MediaPreviewDismissal.closingAnimation) { isClosing = true } completion: { finishClosing() }
+    }
+
+    private func finishClosing() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private func observePlaybackStart() {
@@ -3656,9 +3741,9 @@ enum AttachmentImageDecoder {
     }
 }
 
+/// One tick once the server has the message, two once it is read; no reader count (#2455).
 struct MessageDeliveryGlyph: View {
     let state: MessageDeliveryState
-    let readByCount: Int?
     var tint: Color? = nil
 
     var body: some View {
@@ -3671,7 +3756,7 @@ struct MessageDeliveryGlyph: View {
         }
         .font(.caption2.weight(.semibold))
         .frame(width: 16, height: 14)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityLabel(state.label)
     }
 
     private var glyph: some View {
@@ -3680,7 +3765,7 @@ struct MessageDeliveryGlyph: View {
             case .sending:
                 Image(systemName: "clock")
                     .symbolEffect(.pulse)
-            case .sent, .delivered:
+            case .sent:
                 Image(systemName: "checkmark")
             case .read:
                 ZStack {
@@ -3694,13 +3779,6 @@ struct MessageDeliveryGlyph: View {
                 Image(systemName: "xmark")
             }
         }
-    }
-
-    private var accessibilityLabel: String {
-        if state == .read, let readByCount, readByCount > 0 {
-            return "Seen by \(readByCount)"
-        }
-        return state.label
     }
 }
 
@@ -3724,13 +3802,7 @@ private struct MessageSendEntranceTransform: AnimatableModifier {
 enum MessageQuotePresentation {
     /// Quote metadata can name a message by its cloud, client, or desktop presentation ID.
     static func message(_ message: ChatMessage, matchesReference reference: String) -> Bool {
-        let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !reference.isEmpty else { return false }
-        let identifiers = [message.id, message.clientMessageId, message.reactionTargetMessageId].compactMap { $0 }
-        if identifiers.contains(reference) { return true }
-        guard reference.hasPrefix("collaboration-message:"),
-              let suffix = reference.split(separator: ":").last else { return false }
-        return identifiers.contains(String(suffix))
+        MessageReferenceIndex(messages: [message]).message(for: reference) != nil
     }
 
     static func senderLabel(_ senderLabel: String, selfDisplayName: String?) -> String {

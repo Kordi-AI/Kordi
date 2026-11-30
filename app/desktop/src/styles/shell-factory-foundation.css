@@ -1,15 +1,19 @@
 /* Factory --------------------------------------------------------------- */
 
-.app-agent-studio-page {
+.app-agent-studio-page,
+.app-agent-studio-rail {
   --agent-studio-accent: oklch(72% 0.105 242);
   --agent-studio-accent-soft: color-mix(in oklab, var(--agent-studio-accent) 14%, transparent);
   --agent-studio-success: oklch(72% 0.12 156);
-  --agent-studio-danger: oklch(72% 0.14 25);
+  --agent-studio-danger: var(--app-error-text);
   --agent-studio-type-caption: 0.6875rem;
   --agent-studio-type-secondary: 0.75rem;
   --agent-studio-type-body: 0.8125rem;
   --agent-studio-type-subheading: 0.8125rem;
   --agent-studio-type-heading: 1rem;
+}
+
+.app-agent-studio-page {
   width: 100%;
   height: 100%;
   position: relative;
@@ -20,11 +24,11 @@
   font-kerning: normal;
 }
 
-.kordi-app.theme-light .app-agent-studio-page {
+.kordi-app.theme-light .app-agent-studio-page,
+.kordi-app.theme-light .app-agent-studio-rail {
   --agent-studio-accent: oklch(52% 0.115 242);
   --agent-studio-accent-soft: color-mix(in oklab, var(--agent-studio-accent) 10%, transparent);
   --agent-studio-success: oklch(48% 0.12 156);
-  --agent-studio-danger: oklch(54% 0.18 25);
 }
 
 .app-agent-studio-shell {
@@ -55,6 +59,8 @@
 /* The rail in the sidebar session panel: same padding and backdrop as the Chats list. */
 .app-agent-studio-shell:not(:has(> .app-agent-studio-rail)) {
   grid-template-columns: minmax(0, 1fr);
+  /* The narrow layout's rail row does not apply once the rail moves to the sidebar. */
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .app-agent-studio-rail.is-in-sidebar {
@@ -143,8 +149,8 @@
 
 .app-agent-studio-rail-search:focus-within,
 .app-agent-studio-search:focus-within {
-  border-color: color-mix(in oklab, var(--agent-studio-accent) 62%, var(--app-control-border));
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--agent-studio-accent) 12%, transparent);
+  border-color: var(--app-focus-border);
+  box-shadow: none;
 }
 
 .app-agent-studio-agent-list {
@@ -186,15 +192,9 @@
   line-height: 1;
 }
 
-.app-agent-studio-skill-index button:hover:not(:disabled),
-.app-agent-studio-skill-index button:focus-visible {
+.app-agent-studio-skill-index button:hover:not(:disabled) {
   background: color-mix(in oklab, var(--agent-studio-accent) 10%, transparent);
   color: var(--agent-studio-accent);
-}
-
-.app-agent-studio-skill-index button:focus-visible {
-  outline: 1px solid color-mix(in oklab, var(--agent-studio-accent) 42%, transparent);
-  outline-offset: -1px;
 }
 
 .app-agent-studio-skill-index button:disabled {
@@ -241,8 +241,9 @@
 }
 
 .app-agent-studio-agent-list.is-agent-list .app-agent-studio-agent-row {
-  padding-inline: 16px;
-  border-radius: 0;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 10px;
 }
 
 

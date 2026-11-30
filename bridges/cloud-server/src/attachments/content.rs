@@ -13,7 +13,8 @@ use crate::auth::routes::CloudSession;
 use crate::server::ServerState;
 
 /// Streams attachment bytes through the authenticated Cloud API while keeping
-/// object storage private and preserving HTTP range requests for media.
+/// object storage private and preserving HTTP range requests for media. The
+/// bytes are never rendered as a page.
 pub async fn content(
     State(state): State<Arc<ServerState>>,
     Extension(session): Extension<CloudSession>,
@@ -39,8 +40,51 @@ pub(super) async fn stream_attachment_content(
             Ok(value) => value,
             Err(resp) => return *resp,
         };
+    let object = StoredObject {
+        object_key: &object_key,
+        content_type: content_type.as_deref(),
+        detected_content_type: detected_content_type.as_deref(),
+        size_bytes,
+    };
+    stream_object(s3, &object, request_headers).await
+}
 
-    let url = match presign_download_url(s3, &object_key) {
+/// The stored facts of a finalized attachment that streaming its bytes needs.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StoredObject<'a> {
+    pub object_key: &'a str,
+    pub content_type: Option<&'a str>,
+    pub detected_content_type: Option<&'a str>,
+    pub size_bytes: Option<i64>,
+}
+
+/// Streams a finalized attachment that the caller already checked the
+/// reader may see by another rule than [`attachment_access_row`] (a Grounding
+/// room gallery item), with the same headers and range handling as
+/// `/content`. The bytes are never rendered as a page.
+pub(crate) async fn stream_readable_object(
+    state: &ServerState,
+    object: &StoredObject<'_>,
+    request_headers: &HeaderMap,
+) -> Response {
+    match s3_or_503(state) {
+        Ok(s3) => stream_object(s3, object, request_headers).await,
+        Err(resp) => *resp,
+    }
+}
+
+async fn stream_object(
+    s3: &crate::attachments::S3Config,
+    object: &StoredObject<'_>,
+    request_headers: &HeaderMap,
+) -> Response {
+    let StoredObject {
+        object_key,
+        content_type,
+        detected_content_type,
+        size_bytes,
+    } = *object;
+    let url = match presign_download_url(s3, object_key) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("[attachments] presign content download: {error}");
@@ -94,9 +138,8 @@ pub(super) async fn stream_attachment_content(
 
     let mut headers = HeaderMap::new();
     if let Some(value) = detected_content_type
-        .as_deref()
         .or(object_content_type.as_deref())
-        .or(content_type.as_deref())
+        .or(content_type)
     {
         if let Ok(header_value) = HeaderValue::from_str(value) {
             headers.insert(header::CONTENT_TYPE, header_value);
@@ -120,5 +163,52 @@ pub(super) async fn stream_attachment_content(
     *response.status_mut() =
         StatusCode::from_u16(object_status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     *response.headers_mut() = headers;
+    never_render(response)
+}
+
+/// Adds the headers that stop a browser from running stored bytes as a page
+/// in the app's origin; status, body and content type stay as they are.
+pub(crate) fn never_render(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("sandbox; default-src 'none'"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_static("attachment"),
+    );
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+
+    use super::never_render;
+
+    #[test]
+    fn content_answers_are_never_rendered_as_a_page() {
+        let partial = (
+            StatusCode::PARTIAL_CONTENT,
+            [("content-type", "text/html")],
+            "<script>",
+        )
+            .into_response();
+        let response = never_render(partial);
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        let headers = response.headers();
+        assert_eq!(headers["content-type"], "text/html");
+        assert_eq!(
+            headers["content-security-policy"],
+            "sandbox; default-src 'none'"
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["content-disposition"], "attachment");
+    }
 }

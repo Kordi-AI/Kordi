@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { browserSessionRestoreError, consumeBrowserSignInError, signOutCloudSession } from './cloudSessionLifecycle';
 
 import {
   activateDesktopCloudAccountStorage,
@@ -9,32 +10,28 @@ import {
   CloudAuthClient,
   CloudAuthError,
   cloudApiBaseUrl,
-  cloudRealtimeWebSocketEnabled,
-  cloudWebSocketUrl,
   defaultCloudAuthClient,
-  parseCloudOAuthHashResult,
   type CloudAccount,
   type CloudAuthResult,
   type CloudOAuthProvider,
   type CloudProfileUpdateInput,
-  type CloudSignupCodeChallenge,
-  type CloudSignupInput,
 } from './authClient';
+import type { AppSignInResult } from './appSignIn/appSignInClient';
+import { useCloudBrowserSignInSession, useCloudSessionKeepAlive, type CloudBrowserSignInSession } from './appSignIn/cloudBrowserSignInSession';
 import { carryCloudAccountEmailVerification, cloudAccountsEqual } from './cloudAccountState';
-import {
-  isCloudOAuthCancelled,
-} from './cloudOAuthCancellation';
-import { startCloudOAuthSignIn } from './cloudOAuthSignIn';
+import { openCloudEventSocket } from './cloudEventSocket';
+import { endCloudSessionIfRejected } from './cloudSessionRejection';
+import { endDeletedCloudSession, isAccountDeletedError } from './cloudAccountDeletion';
 import {
   useCloudAccountEmailVerification,
   type CloudAccountEmailVerificationActions,
 } from './useCloudAccountEmailVerification';
 import { useCloudCapabilities } from './useCloudCapabilities';
-import { publishPresenceOffline, useCloudPresencePublisher } from './useCloudPresencePublisher';
+import { useCloudPresencePublisher } from './useCloudPresencePublisher';
+import { useProfileDeviceSync } from './useProfileDeviceSync';
 import {
   CLOUD_SESSION_SIGNED_OUT_EVENT,
   clearSession,
-  clearSessionAndNotifySignedOut,
   loadSession,
   saveSession,
   type StoredSession,
@@ -51,10 +48,8 @@ export type UseCloudSessionResult = CloudAccountEmailVerificationActions & {
   oauthProviders: CloudOAuthProvider[];
   /** Memory route version the server advertises; null when it offers none. */
   memoryVersion?: number | null;
-  signIn(email: string, password: string): Promise<void>;
-  requestSignupCode(this: void, email: string): Promise<CloudSignupCodeChallenge>;
-  signUp(input: CloudSignupInput): Promise<void>;
-  signInWithProvider(provider: CloudOAuthProvider, signal?: AbortSignal): Promise<void>;
+  /** Present when this runtime can sign in through the system browser. */
+  browserSignIn?: CloudBrowserSignInSession;
   updateProfile(input: CloudProfileUpdateInput): Promise<CloudAccount>;
   signOut(this: void): Promise<void>;
   clearError(): void;
@@ -181,14 +176,15 @@ export function useCloudSession({
     let cancelled = false;
 
     const refreshAccount = async () => {
+      let token = '';
       try {
         const stored = await loadSession();
         if (!stored?.token || cancelled) return;
-        const next = await authClient.me(stored.token);
+        const next = await authClient.me((token = stored.token));
         if (!cancelled && next.accountId === account.accountId) setAuthenticated(next);
-      } catch {
-        // Session bootstrap/sign-out owns auth failure handling. Profile sync is
-        // best-effort so temporary network errors do not kick users out.
+      } catch (caught) {
+        // Best-effort: network errors keep the session; a rejected one ends once and shows sign-in.
+        if (!cancelled) endCloudSessionIfRejected(token, caught);
       }
     };
 
@@ -202,38 +198,20 @@ export function useCloudSession({
   }, [account?.accountId, authClient, enabled, setAuthenticated, status]);
 
   useEffect(() => {
-    if (!enabled || status !== 'authenticated' || !account?.accountId || typeof WebSocket === 'undefined' || !cloudRealtimeWebSocketEnabled()) return;
+    if (!enabled || status !== 'authenticated' || !account?.accountId) return;
     let cancelled = false;
-    let ws: WebSocket | null = null;
-
-    void loadSession()
-      .then((stored) => {
-        if (cancelled || !stored?.token) return;
-        ws = new WebSocket(cloudWebSocketUrl(stored.token));
-        ws.onmessage = (event) => {
-          try {
-            const frame = JSON.parse(typeof event.data === 'string' ? event.data : '');
-            const subject = typeof frame?.subject === 'string' ? frame.subject : '';
-            if (!shouldRefreshCloudSessionProfileForWsSubject(subject, account.accountId)) return;
-            void authClient.me(stored.token).then((next) => {
-              if (!cancelled && next.accountId === account.accountId) setAuthenticated(next);
-            }).catch(() => undefined);
-          } catch {
-            // Ignore malformed frames. The polling fallback will repair stale profile state.
-          }
-        };
-        ws.onclose = () => {
-          if (ws) ws = null;
-        };
-        ws.onerror = () => {
-          ws?.close();
-        };
-      })
-      .catch(() => undefined);
-
+    // Malformed frames are ignored; the profile poll repairs stale state.
+    const socket = openCloudEventSocket({
+      onFrame: ({ subject }, token) => {
+        if (!shouldRefreshCloudSessionProfileForWsSubject(subject, account.accountId)) return;
+        void authClient.me(token).then((next) => {
+          if (!cancelled && next.accountId === account.accountId) setAuthenticated(next);
+        }).catch(() => undefined);
+      },
+    });
     return () => {
       cancelled = true;
-      ws?.close();
+      socket?.close();
     };
   }, [account?.accountId, authClient, enabled, setAuthenticated, status]);
 
@@ -248,24 +226,9 @@ export function useCloudSession({
 
     async function bootstrap() {
       try {
-        const oauthResult = typeof window !== 'undefined' ? parseCloudOAuthHashResult(window.location.hash) : null;
-        if (oauthResult) {
-          const completed = await completeCloudAuthResult({
-            result: oauthResult,
-            currentAccountId: accountIdRef.current,
-            saveSession,
-            setAuthenticated: (next) => {
-              if (!cancelled && mountedRef.current) setAuthenticated(next);
-            },
-            reloadWindow: reloadForAccountStorageSwitch,
-          });
-          if (typeof window !== 'undefined') {
-            const cleanUrl = `${window.location.pathname}${window.location.search}`;
-            window.history.replaceState(null, document.title, cleanUrl || '/');
-          }
-          if (!completed) return;
-          return;
-        }
+        if (consumeBrowserSignInError((error) => {
+          if (!cancelled && mountedRef.current) { setSignedOut(); setError(error); }
+        })) return;
 
         const stored = await loadSession();
         if (!stored) {
@@ -290,13 +253,17 @@ export function useCloudSession({
             reloadWindow: reloadForAccountStorageSwitch,
           });
         } catch (caught) {
-          if (caught instanceof CloudAuthError && caught.status === 401) {
-            await clearSession();
-          }
+          // A deleted account's data is erased before sign-in shows.
+          if (isAccountDeletedError(caught)) await endDeletedCloudSession({ token: stored.token });
+          else if (caught instanceof CloudAuthError && caught.status === 401) await clearSession();
           if (!cancelled && mountedRef.current) setSignedOut();
         }
       } catch {
-        if (!cancelled && mountedRef.current) setSignedOut();
+        if (!cancelled && mountedRef.current) {
+          setSignedOut();
+          const restoreError = browserSessionRestoreError();
+          if (restoreError) setError(restoreError);
+        }
       }
     }
 
@@ -307,100 +274,6 @@ export function useCloudSession({
       mountedRef.current = false;
     };
   }, [authClient, enabled, reloadForAccountStorageSwitch, setAuthenticated, setSignedOut]);
-
-  const signIn = useCallback(
-    async (email: string, password: string) => {
-      try {
-        const result = await authClient.login({ email, password });
-        await completeCloudAuthResult({
-          result,
-          currentAccountId: accountIdRef.current,
-          saveSession,
-          setAuthenticated,
-          reloadWindow: reloadForAccountStorageSwitch,
-        });
-      } catch (caught) {
-        if (caught instanceof CloudAuthError) {
-          setError(caught);
-          throw caught;
-        }
-        const wrapped = new CloudAuthError(
-          'unknown',
-          caught instanceof Error ? caught.message : 'Sign-in failed.',
-          0,
-        );
-        setError(wrapped);
-        throw wrapped;
-      }
-    },
-    [authClient, reloadForAccountStorageSwitch, setAuthenticated],
-  );
-
-  const signUp = useCallback<UseCloudSessionResult['signUp']>(
-    async ({ email, password, verificationId, verificationCode, displayName, avatarSeed, avatarMutation }) => {
-      try {
-        const result = await authClient.signup({ email, password, verificationId, verificationCode, displayName, avatarSeed, avatarMutation });
-        await completeCloudAuthResult({
-          result,
-          currentAccountId: accountIdRef.current,
-          saveSession,
-          setAuthenticated,
-          reloadWindow: reloadForAccountStorageSwitch,
-        });
-        if (result.avatarUploadWarning) {
-          setError(new CloudAuthError('unknown', result.avatarUploadWarning, 0));
-        }
-      } catch (caught) {
-        if (caught instanceof CloudAuthError) {
-          setError(caught);
-          throw caught;
-        }
-        const wrapped = new CloudAuthError(
-          'unknown',
-          caught instanceof Error ? caught.message : 'Signup failed.',
-          0,
-        );
-        setError(wrapped);
-        throw wrapped;
-      }
-    },
-    [authClient, reloadForAccountStorageSwitch, setAuthenticated],
-  );
-
-  const requestSignupCode = useCallback(
-    (email: string) => authClient.requestSignupCode(email), [authClient],
-  );
-
-  const signInWithProvider = useCallback(
-    async (provider: CloudOAuthProvider, signal?: AbortSignal) => {
-      try {
-        const oauthResult = await startCloudOAuthSignIn(authClient, provider, signal);
-        if (oauthResult) {
-          await completeCloudAuthResult({
-            result: oauthResult,
-            currentAccountId: accountIdRef.current,
-            saveSession,
-            setAuthenticated,
-            reloadWindow: reloadForAccountStorageSwitch,
-          });
-        }
-      } catch (caught) {
-        if (isCloudOAuthCancelled(caught)) throw caught;
-        if (caught instanceof CloudAuthError) {
-          setError(caught);
-          throw caught;
-        }
-        const wrapped = new CloudAuthError(
-          'unknown',
-          caught instanceof Error ? caught.message : 'OAuth sign-in failed.',
-          0,
-        );
-        setError(wrapped);
-        throw wrapped;
-      }
-    },
-    [authClient, reloadForAccountStorageSwitch, setAuthenticated],
-  );
 
   const updateProfile = useCallback(
     async (input: CloudProfileUpdateInput) => {
@@ -434,30 +307,24 @@ export function useCloudSession({
     [authClient, setAuthenticated],
   );
 
+  const completeBrowserSignIn = useCallback(async (result: AppSignInResult) => {
+    await completeCloudAuthResult({
+      result, currentAccountId: accountIdRef.current, setAuthenticated, reloadWindow: reloadForAccountStorageSwitch,
+      saveSession: (session) => saveSession({ ...session, ...result.refresh }),
+    });
+  }, [reloadForAccountStorageSwitch, setAuthenticated]);
+  const browserSignIn = useCloudBrowserSignInSession(enabled && !client, completeBrowserSignIn);
+  useCloudSessionKeepAlive(enabled && status === 'authenticated');
+
   const accountEmailVerification = useCloudAccountEmailVerification({ authClient, accountRef, setAuthenticated });
 
   const signOut = useCallback(async () => {
-    try {
-      const stored = await loadSession();
-      if (stored) {
-        try {
-          await publishPresenceOffline(authClient);
-        } catch {
-          // Best-effort: still sign out below.
-        }
-        try {
-          await authClient.logout(stored.token);
-        } catch {
-          // Best-effort: still clear local state below.
-        }
-      }
-    } finally {
-      await clearSessionAndNotifySignedOut();
-      setSignedOut();
-    }
+    await signOutCloudSession(authClient);
+    setSignedOut();
   }, [authClient, setSignedOut]);
 
   useCloudPresencePublisher(account, authClient);
+  useProfileDeviceSync(account, authClient, setAuthenticated);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -467,10 +334,7 @@ export function useCloudSession({
     error,
     oauthProviders,
     memoryVersion,
-    signIn,
-    signUp,
-    requestSignupCode,
-    signInWithProvider,
+    browserSignIn,
     updateProfile,
     ...accountEmailVerification,
     signOut,

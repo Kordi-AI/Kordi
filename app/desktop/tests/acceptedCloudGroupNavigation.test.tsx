@@ -64,7 +64,7 @@ test('the old group: prefixed id matched no chat and fell back to the last direc
 
 const NADIA_SESSION_ID = 'session:direct-person:acct_me:acct_nadia';
 
-/** Canonical state shaped like the server's Common ground group: owner + PiP, no messages yet. */
+/** Canonical state shaped like the server's Common ground group: owner + the System agent, no messages yet. */
 function canonicalState(withGroup: boolean) {
   const at = (ms: number) => ({ createdAtMs: ms, updatedAtMs: ms });
   return {
@@ -73,14 +73,16 @@ function canonicalState(withGroup: boolean) {
     identities: [
       { id: 'human:me', kind: 'human', displayName: 'Me', source: 'local', avatarKey: 'me', ...at(1) },
       { id: 'human:nadia', kind: 'human', displayName: 'Nadia', source: 'bridge', sourceHostId: 'cloud', sourceIdentityId: 'acct_nadia', humanId: 'acct_nadia', avatarKey: 'nadia', ...at(1) },
-      { id: 'human:acct_kordi_pip', kind: 'human', displayName: 'Kordi', source: 'bridge', sourceHostId: 'cloud', sourceIdentityId: 'acct_kordi_pip', humanId: 'acct_kordi_pip', avatarKey: 'pip', ...at(1) },
+      { id: 'human:acct_kordi_pip', kind: 'human', displayName: 'Kordi', source: 'bridge', sourceHostId: 'cloud', sourceIdentityId: 'acct_kordi_pip', humanId: 'acct_kordi_pip', avatarKey: 'system-agent', ...at(1) },
     ],
     sessions: [
       { id: NADIA_SESSION_ID, kind: 'direct-person', title: 'Nadia', status: 'active', createdByIdentityId: 'human:me', primaryIdentityId: 'human:nadia', relationshipIdentityId: 'human:nadia', metadata: { source: 'cloud-direct' }, ...at(2), lastMessageAtMs: 2 },
       ...(withGroup ? [{
         id: GROUP_SESSION_ID, kind: 'group', title: 'New chat', status: 'active', createdByIdentityId: 'human:me', primaryIdentityId: null, relationshipIdentityId: null,
         metadata: { schemaVersion: 1, kind: 'chat-group', customName: 'Agent design and personalization', groupId: GROUP_SESSION_ID, groupSpaceId: GROUP_SESSION_ID, createdFrom: 'cloud-group-sync' },
-        ...at(5), lastMessageAtMs: null,
+        // An empty group sorts by its creation time; created before Nadia's
+        // last message, it lists below her, so the first chat stays Nadia.
+        createdAtMs: 1, updatedAtMs: 5, lastMessageAtMs: null,
       }] : []),
     ],
     participants: [

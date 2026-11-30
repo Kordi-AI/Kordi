@@ -12,6 +12,11 @@ const CLOUD_AGENT_RESPONSE_PREFIX: &str = "kordi-cloud-agent-response:";
 const CLOUD_GROUP_PREFIX: &str = "kordi-cloud-group:";
 const CLOUD_DIRECT_MESSAGE_PREFIX: &str = "kordi-cloud-message:";
 
+mod failure_code;
+pub(super) use failure_code::{
+    cloud_agent_failure_code, cloud_agent_shared_failure_text, with_failure_code,
+};
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct CloudGroupParticipant {
     #[serde(rename = "accountId")]
@@ -166,11 +171,15 @@ pub(super) fn parse_cloud_group_envelope(body: &str) -> Option<CloudGroupEnvelop
     serde_json::from_slice(&bytes).ok()
 }
 
-fn encode_cloud_group_envelope(envelope: &CloudGroupEnvelope) -> String {
+pub(super) fn encode_cloud_group_envelope(envelope: &CloudGroupEnvelope) -> String {
+    let mut value = serde_json::to_value(envelope).unwrap_or_default();
+    if value["message"]["senderKind"] == "agent" {
+        super::exchanges::separate_control_outcome(&mut value["message"], true);
+    }
     format!(
         "{}{}",
         CLOUD_GROUP_PREFIX,
-        URL_SAFE_NO_PAD.encode(serde_json::to_string(envelope).unwrap_or_default())
+        URL_SAFE_NO_PAD.encode(value.to_string())
     )
 }
 
@@ -371,6 +380,7 @@ pub(super) fn encode_cloud_agent_response_body_with_ending(
     if let Some(ending) = ending {
         envelope["ending"] = serde_json::Value::String(ending.to_string());
     }
+    super::exchanges::separate_control_outcome(&mut envelope, false);
     format!(
         "{}{}",
         CLOUD_AGENT_RESPONSE_PREFIX,
@@ -401,6 +411,28 @@ pub(super) async fn cloud_group_request_envelope_with_created_at_for_run(
 ) -> Result<Option<(CloudGroupEnvelope, String)>, sqlx_core::Error> {
     if !session_id.trim().starts_with("session:group:") {
         return Ok(None);
+    }
+    if request_message_id.starts_with(super::facilitator_handoff::REQUEST_PREFIX) {
+        let row = query_as::<_, (serde_json::Value, DateTime<Utc>)>(
+            "SELECT message.content, message.created_at
+             FROM cloud_chat_conversations conversation
+             JOIN cloud_chat_messages message USING (conversation_id)
+             WHERE conversation.legacy_session_id = $1 AND message.client_message_id = $2
+               AND message.deleted_at IS NULL",
+        )
+        .bind(session_id)
+        .bind(super::facilitator_handoff::request_client_id(
+            request_message_id,
+        ))
+        .fetch_optional(pool)
+        .await?;
+        return Ok(row.and_then(|(body, created_at)| {
+            let envelope =
+                parse_cloud_group_envelope(&crate::chat_sync::voice::body_for_agent(&body))?;
+            let message = envelope.message.as_ref()?;
+            (envelope.kind == "group-message" && message.id == request_message_id)
+                .then_some((envelope, created_at.to_rfc3339()))
+        }));
     }
     let rows = query_as::<_, (serde_json::Value, DateTime<Utc>)>(
         "SELECT message.content, message.created_at

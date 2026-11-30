@@ -17,7 +17,7 @@ struct CommonGroundProfileMenuItems: View {
     var body: some View {
         Button { editing = .init(action: .rename, profile: profile) } label: { Label("Rename", systemImage: "pencil") }
         Button { editing = .init(action: .focus, profile: profile) } label: { Label("Edit focus", systemImage: "scope") }
-        Button(role: .destructive) { editing = .init(action: .delete, profile: profile) } label: { Label("Delete", systemImage: "trash") }
+        Button(role: .destructive) { editing = .init(action: .delete, profile: profile) } label: { Label("Delete profile", systemImage: "trash") }
     }
 }
 
@@ -60,8 +60,8 @@ private struct CommonGroundProfileEditor: ViewModifier {
                 Button("Delete", role: .destructive) {
                     Task { if await model.deleteProfile(target.profile.profileId) { onDelete?() } }
                 }
-            } message: { _ in
-                Text("Its card and matches go too.")
+            } message: { target in
+                Text(target.profile.hasCard ? "Its card goes, and you leave rooms it was shared in." : "This removes the profile and its saved focus and sources.")
             }
             .onChange(of: target?.id) { _, _ in
                 guard let target else { return }

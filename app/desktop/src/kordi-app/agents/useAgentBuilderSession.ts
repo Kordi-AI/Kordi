@@ -1,3 +1,10 @@
+import { requireAiConsent } from '@/features/aiConsent/aiConsentStore';
+import { defaultCloudAuthClient } from '@/features/cloud/authClient';
+import { loadSession } from '@/features/cloud/session';
+import type { ComposerProviderOption } from '../components';
+import { factoryBuildRoute, runFactoryBuildTurn } from './factoryBuildRun';
+import { factoryDraftWithAccount, runFactoryDraftTest } from './factoryTestRun';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
@@ -52,6 +59,7 @@ export function useAgentBuilderSession({
   seed,
   seedKey,
   onSessionResolved,
+  providerOptions = [],
   enabled = true,
 }: {
   targetKey: string;
@@ -59,6 +67,7 @@ export function useAgentBuilderSession({
   seed: DesktopAgentBuilderSeed;
   seedKey: string;
   onSessionResolved?: (status: DesktopAgentBuilderStatus) => void;
+  providerOptions?: ComposerProviderOption[];
   enabled?: boolean;
 }) {
   const [status, setStatus] = useState<DesktopAgentBuilderStatus | null>(null);
@@ -109,6 +118,7 @@ export function useAgentBuilderSession({
     const generation = generationRef.current + 1;
     generationRef.current = generation;
     setActiveTurn(null);
+    setTesting(false);
     setOptimisticPrompt(null);
     setOptimisticAttachments([]);
     setError(null);
@@ -193,24 +203,34 @@ export function useAgentBuilderSession({
   ) => {
     const text = rawText.trim();
     if ((!text && attachments.length === 0) || !status || activeTurn || opening) return;
+    if (!requireAiConsent()) return;
     const generation = generationRef.current;
     setError(null);
     setOptimisticPrompt(text);
     setOptimisticAttachments(attachments);
     try {
-      let turn = await startDesktopChatMessage(
-        status.sessionId,
-        text,
-        attachments.map((attachment) => attachment.path),
-        route,
-      );
-      if (generationRef.current !== generation) return;
-      setActiveTurn(turn);
-      while (!turn.completed && generationRef.current === generation) {
-        await wait(TURN_POLL_INTERVAL_MS);
-        turn = await fetchDesktopChatTurnState(turn.id);
-        if (generationRef.current === generation) setActiveTurn(turn);
-      }
+      const runRoute = factoryBuildRoute(route, providerOptions);
+      const isCurrent = () => generationRef.current === generation;
+      const turn = await runFactoryBuildTurn({
+        route: runRoute, session: loadSession, client: defaultCloudAuthClient(),
+        run: async (contextMessages) => {
+          let current = await startDesktopChatMessage(
+            status.sessionId,
+            text,
+            attachments.map((attachment) => attachment.path),
+            runRoute,
+            contextMessages,
+          );
+          if (isCurrent()) setActiveTurn(current);
+          // A leased turn keeps its Factory run until it completes, even after the view moves on.
+          while (!current.completed && (isCurrent() || contextMessages.length > 0)) {
+            await wait(TURN_POLL_INTERVAL_MS);
+            current = await fetchDesktopChatTurnState(current.id);
+            if (isCurrent()) setActiveTurn(current);
+          }
+          return current;
+        },
+      });
       if (generationRef.current !== generation) return;
       await refresh(status);
       setOptimisticPrompt(null);
@@ -229,7 +249,7 @@ export function useAgentBuilderSession({
     } finally {
       if (generationRef.current === generation) setActiveTurn(null);
     }
-  }, [activeTurn, opening, refresh, status]);
+  }, [activeTurn, opening, providerOptions, refresh, status]);
 
   const stop = useCallback(async () => {
     if (!activeTurn) return;
@@ -243,25 +263,36 @@ export function useAgentBuilderSession({
 
   const testDraft = useCallback(async () => {
     if (testing) return null;
+    const generation = generationRef.current;
     setTesting(true);
     setError(null);
     try {
       await updateQueueRef.current;
-      const currentStatus = statusRef.current;
-      if (!currentStatus) return null;
-      const next = await testDesktopAgentBuilderDraft(
-        currentStatus.draftId,
-        currentStatus.validation.fingerprint,
-      );
+      if (generationRef.current !== generation) return null;
+      let currentStatus = statusRef.current;
+      if (!currentStatus?.draft) return null;
+      const draft = factoryDraftWithAccount(currentStatus.draft, providerOptions);
+      if (draft !== currentStatus.draft) {
+        currentStatus = await updateDesktopAgentBuilderDraft(currentStatus.draftId, draft, currentStatus.validation.fingerprint);
+        if (generationRef.current !== generation) return null;
+        commitStatus(currentStatus);
+      }
+      const { draftId, validation } = currentStatus;
+      const next = await runFactoryDraftTest({
+        draft, session: loadSession, client: defaultCloudAuthClient(),
+        isCurrent: () => generationRef.current === generation,
+        invoke: (lease) => testDesktopAgentBuilderDraft(draftId, validation.fingerprint, lease),
+      });
+      if (generationRef.current !== generation) return null;
       commitStatus(next);
       return next;
     } catch (testError) {
-      setError(errorMessage(testError, 'Unable to test the agent draft.'));
+      if (generationRef.current === generation) setError(errorMessage(testError, 'Unable to test the agent draft.'));
       return null;
     } finally {
-      setTesting(false);
+      if (generationRef.current === generation) setTesting(false);
     }
-  }, [commitStatus, testing]);
+  }, [commitStatus, testing, providerOptions]);
 
   const updateDraft = useCallback((update: DesktopAgentBuilderDraft | ((current: DesktopAgentBuilderDraft) => DesktopAgentBuilderDraft)) => {
     const generation = generationRef.current;

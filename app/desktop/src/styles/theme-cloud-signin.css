@@ -1,5 +1,6 @@
-/* Browser sign-in wait screen (CloudStartingScreen while OAuth is pending). */
-.app-cloud-starting-screen {
+/* Browser sign-in screens (CloudBrowserSignInPage): the welcome screen, and
+   the wait screen while the account sign-in page is open. */
+.app-cloud-browser-signin {
   --app-cloud-signin-ring-track: oklch(1 0 0 / 0.08);
   --app-cloud-signin-ring-arc: oklch(0.78 0.10 212);
   --app-cloud-signin-mark-bg: oklch(1 0 0 / 0.06);
@@ -7,9 +8,11 @@
   --app-cloud-signin-mark-shadow: 0 8px 28px oklch(0 0 0 / 0.35);
   --app-cloud-signin-muted: rgb(148 163 184);
   --app-cloud-signin-action-text: rgb(203 213 225);
+  /* Keyboard focus is neutral, never the blue accent. */
+  --app-cloud-signin-focus: var(--app-focus-border);
 }
 
-.kordi-app.theme-light .app-cloud-starting-screen {
+.kordi-app.theme-light .app-cloud-browser-signin {
   --app-cloud-signin-ring-track: rgba(100, 116, 139, 0.16);
   --app-cloud-signin-ring-arc: oklch(0.56 0.13 232);
   --app-cloud-signin-mark-bg: #fff;
@@ -17,24 +20,7 @@
   --app-cloud-signin-mark-shadow: 0 1px 2px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.08);
   --app-cloud-signin-muted: rgb(100 116 139);
   --app-cloud-signin-action-text: rgb(51 65 85);
-}
-
-.app-cloud-starting-titlebar {
-  position: absolute;
-  top: calc(var(--app-gate-crop-y, 0px) + 12px);
-  left: 0;
-  right: 0;
-  color: var(--app-cloud-signin-muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  text-align: center;
-  pointer-events: none;
-}
-
-.app-cloud-starting-screen-oauth .app-cloud-starting-content {
-  gap: 0;
-  animation: app-cloud-signin-enter 320ms var(--app-motion-ease) both;
+  --app-cloud-signin-focus: var(--app-focus-border);
 }
 
 .app-cloud-signin-badge {
@@ -75,28 +61,6 @@
   color: var(--utility-foreground);
 }
 
-.app-cloud-signin-mark svg {
-  width: 22px;
-  height: 22px;
-}
-
-.app-cloud-signin-copy {
-  margin-top: 22px;
-}
-
-.app-cloud-starting-screen-oauth .app-cloud-starting-message {
-  font-size: 17px;
-  letter-spacing: -0.012em;
-  line-height: 1.35;
-}
-
-.app-cloud-signin-provider {
-  margin: 6px 0 0;
-  color: var(--app-cloud-signin-muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
-
 .app-cloud-signin-actions {
   display: flex;
   align-items: center;
@@ -126,11 +90,6 @@
   color: var(--utility-foreground);
 }
 
-.app-cloud-signin-action:focus-visible {
-  outline: 2px solid var(--app-cloud-login-focus-border);
-  outline-offset: 2px;
-}
-
 .app-cloud-signin-separator {
   width: 3px;
   height: 3px;
@@ -152,8 +111,255 @@
   .app-cloud-signin-ring {
     animation-duration: 3s;
   }
+}
 
-  .app-cloud-starting-screen-oauth .app-cloud-starting-content {
+/* Browser sign-in welcome screen (CloudBrowserSignInPage). */
+.app-cloud-browser-signin {
+  --app-kordi-bird: #f4ede1;
+}
+
+/* The frame covers exactly the visible window: while the gate is up the web
+ * view extends past every window edge. The top inset clears the title bar;
+ * the larger bottom inset lifts the group just above center. */
+.app-cloud-browser-signin {
+  position: fixed;
+  top: var(--app-gate-crop-y, 0px);
+  left: var(--app-gate-crop-x, 0px);
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  width: var(--app-gate-window-width, calc(100vw - 2 * var(--app-gate-crop-x, 0px)));
+  height: var(--app-gate-window-height, calc(100vh - 2 * var(--app-gate-crop-y, 0px)));
+  box-sizing: border-box;
+  padding: 52px 24px 76px;
+  /* The window has a fixed size and the content fits, so it never scrolls. */
+  overflow: hidden;
+}
+
+.app-cloud-welcome {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 320px;
+  text-align: center;
+}
+
+.app-cloud-welcome-title {
+  margin: 18px 0 0;
+  color: var(--utility-foreground);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.app-cloud-welcome-subtitle {
+  margin: 8px 0 0;
+  color: var(--app-cloud-signin-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.app-cloud-welcome-actions {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: 304px;
+  margin-top: 28px;
+}
+
+/* The bird's wing gap is a hole in the body, so it shows the window behind.
+ * The cutout bird stays still; its wing is already tilted in the path. */
+.app-kordi-flying-bird-cutout .app-kordi-flying-bird-body,
+.app-kordi-flying-bird-cutout .app-kordi-flying-bird-wing {
+  animation: none;
+  transform: none;
+}
+
+.app-kordi-flying-bird-cutout .app-kordi-flying-bird-wing {
+  stroke: none;
+}
+
+.kordi-app.theme-light .app-cloud-browser-signin {
+  --app-kordi-bird: #1f1a17;
+}
+
+/* Frosted window: no veil, so text carries its own contrast. */
+.app-cloud-login-shell[data-frosted="true"] .app-cloud-browser-signin {
+  --app-cloud-signin-muted: rgb(214 220 230);
+  --app-cloud-signin-action-text: rgb(236 240 246);
+  --app-cloud-frosted-text-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+.kordi-app.theme-light.app-cloud-login-shell[data-frosted="true"] .app-cloud-browser-signin {
+  --app-cloud-signin-muted: rgb(51 65 85);
+  --app-cloud-signin-action-text: rgb(30 41 59);
+  --app-cloud-frosted-text-shadow: 0 1px 1px rgb(255 255 255 / 0.45);
+}
+
+.app-cloud-login-shell[data-frosted="true"] :is(
+  .app-cloud-welcome-title,
+  .app-cloud-welcome-subtitle,
+  .app-cloud-welcome-link,
+  .app-cloud-browser-signin-title,
+  .app-cloud-signin-action
+) {
+  text-shadow: var(--app-cloud-frosted-text-shadow);
+}
+
+.app-cloud-login-shell[data-frosted="true"] .app-cloud-welcome-link {
+  color: var(--app-cloud-signin-muted);
+}
+
+.app-cloud-login-shell[data-frosted="true"] .app-cloud-welcome-link:hover {
+  color: var(--utility-foreground);
+}
+
+.app-cloud-welcome-bird {
+  width: 64px;
+  height: 64px;
+}
+
+.app-cloud-signin-mark .app-cloud-browser-signin-bird {
+  width: 30px;
+  height: 30px;
+}
+
+.app-cloud-welcome-secondary {
+  border-color: var(--app-cloud-login-inner-border);
+  background: var(--app-cloud-login-raised-bg);
+  color: var(--utility-foreground);
+}
+
+.app-cloud-welcome-secondary:hover {
+  border-color: var(--app-cloud-login-border);
+}
+
+/* Dark mirrors light's ink button: a light fill with dark text, never the
+ * theme accent. Sign up keeps a visible fill and edge on the dark surface. */
+.kordi-app.theme-dark .app-cloud-browser-signin .app-cloud-login-submit {
+  background: oklch(0.95 0.012 82);
+  color: oklch(0.2 0.02 125);
+  border-color: transparent;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
+}
+
+.kordi-app.theme-dark .app-cloud-browser-signin .app-cloud-welcome-secondary {
+  border-color: rgb(255 255 255 / 0.16);
+  background: rgb(255 255 255 / 0.10);
+}
+
+.kordi-app.theme-dark .app-cloud-browser-signin .app-cloud-welcome-secondary:hover {
+  border-color: rgb(255 255 255 / 0.26);
+}
+
+.app-cloud-welcome-link {
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--utility-muted-text, var(--app-cloud-signin-muted));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms var(--app-motion-ease);
+}
+
+.app-cloud-welcome-link:hover {
+  color: var(--utility-foreground);
+}
+
+.app-cloud-browser-signin-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: min(100% - 48px, 380px);
+  text-align: center;
+  animation: app-cloud-signin-enter 320ms var(--app-motion-ease) both;
+}
+
+.app-cloud-browser-signin-title {
+  margin: 22px 0 0;
+  color: var(--utility-foreground);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 1.35;
+}
+
+/* Focused by script so screen readers land on the wait screen; not a control. */
+.app-cloud-browser-signin-title:focus {
+  outline: none;
+}
+
+.app-cloud-signin-action:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.app-cloud-browser-signin-paste {
+  display: grid;
+  gap: 8px;
+  width: min(320px, 100%);
+  margin-top: 28px;
+}
+
+.app-cloud-browser-signin-paste-row {
+  display: flex;
+  gap: 8px;
+}
+
+.app-cloud-browser-signin-paste-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--app-cloud-login-border);
+  border-radius: 999px;
+  background: var(--app-cloud-login-input-bg);
+  color: var(--utility-foreground);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.app-cloud-browser-signin-paste-input:focus {
+  border-color: var(--app-cloud-signin-focus);
+  box-shadow: none;
+}
+
+.app-cloud-browser-signin-paste-input[aria-invalid="true"] {
+  border-color: var(--app-cloud-login-danger-border);
+}
+
+.app-cloud-browser-signin-paste-submit {
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.app-cloud-browser-signin-paste-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.app-cloud-browser-signin-foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  display: flex;
+  justify-content: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-cloud-browser-signin-content {
     animation: none;
   }
 }

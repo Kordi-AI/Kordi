@@ -1,10 +1,13 @@
 import type { CompanionToolbarProps } from './chatsPage.companionToolbar';
 import { PinnedMessageShelf } from './PinnedMessageShelf';
-import { AuthNoticeBanner } from '@/components/AuthNoticeBanner';
+import { ProviderConnectTray } from '@/components/ProviderConnectTray';
 import { ChatPaneLayout } from '@/pages/ChatPaneLayout';
+import { mainTranscriptUnread } from '@/app/viewModels/cloudConversationPresence';
 import {
   localOwnedAgentSenderLabel,
 } from '@/app/viewModels/helpers';
+import { chatSendNeedsAiConsent } from '@/features/aiConsent/aiConsentSendGate';
+import { requireAiConsent } from '@/features/aiConsent/aiConsentStore';
 import { composerAgentRequestStop } from '@/features/chat/agentRequestStop';
 import { chatComposerPlaceholder } from '@/features/chat/composerCopy';
 import type { AttachmentItem } from '@/features/chat/composerController.types';
@@ -22,10 +25,13 @@ import { ContactInfoPopover } from '@/pages/ContactInfoPopover';
 import { MainComposer } from '@/pages/chatsPage.mainComposer';
 import { ToolApprovalPrompts } from '@/features/connectors/ToolApprovalPrompts';
 import { ProactiveOfferPrompt } from '@/features/proactive/ProactiveOfferPrompt';
+import { PersonalAgentPage } from '@/features/personalAgent/PersonalAgentPage';
+import { usePersonalAgentPageOpen } from '@/features/personalAgent/personalAgentPageState';
 import { MainChatHeader } from '@/pages/chatsPage.mainHeader';
 import {
   canonicalHistorySessionIdForConversation,
   chatTranscriptDensityMode,
+  conversationIsGroupChat,
   conversationPaneKind,
   localAgentConversationNeedsProvider,
   parseAskAgentTriggerCommand,
@@ -62,6 +68,9 @@ import type { useChatTranscriptNavigation } from '@/pages/useChatTranscriptNavig
 import { SupportConversationEmptyState } from '@/features/support/SupportReportDialog';
 import { SupportReportSubmissionProvider } from '@/features/support/SupportReportSubmissionContext';
 import { ConversationCallBanner } from '@/features/cloud/ConversationCallBanner';
+import { ModelRecoveryProvider } from '@/features/chat/ModelRecoveryProvider';
+import { closedConversationComposer } from '@/pages/closedConversationComposer';
+import { MessageSeenByProvider } from '@/features/chat/MessageSeenByProvider';
 
 type ChatMainWorkspaceProps = {
   layout: ChatsPageLayout;
@@ -94,7 +103,6 @@ type ChatMainWorkspaceProps = {
     open: (initialPrompt?: string) => Promise<boolean>;
     openSession: (sessionId: string, isSubsession?: boolean) => void;
   };
-  threadPanel?: ReactNode;
   threadShortcut?: ReactNode;
 };
 
@@ -108,10 +116,10 @@ export function ChatMainWorkspace({
   models,
   presentation,
   companion,
-  threadPanel,
   threadShortcut,
 }: ChatMainWorkspaceProps) {
   const { activeConv } = session;
+  const personalAgentPageOpen = usePersonalAgentPageOpen();
   const openAuthentication =
     auth.onOpenAccountAuthentication ?? auth.onOpenAuthSettings;
   const activePaneKind = conversationPaneKind(activeConv);
@@ -163,6 +171,11 @@ export function ChatMainWorkspace({
       return;
     }
     const trigger = parseAskAgentTriggerCommand(draft);
+    // An AI model would see this message: ask for consent, or say AI models are off.
+    if ((draft.trim().length > 0 || attachmentCount > 0) && chatSendNeedsAiConsent({
+      paneKind: activePaneKind, draft, asksAgent: Boolean(trigger),
+      mentionOptions: draft.includes('@') ? composer.chatMentionTargetsForText('@') : [],
+    }) && !requireAiConsent()) return;
     if (trigger) {
       void companion.open(trigger.prompt).then((opened) => {
         if (opened) composer.setChatComposerText('');
@@ -182,6 +195,9 @@ export function ChatMainWorkspace({
     return sendResult;
   };
 
+  if (personalAgentPageOpen) {
+    return <div className="app-chat-main-workspace flex h-full min-h-0 min-w-0 overflow-hidden"><PersonalAgentPage account={session.cloudAccount} /></div>;
+  }
   return (
     <>
       <div className="app-chat-main-workspace flex h-full min-h-0 min-w-0 overflow-hidden">
@@ -233,17 +249,6 @@ export function ChatMainWorkspace({
             data-chat-destination-scope="main"
           >
             <ConversationCallBanner conversation={activeConv} />
-            {needsProvider ? (
-              <AuthNoticeBanner
-                title="No provider connected yet"
-                description={auth.onOpenAccountAuthentication
-                  ? 'Connect a provider, save an API key, or choose a local LM Studio/Ollama server before starting AI chats.'
-                  : 'Connect a cloud provider, save an API key, or choose a local LM Studio/Ollama server in Authentication before starting AI chats.'}
-                actionLabel="Open authentication"
-                onAction={openAuthentication}
-              />
-            ) : null}
-
             <PinnedMessageShelf
                 key={activeConv.id}
                 items={models.pins.pinnedMessages}
@@ -253,6 +258,24 @@ export function ChatMainWorkspace({
                 }}
               />
 
+            {transcript.browserGroupHistory?.page?.throughSequence !== undefined ? (
+              <div className="flex items-center gap-3 px-4 py-2 text-sm">
+                <span>Viewing pinned history</span>
+                <button type="button" className="app-button-quiet" onClick={transcript.browserGroupHistory.returnToLatest}>Back to latest messages</button>
+              </div>
+            ) : null}
+            {transcript.browserGroupHistory?.error ? (
+              <div role="status" className="flex items-center gap-3 px-4 py-2 text-sm">
+                <span>{transcript.browserGroupHistory.error === 'older' ? 'Could not load older messages.' : 'Could not load recent messages.'}</span>
+                <button type="button" className="app-button-quiet" onClick={transcript.browserGroupHistory.retry}>Retry history</button>
+              </div>
+            ) : null}
+            {models.pins.navigationError ? (
+              <div role="status" className="px-4 py-2 text-sm">{models.pins.navigationError}</div>
+            ) : null}
+
+            <MessageSeenByProvider isGroup={conversationIsGroupChat(activeConv)} participants={activeConv.canonicalParticipants}>
+            <ModelRecoveryProvider messages={presentation.messages}>
             <SupportReportSubmissionProvider
               accountId={supportAccountId}
               sessionId={supportReportSessionId}
@@ -320,7 +343,7 @@ export function ChatMainWorkspace({
                 sessionKey: activeConv.id,
                 messages: presentation.messages,
                 scrollRef: transcript.chatTranscriptScrollRef,
-                unreadCount: activeConv.unread,
+                unreadCount: mainTranscriptUnread(activeConv),
                 scrollClassName:
                   'app-chat-pane-transcript-scroll min-h-0 flex-1 overflow-x-hidden overscroll-contain',
                 hasOlderMessages: Boolean(
@@ -349,7 +372,7 @@ export function ChatMainWorkspace({
                 queuedMessages: transcript.queuedDesktopMessages,
                 onEditQueuedMessage: transcript.onEditQueuedMessage,
                 onCancelQueuedMessage: transcript.onCancelQueuedMessage,
-                composer: isEmptySelection ? null : (
+                composer: isEmptySelection ? null : closedConversationComposer(activeConv, session) ?? (
                   <ChatComposerShell
                     chatComposerAttachments={composer.chatComposerAttachments}
                     saveDesktopAttachments={composer.saveDesktopAttachments}
@@ -378,7 +401,6 @@ export function ChatMainWorkspace({
                         paneKind: activePaneKind,
                         configTarget: localConfigTargetSessionId,
                         contextStatus: runtime.activeRuntimeContextStatus,
-                        cacheText: runtime.activeRuntimeCacheText,
                       }}
                       collaborationRouting={{
                         enabled: models.routing.enabled,
@@ -397,6 +419,7 @@ export function ChatMainWorkspace({
                         },
                         onUpdate: models.routing.update,
                         onSaveCompact: models.routing.saveCompactRoute,
+                        busy: models.routing.busy,
                         defaultThinkingForModel:
                           models.routing.defaultThinkingForModel,
                       }}
@@ -410,6 +433,7 @@ export function ChatMainWorkspace({
                           presentation.prefersReducedMotion,
                         placeholder: chatComposerPlaceholder(activeConv),
                         onOpenAuthentication: openAuthentication,
+                        notice: <ProviderConnectTray needsProvider={needsProvider} onConnect={openAuthentication} />,
                       }}
                       onSend={handleSend}
                       stop={composerStop}
@@ -419,6 +443,8 @@ export function ChatMainWorkspace({
               }}
               />
             </SupportReportSubmissionProvider>
+            </ModelRecoveryProvider>
+            </MessageSeenByProvider>
           </div>
         ) : (
           <div
@@ -433,7 +459,6 @@ export function ChatMainWorkspace({
           </div>
         )}
       </ChatPaneLayout>
-      {threadPanel}
       </div>
 
       {models.senderProfiles.target ? (
@@ -452,6 +477,7 @@ export function ChatMainWorkspace({
           onMessageContact={models.senderProfiles.messageContact}
           onOpenCommonGroup={models.senderProfiles.openCommonGroup}
           loadProfile={models.senderProfiles.loadProfile}
+          permissionsHost={models.senderProfiles.permissionsHost}
           onClose={models.senderProfiles.close}
         />
       ) : null}

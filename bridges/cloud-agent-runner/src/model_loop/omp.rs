@@ -87,7 +87,7 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&section);
     }
-    let mut headers = std::collections::BTreeMap::new();
+    let mut headers = auth.headers.clone();
     if let Some(account_id) = &auth.account_id {
         headers.insert("ChatGPT-Account-ID".to_string(), account_id.clone());
     }
@@ -123,7 +123,7 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
             resume: false,
             entry_id: None,
             images: Vec::new(),
-            trailing_messages: Vec::new(),
+            trailing_messages: identity_trailing_messages(run),
         },
         cwd: "/tmp".into(),
         tools,
@@ -159,7 +159,7 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
         .await
         .map_err(|error| {
             tracing::warn!(code = error.diagnostic_code(), "OMP run failed");
-            ModelLoopError::Provider(error.to_string())
+            omp_run_error(&error)
         })?;
     if result.context_messages.is_empty() {
         return Err(ModelLoopError::Provider(
@@ -178,7 +178,48 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
         }),
     };
     let outcomes = host.outcomes.into_inner().unwrap_or_default();
-    Ok((run_reply_text(result.text, &outcomes)?, state))
+    let text = omp_reply_text(result.text, &result.messages);
+    Ok((run_reply_text(text, &outcomes)?, state))
+}
+
+/// The reply of a run: the text of all its assistant messages under the shared
+/// turn reply rule (`kordi_core::types::compose_turn_reply`), so a summary the
+/// model wrote before its last tool call is not lost behind the final answer.
+/// The worker's own text is only the last message's. When that last message
+/// wrote no text, earlier text such as "Creating the brief now…" or "I'll ask
+/// Priya." only announced the tool calls that followed, so the worker's empty
+/// text stands and `run_reply_text` falls back to the tool outcomes.
+fn omp_reply_text(final_text: String, messages: &[Value]) -> String {
+    let last_has_text = messages
+        .iter()
+        .rev()
+        .find(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
+        .is_some_and(|message| {
+            kordi_core::types::assistant_message_texts(message)
+                .iter()
+                .any(|text| !text.trim().is_empty())
+        });
+    if !last_has_text {
+        return final_text;
+    }
+    let reply =
+        kordi_core::types::compose_turn_reply(&kordi_core::types::assistant_text_parts(messages));
+    if reply.is_empty() {
+        final_text
+    } else {
+        reply
+    }
+}
+
+/// A model the provider refuses for this account is its own failure: trying
+/// again will not help, choosing another model will.
+fn omp_run_error(error: &kordi_omp_runtime::RuntimeError) -> ModelLoopError {
+    match error.diagnostic_code() {
+        "provider_model_unavailable" | "model_unavailable" => {
+            ModelLoopError::ModelUnavailable(error.to_string())
+        }
+        _ => ModelLoopError::Provider(error.to_string()),
+    }
 }
 
 fn output_is_replayable(messages: &[Value]) -> bool {
@@ -214,8 +255,7 @@ pub(crate) fn api_for_provider(auth: &OpenAiProviderConfig) -> &'static str {
         OpenAiApiMode::ChatCompletions if auth.provider == "anthropic" => "anthropic-messages",
         OpenAiApiMode::ChatCompletions if auth.provider == "google" => "google-generative-ai",
         OpenAiApiMode::ChatCompletions
-            if auth.provider == "openai"
-                && auth.base_url.trim_end_matches('/') == "https://api.openai.com/v1" =>
+            if auth.provider == "openai" && super::provider::is_openai_api(&auth.base_url) =>
         {
             "openai-responses"
         }
@@ -285,11 +325,19 @@ fn system_prompt_for_run(run: &CloudAgentRun) -> Result<String, ModelLoopError> 
         system_prompt.push_str("\n\n");
         system_prompt.push_str(&section);
     }
-    if let Some(identity) = &run.turn_identity {
-        system_prompt.push_str("\n\n");
-        system_prompt.push_str(&identity.prompt());
-    }
     Ok(system_prompt)
+}
+
+/// The turn identity, with its runtime note, as a custom message after the
+/// current request. It changes every run, so it stays out of the system
+/// prompt, whose prefix the provider can then reuse across runs.
+pub(super) fn identity_trailing_messages(run: &CloudAgentRun) -> Vec<Value> {
+    run.turn_identity
+        .iter()
+        .map(|identity| {
+            json!({"role":"custom","custom_type":kordi_core::types::RUNTIME_IDENTITY_CUSTOM_TYPE,"content":[{"type":"text","text":identity.prompt()}],"display":false,"timestamp":chrono::Utc::now().timestamp_millis()})
+        })
+        .collect()
 }
 
 fn normalize_omp_context(
@@ -389,20 +437,31 @@ impl<C: CloudAgentRunClient + Sync> HostTool for CloudOmpTools<'_, C> {
         )
         .await;
         let outcome = ToolOutcome::new(&model_call.name, &result);
+        let ok = outcome.ok;
         let content = outcome.content.clone();
         if let Ok(mut outcomes) = self.outcomes.lock() {
             outcomes.push(outcome);
         }
         let content = match content {
-            Value::Array(blocks) => blocks,
+            Value::Array(blocks) => blocks.into_iter().map(omp_tool_block).collect(),
             Value::String(text) => vec![json!({"type":"text","text":text})],
             other => vec![json!({"type":"text","text":other.to_string()})],
         };
         ToolResult {
-            ok: true,
+            ok,
             content,
             details: None,
         }
+    }
+}
+
+// The legacy cloud loop uses provider-shaped images. OMP needs its own typed
+// image block; otherwise OMP can omit the image from the provider request.
+fn omp_tool_block(block: Value) -> Value {
+    if block["type"] == "image" && block["source"]["type"] == "base64" {
+        json!({"type":"image", "data":block["source"]["data"], "mimeType":block["source"]["media_type"]})
+    } else {
+        block
     }
 }
 

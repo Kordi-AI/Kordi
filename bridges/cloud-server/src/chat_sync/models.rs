@@ -34,6 +34,10 @@ pub struct MemberSnapshot {
     pub version: i32,
     pub last_delivered_sequence: i64,
     pub last_read_sequence: i64,
+    /// The highest sequence of this member's own messages that another member
+    /// has read; 0 when none. Stored operation results predate it.
+    #[serde(default)]
+    pub read_outbox_sequence: i64,
     pub joined_at: DateTime<Utc>,
     pub left_at: Option<DateTime<Utc>>,
 }
@@ -61,6 +65,17 @@ pub struct ConversationSnapshot {
     /// `"grounding"` for a group Grounding started; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The owned agent whose personal session this is; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal_agent: Option<PersonalAgentRef>,
+    /// The team organization that owns this conversation; absent for a
+    /// personal one (docs/development/organizations.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization: Option<ConversationOrganization>,
+    /// When and by whom the group was closed; absent while it is open
+    /// (docs/development/group-closed-state.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed: Option<ConversationClosed>,
     pub forked_from_session_id: Option<String>,
     pub forked_from_message_id: Option<String>,
     pub latest_message_sequence: i64,
@@ -68,6 +83,28 @@ pub struct ConversationSnapshot {
     pub updated_at: DateTime<Utc>,
     pub members: Vec<MemberSnapshot>,
     pub preferences: ConversationPreferencesSnapshot,
+}
+
+/// A closed group conversation: members keep reading its history, and
+/// nothing new is written there.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ConversationClosed {
+    pub closed_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_by_account_id: Option<String>,
+}
+
+/// A team organization as a conversation snapshot names it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ConversationOrganization {
+    pub organization_id: String,
+    pub name: String,
+}
+
+/// The agent of a personal session (docs/development/personal-agent.md).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct PersonalAgentRef {
+    pub agent_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -125,6 +162,12 @@ pub struct CreateConversationRequest {
     pub client_session_id: String,
     #[serde(default)]
     pub member_account_ids: Vec<String>,
+    /// The organization that will own a new group or AI conversation; the
+    /// creator must belong to it. Absent means the creator's personal
+    /// organization. Ignored for direct conversations and for a retry that
+    /// finds the conversation already created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organization_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -205,8 +248,27 @@ pub struct ThreadReadSnapshot {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct ReadersQuery {
+    pub limit: Option<i64>,
+}
+
+/// Who read one of the caller's messages (issue #2455).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MessageReadersResponse {
+    pub total: i64,
+    pub readers: Vec<MessageReader>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MessageReader {
+    pub account_id: String,
+    pub read_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct HistoryQuery {
     pub before_sequence: Option<i64>,
+    pub around_message_id: Option<String>,
     pub limit: Option<i64>,
 }
 
@@ -253,6 +315,8 @@ pub struct CursorResponse {
 
 #[derive(Debug, Serialize)]
 pub struct HistoryResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_message_id: Option<Uuid>,
     pub messages: Vec<MessageSnapshot>,
     pub next_before_sequence: Option<i64>,
     pub has_more: bool,

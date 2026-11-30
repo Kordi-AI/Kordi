@@ -94,6 +94,8 @@ function mergeDuplicateWire(previous: CloudMessage, incoming: CloudMessage): Clo
     attachments: incoming.attachments ?? previous.attachments,
     voiceMessage: incoming.voiceMessage ?? previous.voiceMessage,
     planCard: incoming.planCard ?? previous.planCard,
+    facilitatorCard: incoming.facilitatorCard ?? previous.facilitatorCard,
+    groupJoinRequest: incoming.groupJoinRequest ?? previous.groupJoinRequest,
     // Some compatibility projections omit the semantic kind. Never allow a
     // less complete duplicate to turn a non-executable system event back into
     // an ordinary agent request.
@@ -107,7 +109,11 @@ function messageSort(left: CloudMessage, right: CloudMessage) {
 
 export function cloudGroupReplayKeyForRow(row: IndexedCloudGroupRow) {
   if (row.envelope.kind === 'group-message' && row.canonicalMessageId) {
-    return `${row.envelope.kind}:${row.envelope.groupId}:${row.canonicalMessageId}`;
+    // Replay deduplicates a revision, not the lifetime of a message. Progress,
+    // edits, and recipient answers all update an existing canonical row.
+    const version = Number(row.wire.version);
+    const revision = Number.isSafeInteger(version) && version > 1 ? `:v${version}` : '';
+    return `${row.envelope.kind}:${row.envelope.groupId}:${row.canonicalMessageId}${revision}`;
   }
   return `${row.envelope.kind}:${row.envelope.groupId}:${row.wire.body}`;
 }
@@ -267,6 +273,8 @@ export function buildCloudMessageIndex(
     const readerAccountIds = (wire.readByAccountIds ?? (readAt ? [wire.toAccountId] : []))
       .map(cleanText)
       .filter((accountId) => accountId && accountId !== localAccountId);
+    // The read watermark can mark a message read before any reader's cursor is known.
+    if (readAt) summary.state = 'read';
     if (readerAccountIds.length > 0) {
       summary.state = 'read';
       const readerReadAt = wire.readByAccountIds === undefined ? readAt : null;

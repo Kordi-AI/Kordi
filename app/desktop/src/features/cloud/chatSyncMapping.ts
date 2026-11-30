@@ -1,10 +1,14 @@
 import { cloudVoiceMessageMetadataOnly } from './cloudVoiceMessage';
 import type { MessagePlanCard } from '@/kordi-app/types/message';
+import { normalizeFacilitatorCard } from './facilitatorCard';
+import { groupJoinRequestFromChatContent } from './groupJoinRequest';
 import { normalizePlanCardSnapshot } from './planCardSnapshot';
-import { isBuiltInAccountId, isSystemAccountId, KORDI_SYSTEM_NOTICE_KIND } from '@/features/pip/pipIdentity';
+import { isBuiltInAccountId, isSystemAccountId, isSystemAgentAccountId, KORDI_DELETED_ACCOUNT_ID, KORDI_DELETED_ACCOUNT_NAME, KORDI_SYSTEM_NOTICE_KIND } from '@/features/systemAgent/systemAgentIdentity';
+import { deletedDirectPeerAccountId } from './cloudDeletedDirectCatalog';
 import { normalizedLivePhoto } from '@/features/chat/livePhotos';
 import type { CloudMessage, CloudMessageAttachment, CloudVoiceMessage, SendCloudMessageAttachmentInput } from './authClient';
 import type { ChatSyncConversation, ChatSyncMessage } from './chatSyncTypes';
+import { chatSyncOtherReaders, chatSyncOwnMessagesReadThrough } from './chatSyncReadReceipts';
 import {
   encodeCloudGroupControl,
   isCloudGroupSessionId,
@@ -14,14 +18,11 @@ import {
 import { cloudDirectMessageDisplayText, parseCloudDirectMessageEnvelope } from './cloudDirectMessages';
 import { parseCloudAgentResponse } from './cloudAgentMessages';
 import { normalizedImagePixelDimensions } from '@/lib/imageDimensions';
+import { decodeBase64UrlUtf8 } from './cloudBase64Url';
 
 function decodeBase64UrlJson<T>(value: string): T | null {
   try {
-    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
-    const binary = atob(padded);
-    const bytes = Uint8Array.from(binary, (character: string) => character.charCodeAt(0));
-    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+    return JSON.parse(decodeBase64UrlUtf8(value)) as T;
   } catch {
     return null;
   }
@@ -124,6 +125,18 @@ function planCardFromChatContent(content: unknown): MessagePlanCard | null {
   return null;
 }
 
+function facilitatorCardFromChatContent(content: unknown) {
+  const blocks = (content as { blocks?: unknown } | null)?.blocks;
+  if (!Array.isArray(blocks)) return null;
+  for (const value of blocks) {
+    if (!value || typeof value !== 'object') continue;
+    if ((value as { type?: unknown }).type !== 'facilitator_card') continue;
+    const card = normalizeFacilitatorCard(value);
+    if (card) return card;
+  }
+  return null;
+}
+
 function voiceMessageFromChatContent(content: unknown): CloudVoiceMessage | null {
   if (!content || typeof content !== 'object' || Array.isArray(content)) return null;
   const blocks = (content as { blocks?: unknown }).blocks;
@@ -188,6 +201,32 @@ function recordValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function groupMemberParticipant(member: ChatSyncConversation['members'][number]): CloudGroupParticipant {
+  return {
+    accountId: member.account_id,
+    displayName: member.display_name?.trim() || member.account_id,
+    avatarUrl: member.avatar_url?.trim() || null,
+    agentId: member.default_agent_id?.trim() || `cloud-agent:${member.account_id}`,
+    agentDisplayName: member.default_agent_display_name?.trim() || 'Kordi',
+    agentAvatarUrl: member.default_agent_avatar_url?.trim() || null,
+    role: member.role,
+    joinedAt: member.joined_at,
+  };
+}
+
+/**
+ * Only the people the conversation lists as active members, in their current roles. A member
+ * who left, or a deleted account whose row is gone, stays out even when a stale copy names them.
+ */
+function activeGroupParticipants(participants: CloudGroupParticipant[], conversation: ChatSyncConversation) {
+  const active = new Map(conversation.members.filter((member) => member.membership_state === 'active').map((member) => [member.account_id, member]));
+  if (active.size === 0) return participants;
+  return participants.flatMap((participant) => {
+    const member = active.get(participant.accountId);
+    return member ? [{ ...participant, role: member.role }] : [];
+  });
+}
+
 function groupMessageBody(
   message: ChatSyncMessage,
   conversation: ChatSyncConversation,
@@ -207,6 +246,9 @@ function groupMessageBody(
           groupId,
           groupSpaceId: envelope.groupSpaceId ?? conversation.group_space_id ?? null,
           groupTitle: envelope.groupTitle ?? conversation.group_title ?? null,
+          // The conversation's current creator: the stand-in once the creator's account is deleted.
+          createdByAccountId: conversation.created_by_account_id?.trim() || envelope.createdByAccountId,
+          participants: activeGroupParticipants(envelope.participants, conversation),
           message: { ...envelope.message, createdAtMs },
         })
       : null;
@@ -214,24 +256,17 @@ function groupMessageBody(
 
   const participants: CloudGroupParticipant[] = conversation.members
     .filter((member) => member.membership_state === 'active')
-    .map((member) => ({
-      accountId: member.account_id,
-      displayName: member.display_name?.trim() || member.account_id,
-      avatarUrl: member.avatar_url?.trim() || null,
-      agentId: member.default_agent_id?.trim() || `cloud-agent:${member.account_id}`,
-      agentDisplayName: member.default_agent_display_name?.trim() || 'Kordi',
-      agentAvatarUrl: member.default_agent_avatar_url?.trim() || null,
-      role: member.role,
-      joinedAt: member.joined_at,
-    }));
+    .map(groupMemberParticipant);
+  // A sender who left is still listed, by name; the stand-in is such a member.
+  const senderMember = conversation.members.find((member) => member.account_id === message.sender_account_id);
   const actor = participants.find(
     (participant) => participant.accountId === message.sender_account_id,
-  ) ?? {
+  ) ?? (senderMember ? groupMemberParticipant(senderMember) : {
     accountId: message.sender_account_id,
-    displayName: message.sender_account_id,
+    displayName: message.sender_account_id === KORDI_DELETED_ACCOUNT_ID ? KORDI_DELETED_ACCOUNT_NAME : message.sender_account_id,
     avatarUrl: null,
     role: 'person',
-  };
+  });
   const groupId = conversation.legacy_session_id?.trim() || conversation.id.trim();
   if (!isCloudGroupSessionId(groupId) || participants.length === 0) return null;
   const agentResponse = parseCloudAgentResponse(text);
@@ -330,11 +365,33 @@ export function groupMemberAccountIdsFromEnvelope(body: string): string[] | null
   )))];
 }
 
+/** What a group envelope may change about who is in the group. A message changes nothing: its
+ * participant list is the sender's local view, which can lag people who joined on the server
+ * (an invitation answered in Requests). A membership control adds the people it lists and removes
+ * only the people it names as leaving. Null for a message and for a body that is not a group envelope. */
+export function groupEnvelopeMemberChanges(body: string): { removeAccountIds: string[] } | null {
+  const encoded = body.trim().startsWith('kordi-cloud-group:')
+    ? body.trim().slice('kordi-cloud-group:'.length)
+    : '';
+  if (!encoded) return null;
+  const envelope = decodeBase64UrlJson<{ kind?: unknown; memberLeaves?: Array<{ accountId?: unknown }> }>(encoded);
+  if (!envelope || envelope.kind === 'group-message') return null;
+  const leaves = Array.isArray(envelope.memberLeaves) ? envelope.memberLeaves : [];
+  return {
+    removeAccountIds: [...new Set(leaves.flatMap((leave) => (
+      typeof leave?.accountId === 'string' && leave.accountId.trim() ? [leave.accountId.trim()] : []
+    )))],
+  };
+}
+
 export function conversationPeer(
   conversation: ChatSyncConversation,
   viewerAccountId: string,
   senderAccountId: string,
 ): string {
+  // A kept direct conversation stays the chat with the deleted account its session id names.
+  const deletedPeer = deletedDirectPeerAccountId(conversation, viewerAccountId);
+  if (deletedPeer) return deletedPeer;
   if (senderAccountId !== viewerAccountId && !isSystemAccountId(senderAccountId)) return senderAccountId;
   return conversation.members
     .find((member) => member.account_id !== viewerAccountId && member.membership_state === 'active' && !isBuiltInAccountId(member.account_id))
@@ -348,9 +405,7 @@ export function cloudMessageFromChatSync(
 ): CloudMessage {
   const peerAccountId = conversationPeer(conversation, viewerAccountId, message.sender_account_id);
   const outgoing = message.sender_account_id === viewerAccountId;
-  const otherMembers = conversation.members.filter(
-    (member) => member.account_id !== viewerAccountId && member.membership_state === 'active' && !isBuiltInAccountId(member.account_id),
-  );
+  const otherMembers = chatSyncOtherReaders(conversation, viewerAccountId);
   const readByAccountIds = otherMembers
     .filter((member) => member.last_read_sequence >= message.conversation_sequence)
     .map((member) => member.account_id)
@@ -361,7 +416,7 @@ export function cloudMessageFromChatSync(
     )
     : true;
   const read = outgoing
-    ? readByAccountIds.length > 0
+    ? message.conversation_sequence <= chatSyncOwnMessagesReadThrough(conversation, viewerAccountId)
     : conversation.members.some(
       (member) => member.account_id === viewerAccountId
         && member.last_read_sequence >= message.conversation_sequence,
@@ -371,9 +426,12 @@ export function cloudMessageFromChatSync(
     ?? message.created_at;
   const text = textFromChatContent(message.content);
   const body = groupMessageBody(message, conversation, text) ?? text;
+  // In a kept direct conversation the stand-in speaks for the deleted peer, so every
+  // reader that keys a chat by its messages' accounts finds the same chat.
+  const standInForPeer = message.sender_account_id === KORDI_DELETED_ACCOUNT_ID && !outgoing;
   return {
     messageId: message.id,
-    fromAccountId: message.sender_account_id,
+    fromAccountId: standInForPeer ? peerAccountId : message.sender_account_id,
     toAccountId: outgoing ? peerAccountId : viewerAccountId,
     body,
     createdAt,
@@ -385,6 +443,12 @@ export function cloudMessageFromChatSync(
     attachments: attachmentsFromChatContent(message.content, message.kind),
     voiceMessage: voiceMessageFromChatContent(message.content),
     planCard: planCardFromChatContent(message.content),
+    ...(isSystemAgentAccountId(message.sender_account_id) ? {
+      facilitatorCard: facilitatorCardFromChatContent(message.content),
+    } : {}),
+    ...(isSystemAccountId(message.sender_account_id) ? {
+      groupJoinRequest: groupJoinRequestFromChatContent(message.content),
+    } : {}),
     conversationId: conversation.id,
     conversationSequence: message.conversation_sequence,
     clientMessageId: message.client_message_id,

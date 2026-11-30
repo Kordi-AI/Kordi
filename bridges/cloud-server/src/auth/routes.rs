@@ -32,15 +32,20 @@ use crate::auth::devices::{
 };
 use crate::auth::oauth::{
     clean_profile_avatar_url, clean_profile_display_name, encode_oauth_fragment,
-    exchange_oauth_code, fetch_oauth_profile, is_allowed_oauth_redirect, oauth_config,
+    exchange_oauth_code, fetch_oauth_profile, is_allowed_sign_in_redirect, oauth_config,
     oauth_provider_is_configured, pkce_challenge, random_url_token, redirect_with_oauth_error,
-    redirect_with_oauth_error_code, OAuthProfile, OAuthProvider,
+    redirect_with_oauth_error_code, targets_public_server, OAuthProfile, OAuthProvider,
 };
 use crate::auth::password::{
-    hash_password, validate_email, validate_password_strength, verify_password, EmailFormatError,
-    PasswordHasherConfig, PasswordPolicyError, PASSWORD_ALGORITHM_ID,
+    hash_password_queued, validate_email, validate_password_strength, verify_password_queued,
+    EmailFormatError, PasswordHasherConfig, PasswordPolicyError, PasswordWorkError,
+    PASSWORD_ALGORITHM_ID,
 };
-use crate::auth::rate_limit::{CloudRateLimiter, RateLimitDecision, CONTACT_ADD_LIMIT};
+use crate::auth::rate_limit::{
+    CloudRateLimiter, RateLimitDecision, APP_AUTHORIZE_ADDRESS_LIMIT, APP_INVITATION_CREATE_LIMIT,
+    CONTACT_ADD_LIMIT, GROUP_INVITATION_CREATE_LIMIT, INVITATION_ACCEPT_LIMIT,
+    INVITATION_PAGE_CLAIM_ADDRESS_LIMIT, INVITATION_VIEW_ADDRESS_LIMIT, PROFILE_LOOKUP_LIMIT,
+};
 use crate::auth::rows::{
     AccountRecordRow, ContactListRow, ContactRequestRow, DefaultAgentProfileRow,
     OwnerAccountRecordRow, ACCOUNT_RECORD_COLUMNS, OWNER_ACCOUNT_RECORD_COLUMNS,
@@ -59,7 +64,9 @@ use crate::avatars::{
 use crate::server::ServerState;
 
 mod account_email_handlers;
+mod account_security_handlers;
 mod app_invitation_handlers;
+mod app_sign_in_handlers;
 mod contact_acceptance;
 mod contact_handlers;
 mod contact_profile;
@@ -74,6 +81,7 @@ mod expressive_media;
 mod group_invitation_handlers;
 mod identity_handlers;
 mod memory_handlers;
+mod memory_import_handlers;
 #[cfg(test)]
 mod memory_tests;
 mod middleware;
@@ -85,10 +93,13 @@ mod session_forks;
 mod session_pins;
 mod session_visibility;
 mod signup_email_handlers;
+mod simulator_accounts;
 mod support;
 mod types;
+mod web_session_handlers;
 
 use app_invitation_handlers::*;
+use app_sign_in_handlers::*;
 use contact_acceptance::*;
 use contact_handlers::*;
 use contact_profile::get_contact_profile;
@@ -102,6 +113,7 @@ use expressive_media::*;
 use group_invitation_handlers::*;
 use identity_handlers::*;
 use memory_handlers::*;
+use memory_import_handlers::extract_memory_import;
 use oauth_avatar::*;
 use password_handlers::*;
 use presence_handlers::*;
@@ -111,16 +123,22 @@ use session_pins::*;
 use session_visibility::*;
 use support::*;
 use types::ErrorBody;
+use web_session_handlers::*;
 
 pub(crate) use contact_acceptance::{direct_person_session_id, open_direct_conversation};
+pub(crate) use contact_removal::delete_contact_pair;
 pub(crate) use contact_send::{send_request, ContactOutcome};
+pub(crate) use device_handlers::revoke_devices;
 pub(crate) use group_invitation_handlers::{
-    audit_join, create_invitation_in_transaction, redeem_group_invitation_by_id, Redemption,
-    ROOM_GROUP_MIN_MEMBERS,
+    audit_join, group_invitation_link_in_transaction, redeem_group_invitation_by_id, LinkOutcome,
+    LinkRequest, Redemption, ROOM_GROUP_MIN_MEMBERS,
 };
 pub use middleware::cloud_session_middleware;
 pub(crate) use session_forks::cloud_session_participants;
+pub(crate) use support::{err, write_audit};
 pub use types::*;
+pub(crate) use web_session_handlers::web_socket_session;
+pub use web_session_handlers::{web_csrf_token, WEB_CSRF_HEADER, WEB_SESSION_COOKIE};
 
 pub fn routes(state: Arc<ServerState>) -> Router {
     routes_with_config(
@@ -144,7 +162,9 @@ pub fn routes_with_shared_rate_limiter(
     hasher_config: PasswordHasherConfig,
     rate_limiter: Arc<CloudRateLimiter>,
 ) -> Router {
+    let simulator = simulator_accounts::routes(&state, hasher_config, rate_limiter.clone());
     let hasher_config = Arc::new(hasher_config);
+    let app_clients = Arc::new(crate::auth::app_sign_in::AppClientRegistry::from_env());
 
     let public = Router::new()
         .route("/v1/cloud/auth/capabilities", get(auth_capabilities))
@@ -163,18 +183,45 @@ pub fn routes_with_shared_rate_limiter(
             get(get_group_invitation),
         )
         .route("/i/:token", get(app_invitation_landing))
-        .route("/g/:token", get(group_invitation_landing))
+        .route(
+            "/g/:token",
+            get(group_invitation_landing).post(claim_group_invitation_from_page),
+        )
         .route("/v1/cloud/auth/oauth/:provider/start", get(oauth_start))
         .route(
             "/v1/cloud/auth/oauth/:provider/callback",
-            get(oauth_callback),
+            get(oauth_callback).post(oauth_form_post_callback),
         )
+        .route(
+            "/v1/cloud/auth/app/authorize",
+            get(app_authorize_start).post(app_authorize),
+        )
+        .route(
+            "/v1/cloud/auth/app/authorize/display-code",
+            post(app_authorize_display_code),
+        )
+        .route("/v1/cloud/auth/app/token", post(app_token))
+        .route("/v1/cloud/auth/web/login", post(web_login))
+        .route("/v1/cloud/auth/web/signup", post(web_signup))
+        .route("/v1/cloud/auth/web/session", get(web_session_status))
+        .route("/v1/cloud/auth/web/logout", post(web_logout))
+        .route(
+            "/v1/cloud/auth/web/oauth/:provider/start",
+            get(web_oauth_start),
+        )
+        .route(WEB_OAUTH_COMPLETE_PATH, get(web_oauth_complete))
+        .route("/v1/cloud/auth/app/revoke", post(revoke_app_token))
+        .layer(Extension(app_clients.clone()))
         .layer(Extension(rate_limiter.clone()))
         .layer(Extension(hasher_config.clone()))
         .with_state(state.clone());
 
     let protected = Router::new()
         .route("/v1/cloud/auth/me", get(me).patch(update_me))
+        .route(
+            "/v1/cloud/auth/me/device-profile",
+            post(update_device_profile),
+        )
         .route(
             "/v1/cloud/auth/email/verification/code",
             post(account_email_handlers::send_account_email_verification_code),
@@ -184,6 +231,11 @@ pub fn routes_with_shared_rate_limiter(
             post(account_email_handlers::verify_account_email_code),
         )
         .route("/v1/cloud/auth/logout", post(logout))
+        .route("/v1/cloud/auth/app/sign-ins", get(list_app_sign_ins))
+        .route(
+            "/v1/cloud/auth/app/sign-ins/:sign_in_id",
+            delete(revoke_app_sign_in),
+        )
         .route("/v1/cloud/auth/devices", get(list_devices))
         .route(
             "/v1/cloud/auth/devices/current",
@@ -300,15 +352,80 @@ pub fn routes_with_shared_rate_limiter(
         )
         .merge(crate::auth::session_activity::routes())
         .merge(crate::auth::subsessions::routes())
-        .route(
-            "/v1/cloud/attachments/initiate",
-            post(crate::attachments::routes::initiate),
-        )
+        .merge(crate::organizations::routes())
+        .merge(crate::resource_pools::routes::routes())
         .route(
             "/v1/cloud/avatar-assets",
             post(crate::avatars::assets::upload_avatar_asset)
                 .layer::<_, Infallible>(ConcurrencyLimitLayer::new(4))
                 .layer(DefaultBodyLimit::max(AVATAR_SOURCE_MAX_BYTES)),
+        )
+        .merge(attachment_routes(&state))
+        .route(
+            "/v1/cloud/expressive-media",
+            get(list_expressive_media).post(save_expressive_media),
+        )
+        .route(
+            "/v1/cloud/expressive-media/:media_id",
+            delete(delete_expressive_media),
+        )
+        .route(
+            "/v1/cloud/sessions/:source_session_id/forks",
+            get(list_cloud_session_forks).post(create_cloud_session_fork),
+        )
+        .route(
+            "/v1/cloud/memory",
+            get(list_memories)
+                .post(save_memory)
+                .delete(forget_all_memories),
+        )
+        .route(
+            "/v1/cloud/memory/settings",
+            get(get_memory_settings).put(update_memory_settings),
+        )
+        .route(
+            "/v1/cloud/memory/import/extract",
+            post(extract_memory_import),
+        )
+        .route(
+            "/v1/cloud/memory/:memory_id",
+            axum::routing::patch(update_memory).delete(delete_memory),
+        )
+        .route(
+            "/v1/cloud/agent-runs/omp-state",
+            get(get_omp_state_count).delete(clear_omp_state),
+        )
+        .layer(Extension(app_clients.clone()))
+        .layer(Extension(rate_limiter.clone()))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            cloud_session_middleware,
+        ))
+        .with_state(state.clone());
+    // Account pages on the web call these with the session cookie.
+    let account = crate::organizations::admission::account_routes()
+        .merge(account_security_handlers::routes())
+        .merge(crate::ai_consent::routes())
+        .merge(crate::organizations::token_exchange::routes())
+        .merge(pending_routes())
+        .layer(Extension(app_clients))
+        .layer(Extension(rate_limiter.clone()))
+        .layer(Extension(hasher_config))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            web_session_handlers::cloud_or_web_session_middleware,
+        ))
+        .with_state(state);
+
+    public.merge(protected).merge(simulator).merge(account)
+}
+
+/// Attachment routes: organization-scoped content (organization-requests.md).
+fn attachment_routes(state: &Arc<ServerState>) -> Router<Arc<ServerState>> {
+    Router::new()
+        .route(
+            "/v1/cloud/attachments/initiate",
+            post(crate::attachments::routes::initiate),
         )
         .route(
             "/v1/cloud/attachments/:attachment_id/upload",
@@ -354,42 +471,8 @@ pub fn routes_with_shared_rate_limiter(
             "/v1/cloud/attachments/:attachment_id/preview-content",
             get(crate::attachments::routes::preview_content),
         )
-        .route(
-            "/v1/cloud/expressive-media",
-            get(list_expressive_media).post(save_expressive_media),
-        )
-        .route(
-            "/v1/cloud/expressive-media/:media_id",
-            delete(delete_expressive_media),
-        )
-        .route(
-            "/v1/cloud/sessions/:source_session_id/forks",
-            get(list_cloud_session_forks).post(create_cloud_session_fork),
-        )
-        .route(
-            "/v1/cloud/memory",
-            get(list_memories)
-                .post(save_memory)
-                .delete(forget_all_memories),
-        )
-        .route(
-            "/v1/cloud/memory/settings",
-            get(get_memory_settings).put(update_memory_settings),
-        )
-        .route(
-            "/v1/cloud/memory/:memory_id",
-            axum::routing::patch(update_memory).delete(delete_memory),
-        )
-        .route(
-            "/v1/cloud/agent-runs/omp-state",
-            get(get_omp_state_count).delete(clear_omp_state),
-        )
-        .layer(Extension(rate_limiter.clone()))
-        .layer(axum::middleware::from_fn_with_state(
+        .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
-            cloud_session_middleware,
+            crate::organizations::requests::organization_scoped,
         ))
-        .with_state(state);
-
-    public.merge(protected)
 }

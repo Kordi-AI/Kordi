@@ -42,7 +42,7 @@ private struct ContactProfileSheetModifier: ViewModifier {
                 // A fresh view, model and scroll position for every subject.
                 .id(subject.id)
             }
-            .navigationDestination(item: $pushed) { conversation in
+            .stableNavigationDestination(item: $pushed) { conversation in
                 ConversationView(conversation: conversation)
                     .task { _ = await model.restoreConversationIfNeeded(conversation) }
             }
@@ -75,7 +75,7 @@ private struct AuthorProfileDestinationModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .navigationDestination(item: detailsItem) { destination in
+            .stableNavigationDestination(item: detailsItem) { destination in
                 SessionDetailView(
                     conversation: destination,
                     presentationContext: .authorProfile(sourceConversation: source, destination: destination)
@@ -83,7 +83,7 @@ private struct AuthorProfileDestinationModifier: ViewModifier {
             }
             .onChange(of: item) { _, destination in
                 guard let destination, destination.kind == .person else { return }
-                subject = model.contactProfileSubject(for: destination)
+                if !destination.peerAccountDeleted { subject = model.contactProfileSubject(for: destination) }
                 item = nil
             }
             .contactProfileSheet(subject: $subject, currentConversationID: source.id)
@@ -127,17 +127,20 @@ enum ContactProfileRoute: Hashable {
     case focused(ConversationSummary, SessionDetailTab)
     case shared(ContactProfileSharedPage, ConversationSummary)
     case chat(ConversationSummary)
+    case permissions
 }
 
 /// The header of a chat opens the contact profile page for a person and the
-/// session details page for everything else (agents, groups, Kordi Support).
+/// session details page for everything else (agents, groups, KordiSpot).
 struct ConversationDetailsPage: View {
     @EnvironmentObject private var model: AppModel
     let conversation: ConversationSummary
     var onBack: (() -> Void)? = nil
 
+    /// A chat kept with a deleted account has no profile to load: it shows the plain details page.
     static func showsContactProfile(for conversation: ConversationSummary) -> Bool {
         conversation.kind == .person && !conversation.representsKordiSupport && !conversation.isAgentLaunchTemplate
+            && !conversation.peerAccountDeleted
     }
 
     var body: some View {

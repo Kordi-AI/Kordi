@@ -211,7 +211,23 @@ async fn claim_run_with_executor(
             return Err(super::RunError::ContextUnavailable("Open Kordi on the project Mac to run this task. Project files are available only on that device."));
         }
     }
+    // A closed group takes no agent runs (docs/development/group-closed-state.md).
+    if crate::chat_sync::store::session_conversation_closed(pool, &input.session_id).await? {
+        return Err(super::RunError::GroupClosed);
+    }
+    // Every claim path admits runs here; a restricted requester, or one the
+    // agent's Access leaves out, gets none, not even a run admitted before.
     let agent_id = super::execution_agent_id(pool, input).await?;
+    if !crate::agent_access::agent_usable(
+        pool,
+        &input.owner_account_id,
+        &input.requester_account_id,
+        &agent_id,
+    )
+    .await?
+    {
+        return Err(super::RunError::AgentUnavailable);
+    }
     if let Some(run_id) = existing_run_id(pool, input, &agent_id).await? {
         match desktop_executor {
             // The owner's Mac takes a run still waiting for the cloud runner.
@@ -237,7 +253,11 @@ async fn claim_run_with_executor(
         .filter(|_| desktop_executor.is_none())
         .map(|binding| binding.project_name);
     let prompt = fallback_prompt_for_claim(pool, input, offline_project.as_deref()).await?;
-    let mut runtime_route = runtime_route_for_claim(pool, input).await?;
+    let mut runtime_route = if desktop_executor.is_some() {
+        runtime_route_for_desktop_claim(pool, input).await?
+    } else {
+        runtime_route_for_claim(pool, input).await?
+    };
     if desktop_executor.is_none() {
         runtime_route = super::route_fill::fill_cloud_route(
             pool,
@@ -256,8 +276,24 @@ async fn claim_run_with_executor(
         &input.requester_account_id,
     )
     .await?;
-    let lease_expires_at =
-        desktop_executor.map(|_| (Utc::now() + chrono::Duration::seconds(45)).to_rfc3339());
+    let lease_expires_at = desktop_executor.map(|_| {
+        (Utc::now() + chrono::Duration::seconds(crate::cloud_agent_runtime::DESKTOP_LEASE_SECONDS))
+            .to_rfc3339()
+    });
+    // The permission check and the insert hold the owner and requester's
+    // permission lock and the owner's Access lock, so a restriction saved
+    // meanwhile either refuses this run or sees it and cancels it.
+    let mut tx = pool.begin().await?;
+    if !crate::agent_access::lock_and_check(
+        &mut tx,
+        &input.owner_account_id,
+        &input.requester_account_id,
+        &agent_id,
+    )
+    .await?
+    {
+        return Err(super::RunError::AgentUnavailable);
+    }
     let row: (String, String, Option<String>, String, String, String) = query_as(
         "INSERT INTO cloud_agent_fallback_runs (
             run_id, idempotency_key, request_message_id, session_id, owner_account_id,
@@ -288,8 +324,15 @@ async fn claim_run_with_executor(
     .bind(trigger.as_str())
     .bind(audience.as_str())
     .bind(desktop_preferred_until.filter(|_| desktop_executor.is_none()))
-    .fetch_one(pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
+    // A chat run carries its identity, with who is in the conversation, from
+    // admission: every executor (a Mac on any path, or the cloud runner) and
+    // every later reader see the same frozen identity.
+    if shared_conversation(&input.session_id) {
+        super::identity::identity_for_run(pool, &row.0).await?;
+    }
     if let Some(executor) = desktop_executor.filter(|_| row.0 != run_id) {
         // A concurrent cloud admission won the insert; the Mac still goes first.
         super::desktop_takeover::take(pool, &row.0, input, executor).await?;
@@ -306,6 +349,12 @@ async fn claim_run_with_executor(
     })
 }
 
+/// A direct or group conversation, whose runs carry a conversation context.
+fn shared_conversation(session: &str) -> bool {
+    let session = session.trim();
+    session.starts_with("session:group:") || session.starts_with("session:direct-person:")
+}
+
 /// The route an owner's Mac chose for a run it claims, to store on the run:
 /// the normalized route when it names a model, else `None`, which keeps the
 /// stored route. The Mac's hosted credentials are then resolved for exactly
@@ -316,9 +365,25 @@ pub(crate) fn claimed_route_json(route: Option<&AgentRuntimeRoute>) -> Option<se
     serde_json::to_value(route).ok()
 }
 
-/// The route a claimed run executes with: the owner's own request route, or
-/// for any other requester the route stored on the targeted agent. A
-/// requester's route never selects the owner's saved account.
+/// The desktop endpoint authenticates the agent owner before admitting the
+/// claim. Its route is the owner's selection even when a contact wrote the
+/// request. Cloud claims continue to ignore a different requester's route.
+pub(super) async fn runtime_route_for_desktop_claim(
+    pool: &PgPool,
+    input: &ClaimRunRequest,
+) -> Result<AgentRuntimeRoute, sqlx_core::Error> {
+    if let Some(route) = input
+        .runtime_route
+        .as_ref()
+        .and_then(AgentRuntimeRoute::normalized)
+    {
+        return Ok(route);
+    }
+    runtime_route_for_claim(pool, input).await
+}
+
+/// Cloud claims use the owner's own request route, or the targeted agent's
+/// stored route for another requester. A peer never selects the owner's account.
 pub(crate) async fn runtime_route_for_claim(
     pool: &PgPool,
     input: &ClaimRunRequest,

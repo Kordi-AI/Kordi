@@ -9,8 +9,16 @@ final class CommonGroundModel: ObservableObject {
     typealias Context = @MainActor () throws -> (CloudAPIClient, String)
 
     nonisolated static let buildPollInterval: Duration = .seconds(3)
+    /// Looks at the card after a build request got no answer, this far apart.
+    nonisolated static let buildCheckInterval: Duration = .seconds(2)
+    static let buildStartChecks = 3
+    static let buildNotStarted = "Could not start building. Try again."
     nonisolated static let lobbyPollInterval: Duration = .seconds(2)
     nonisolated static let matchPollInterval: Duration = .seconds(3)
+    /// The matching poll once a sync hint showed that hints arrive.
+    nonisolated static let hintedMatchPollInterval: Duration = .seconds(20)
+    /// An open room's ready Results look again this often, in case a hint was missed.
+    nonisolated static let fallbackPollInterval: Duration = .seconds(60)
     /// Home reloads cards on appear and on foreground at most this often.
     nonisolated static let syncInterval: TimeInterval = 30
     /// Typed tags stay short enough to read at a glance.
@@ -25,6 +33,8 @@ final class CommonGroundModel: ObservableObject {
     let memoriesEnabled: Bool
     /// `memoryVersion` 3: Add to card and Remove from card on the card page.
     let cardChoicesEnabled: Bool
+    /// `commonGroundNearbyVersion` 1: the Nearby row and screens.
+    let nearbyEnabled: Bool
     let defaults: UserDefaults
 
     @Published private(set) var owner: CommonGroundOwnerView?
@@ -42,6 +52,8 @@ final class CommonGroundModel: ObservableObject {
     @Published var busy: String?
     /// One line shown as a toast over every screen.
     @Published var notice: String?
+    /// Shows "AI models are off" when the server refuses AI work.
+    var onAIConsentRequired: (() -> Void)?
     /// Set in CommonGroundModel+Profiles.swift.
     @Published var profiles: [CommonGroundProfileSummary] = []
     @Published var currentProfileID: String?
@@ -51,6 +63,11 @@ final class CommonGroundModel: ObservableObject {
     @Published var roomPreviews: [String: CommonGroundRoomPreview] = [:]
     /// The current profile's routed memories, set in CommonGroundModel+Memories.swift.
     @Published var profileMemories: [CloudProfileMemory] = []
+    /// Nearby settings, people and requests, set in CommonGroundModel+Nearby.swift.
+    @Published var nearby = CommonGroundNearbyState()
+    /// Room galleries, set in CommonGroundModel+Gallery.swift.
+    @Published var gallery = CommonGroundGalleryState()
+    let galleryRuntime = CommonGroundGalleryRuntime()
     /// The viewer's profile to see each person through, from Recent or a room.
     var viewerProfiles: [String: String] = [:]
     /// The last code looked up; an answer for any other code is stale.
@@ -59,25 +76,50 @@ final class CommonGroundModel: ObservableObject {
     var lastSync: Date?
     /// The one-time move of designs kept on this device, run in the background.
     var designMove: Task<Void, Never>?
+    /// Whether a sync hint has arrived, so polls can slow down; set in CommonGroundSyncHints.swift.
+    var hintsArrived: Bool
+    /// The refresh loops of screens on display, woken by sync hints.
+    var hintWakes: [CommonGroundHintWake] = []
+    private var hintObserver: NSObjectProtocol?
 
     init(me: CommonGroundPerson, profilesEnabled: Bool = false, memoriesEnabled: Bool = false, cardChoicesEnabled: Bool = false,
-         defaults: UserDefaults = .standard, context: @escaping Context) {
+         nearbyEnabled: Bool = false, defaults: UserDefaults = .standard, context: @escaping Context) {
         self.me = me
         self.context = context
         self.profilesEnabled = profilesEnabled
         self.memoriesEnabled = memoriesEnabled
         self.cardChoicesEnabled = cardChoicesEnabled
+        self.nearbyEnabled = nearbyEnabled
         self.defaults = defaults
+        hintsArrived = CommonGroundSyncHint.arrivedThisSession
+        hintObserver = NotificationCenter.default.addObserver(
+            forName: .kordiCommonGroundHint, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let hint = notification.object as? CommonGroundSyncHint else { return }
+            MainActor.assumeIsolated { self?.receive(hint) }
+        }
+    }
+
+    deinit {
+        if let hintObserver { NotificationCenter.default.removeObserver(hintObserver) }
     }
 
     /// The profile card calls act on; nil before profiles.
     var activeProfileID: String? { profilesEnabled ? currentProfileID : nil }
+
+    /// The active profile's kind; Work when there is none, as the server builds.
+    var activeProfileKind: CommonGroundProfileKind {
+        profiles.first { $0.profileId == activeProfileID }
+            .flatMap { CommonGroundProfileKind(rawValue: $0.kind) } ?? .work
+    }
 
     var card: CommonGroundOwnCard? { owner?.card }
     var hasCard: Bool { owner?.card != nil }
     var isBuilding: Bool { owner?.build.status == "building" }
     var buildFailed: Bool { owner?.build.status == "failed" }
     var sharing: Bool { owner?.sharing ?? true }
+    /// The "Rebuild automatically" switch; nil hides the row (older server).
+    var autoRebuild: Bool? { owner?.autoRebuild }
 
     /// The topics others see: the card minus hidden ones.
     var myTopics: [String] {
@@ -92,6 +134,9 @@ final class CommonGroundModel: ObservableObject {
 
     static let messages: [String: String] = [
         "common_ground_no_sources": "Turn on a source first.",
+        // A build that found nothing for the profile; trying again cannot help.
+        "no_topics": "Nothing here fits this profile. Add a note or choose other sources.",
+        "build_timed_out": "Building took too long. Try again.",
         "common_ground_build_in_progress": "Your card is already being built.",
         "common_ground_room_not_found": roomNotFound,
         "common_ground_code_not_found": "Code not found.",
@@ -100,6 +145,7 @@ final class CommonGroundModel: ObservableObject {
         "common_ground_profile_exists": "You already have this profile.",
         "common_ground_too_many_profiles": "You can have up to 5 profiles.",
         "common_ground_room_closed": "This room is closed.",
+        "ai_consent_required": AIConsentCopy.declinedTitle,
     ]
 
     /// One line for a failed call; nil for a cancelled one.
@@ -110,10 +156,11 @@ final class CommonGroundModel: ObservableObject {
             let seconds = Double(error.retryAfterSeconds ?? 60)
             return "Try again in \(max(1, Int((seconds / 60).rounded(.up)))) min."
         }
-        return messages[error.code] ?? error.message
+        return messages[error.code] ?? nearbyMessages[error.code] ?? galleryMessages[error.code] ?? error.message
     }
 
     func report(_ error: Error) {
+        if AIConsentGate.isConsentRequired(error) { onAIConsentRequired?() }
         if let message = Self.message(for: error) { notice = message }
     }
 
@@ -192,17 +239,61 @@ final class CommonGroundModel: ObservableObject {
     /// One line for a failed build, from the last build state.
     var buildFailureMessage: String? {
         guard buildFailed else { return nil }
+        if owner?.build.errorCode == "links_unread" {
+            let several = (owner?.build.unreadLinks?.count ?? 0) > 1
+            return "Kordi couldn't read your \(several ? "links" : "link"), so there's nothing to build from."
+        }
         return owner?.build.errorCode.flatMap { Self.messages[$0] } ?? "Could not build your card."
     }
 
     // MARK: Card
 
-    func build(_ request: CommonGroundBuildRequest) async {
+    func build(_ request: CommonGroundBuildRequest, checkEvery interval: Duration = buildCheckInterval) async {
         var request = request
-        request.profileId = activeProfileID
-        if let view = await run("build", { try await $0.buildCommonGroundCard(token: $1, request: request) }) {
-            apply(view)
+        let profileId = activeProfileID
+        request.profileId = profileId
+        busy = "build"
+        notice = nil
+        defer { if busy == "build" { busy = nil } }
+        do {
+            apply(try await call { try await $0.buildCommonGroundCard(token: $1, request: request) })
+        } catch {
+            // No answer is not "never started": a slow server may have started the build, and a
+            // build already running (from an earlier attempt) is followed rather than reported.
+            let unknown = Self.isUnknownOutcome(error)
+            let running = (error as? CloudAPIError)?.code == "common_ground_build_in_progress"
+            if unknown || running, await followStartedBuild(profileId: profileId, every: interval) { return }
+            if unknown {
+                notice = Self.buildNotStarted
+            } else {
+                report(error)
+            }
         }
+    }
+
+    /// True for a failure that says nothing about whether the server did the work: no answer,
+    /// or a server error other than Grounding being unavailable.
+    static func isUnknownOutcome(_ error: Error) -> Bool {
+        if CloudTransportErrorPolicy.isCancellation(error) { return false }
+        if let error = error as? CloudAPIError {
+            return error.statusCode == 0 || error.statusCode == 408
+                || (error.statusCode >= 500 && error.code != "common_ground_unavailable")
+        }
+        return error is URLError || (error as NSError).domain == NSURLErrorDomain
+    }
+
+    /// Looks at the card a few times; true once it shows the build running, which then polls as usual.
+    private func followStartedBuild(profileId: String?, every interval: Duration) async -> Bool {
+        for check in 0..<Self.buildStartChecks {
+            if check > 0 { try? await Task.sleep(for: interval) }
+            guard !Task.isCancelled, activeProfileID == profileId else { return false }
+            if let view = try? await call({ try await $0.commonGroundCard(token: $1, profileId: profileId) }),
+               view.build.status == "building" {
+                apply(view)
+                return true
+            }
+        }
+        return false
     }
 
     func refreshCard() async {
@@ -263,6 +354,14 @@ final class CommonGroundModel: ObservableObject {
         let profileId = activeProfileID
         guard let saved = await run("sharing", {
             try await $0.setCommonGroundSharing(token: $1, sharing: sharing, profileId: profileId)
+        }) else { return }
+        apply(saved)
+    }
+
+    func setAutoRebuild(_ autoRebuild: Bool) async {
+        let profileId = activeProfileID
+        guard let saved = await run("autoRebuild", {
+            try await $0.setCommonGroundAutoRebuild(token: $1, autoRebuild: autoRebuild, profileId: profileId)
         }) else { return }
         apply(saved)
     }
@@ -330,6 +429,7 @@ final class CommonGroundModel: ObservableObject {
     func refreshRoom(_ code: String) async -> Bool {
         do {
             let room = try await call { try await $0.commonGroundRoom(token: $1, code: code) }
+            guard !Task.isCancelled else { return false }
             if rooms[code] != room { withAnimation(.snappy) { rooms[code] = room } }
             return true
         } catch let error as CloudAPIError where error.code == "common_ground_room_not_found" {
@@ -345,6 +445,7 @@ final class CommonGroundModel: ObservableObject {
         withAnimation(.snappy) { roomList?.removeAll { $0.code == code } }
         rooms[code] = nil
         results[code] = nil
+        gallery.lists[code] = nil
     }
 
     @discardableResult
@@ -352,7 +453,9 @@ final class CommonGroundModel: ObservableObject {
         do {
             if !quiet { busy = "find" }
             defer { if busy == "find" { busy = nil } }
-            results[code] = try await call { try await $0.commonGroundResults(token: $1, code: code) }
+            let next = try await call { try await $0.commonGroundResults(token: $1, code: code) }
+            guard !Task.isCancelled else { return false }
+            results[code] = next
             return true
         } catch {
             if !quiet { report(error) }
@@ -360,13 +463,26 @@ final class CommonGroundModel: ObservableObject {
         }
     }
 
-    /// Polls results while the server is still matching; a closed room's
+    /// Polls results while rows are still to come; a closed room's
     /// results are stored, so they are never polled.
     func waitForResults(_ code: String, every interval: Duration = matchPollInterval) async {
-        while results[code]?.isMatching == true, !isClosed(code), !Task.isCancelled {
+        while results[code]?.awaitsRows == true, !isClosed(code), !Task.isCancelled {
             try? await Task.sleep(for: interval)
             guard !Task.isCancelled else { return }
             await loadResults(code, quiet: true)
+        }
+    }
+
+    /// A completed match can change when someone joins or changes their
+    /// shared card. Refresh membership and cached results while visible: on
+    /// each room or match hint, and on `resultsPollInterval` (or `interval`)
+    /// in case one is missed. The server reuses completed matches whose
+    /// inputs have not changed. A closed room is refreshed once.
+    func followRoomResults(_ code: String, every interval: Duration? = nil) async {
+        await follow(.results(code), every: { interval ?? resultsPollInterval(code) }) {
+            guard await refreshRoom(code), !Task.isCancelled else { return false }
+            await loadResults(code, quiet: true)
+            return !Task.isCancelled && !isClosed(code)
         }
     }
 
@@ -377,8 +493,7 @@ final class CommonGroundModel: ObservableObject {
         var group = created.group
         group.joined = true
         if group.topic == nil { group.topic = topic }
-        results[code]?.groups.removeAll { $0.groupSpaceId == group.groupSpaceId }
-        results[code]?.groups.append(group)
+        rememberJoinedGroup(group, code: code, memberCount: group.memberCount)
         return created
     }
 
@@ -390,10 +505,19 @@ final class CommonGroundModel: ObservableObject {
             groupSpaceId: joined.groupSpaceId, conversationId: joined.conversationId,
             name: joined.name ?? "", memberCount: 0, joined: true
         )
-        results[code]?.invitations.removeAll { $0.invitationRef == invitationRef }
-        results[code]?.groups.removeAll { $0.groupSpaceId == group.groupSpaceId }
-        results[code]?.groups.append(group)
-        rooms[code]?.invitations.removeAll { $0.invitationRef == invitationRef }
+        rememberJoinedGroup(group, code: code)
         return joined
+    }
+
+    private func rememberJoinedGroup(_ group: CommonGroundGroup, code: String, memberCount: Int? = nil) {
+        if let index = results[code]?.groups.firstIndex(where: { $0.groupSpaceId == group.groupSpaceId }) {
+            results[code]?.groups[index].joined = true
+            if let topic = group.topic { results[code]?.groups[index].topic = topic }
+            if let memberCount { results[code]?.groups[index].memberCount = memberCount }
+        } else {
+            results[code]?.groups.append(group)
+        }
+        results[code]?.invitations.removeAll { $0.groupSpaceId == group.groupSpaceId }
+        rooms[code]?.invitations.removeAll { $0.groupSpaceId == group.groupSpaceId }
     }
 }

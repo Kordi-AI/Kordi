@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "status": "verified",
+  "targetTriple": "aarch64-apple-darwin",
+  "bunVersion": "1.4.4",
+  "workerSourceSha256": "83c444ee82d0b7b7d3f3b5658f69d0e45daf6c01d5699797a618b5bbe3cae142",
+  "sourcePinsSha256": "6f9994f7f4f18f26a419f625ec561af8e992db7d61de397569e625e5c5b28d9a",
+  "binarySha256": {
+    "baselineWorker": "5672fe2f1cdf0f58039a15e120f27f32a4f4395523bdeb0787a55d30d7cc9d7a",
+    "modifiedWorker": "f2dfaac8d9882c46caaaefb3e4cfb1a90b97d9c3b40a7f9bf4b29d588c738ff4",
+    "modifiedBun": "e82e722fbb304fd3a192cf82993e8680e971dcd810ed57742e62d17db47a8d66"
+  },
+  "checks": {
+    "baseline": {
+      "ready": true,
+      "workerProtocol": true,
+      "expectedJscMarker": true
+    },
+    "modified": {
+      "ready": true,
+      "workerProtocol": true,
+      "expectedJscMarker": true
+    },
+    "tinycc": {
+      "modifiedLibraryExecuted": true,
+      "compiledCExecuted": true
+    }
+  },
+  "scope": "Local source-rebuild and replacement demonstration. Modified probe binaries are test artifacts, not release binaries."
+}

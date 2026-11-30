@@ -11,8 +11,19 @@ pub enum RunError {
     ContextUnavailable(&'static str),
     #[error("Cloud agent run was not found for the requested transition")]
     NotFound,
+    /// The owner stopped the requester from using their agents
+    /// (docs/contact-permissions.md). Answered like any unavailable agent.
+    #[error("The agent is not available to this requester")]
+    AgentUnavailable,
     #[error("Cloud agent run persistence failed: {0}")]
     Persistence(#[from] sqlx_core::Error),
+    /// The owner or requester declined AI models (`crate::ai_consent`).
+    #[error("The agent's owner hasn't turned on AI models.")]
+    AiConsentRequired,
+    /// The run's conversation is a closed group
+    /// (docs/development/group-closed-state.md).
+    #[error("This group was closed.")]
+    GroupClosed,
 }
 
 pub type RunResult<T> = Result<T, RunError>;
@@ -24,7 +35,10 @@ impl RunError {
         match self {
             Self::Persistence(error) => error,
             Self::NotFound => sqlx_core::Error::Protocol(self.to_string()),
-            Self::ContextUnavailable(_) => sqlx_core::Error::Protocol(self.to_string()),
+            Self::ContextUnavailable(_)
+            | Self::AgentUnavailable
+            | Self::AiConsentRequired
+            | Self::GroupClosed => sqlx_core::Error::Protocol(self.to_string()),
         }
     }
 }
@@ -42,6 +56,15 @@ pub(crate) fn error_response(
         })),
     )
         .into_response()
+}
+
+/// The 403 for an agent the requester may not use.
+pub(crate) fn agent_unavailable() -> Response {
+    error_response(
+        crate::contact_permissions::AGENT_REFUSAL_CODE,
+        crate::contact_permissions::AGENT_REFUSAL_MESSAGE,
+        StatusCode::FORBIDDEN,
+    )
 }
 
 pub(crate) fn runner_unauthorized() -> Response {
@@ -63,10 +86,17 @@ pub(crate) fn run_error_response(
             message,
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
+        RunError::AgentUnavailable => agent_unavailable(),
         RunError::NotFound => error_response(
             "agent_run_not_found",
             "Cloud agent run was not found for this runner.",
             StatusCode::NOT_FOUND,
+        ),
+        RunError::AiConsentRequired => crate::ai_consent::required_response(),
+        RunError::GroupClosed => error_response(
+            crate::chat_sync::store::GROUP_CLOSED_CODE,
+            "This group was closed.",
+            StatusCode::CONFLICT,
         ),
         RunError::Persistence(source) => {
             eprintln!("[cloud_agent_runtime] {context}: {source}");

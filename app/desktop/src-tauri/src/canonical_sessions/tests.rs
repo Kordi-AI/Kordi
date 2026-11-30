@@ -57,6 +57,7 @@ fn seed_identity_with_source(
     .expect("seed identity")
 }
 
+mod agent_reply_slot;
 mod desktop_sync;
 mod desktop_sync_blank_sessions;
 mod desktop_sync_failure;
@@ -67,6 +68,7 @@ mod group_reasoning;
 mod group_titles;
 mod identity_sessions;
 mod message_lifecycle;
+mod personal_agent_metadata;
 mod profile_adoption;
 mod profile_lifecycle;
 mod replay_idempotence;

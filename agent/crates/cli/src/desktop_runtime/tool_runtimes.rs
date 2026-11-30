@@ -9,6 +9,11 @@ impl DesktopRuntimeSession {
         self.setup.tool_ctx.reach_out = runtime;
     }
 
+    /// Plan and vote cards for a run that may open them in its conversation.
+    pub fn set_plan_card_runtime(&mut self, runtime: Option<kordi_tools::PlanCardRuntime>) {
+        self.setup.tool_ctx.plan_card = runtime;
+    }
+
     pub fn set_scheduled_tasks_cloud_runtime(&mut self, api_base: String, token: String) {
         self.set_scheduled_tasks_cloud_runtime_for_session(
             api_base,
@@ -28,6 +33,12 @@ impl DesktopRuntimeSession {
                 api_base, token, session_id,
             ),
         );
+    }
+
+    /// Attach a scheduled task runtime built by the host, for example one that
+    /// resolves its access token per request.
+    pub fn set_scheduled_tasks_runtime(&mut self, runtime: kordi_tools::ScheduleTaskRuntime) {
+        self.setup.tool_ctx.schedule_task = Some(runtime);
     }
 
     pub fn set_session_observation_runtime(

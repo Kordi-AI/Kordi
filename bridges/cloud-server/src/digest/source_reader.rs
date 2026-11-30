@@ -30,6 +30,8 @@ const SOURCE_FROM: &str = " FROM cloud_chat_messages m
  LEFT JOIN cloud_default_agent_profiles profile ON profile.owner_account_id=m.sender_account_id
  LEFT JOIN cloud_agent_fallback_runs source_run ON source_run.response_message_id=m.message_id::text AND source_run.owner_account_id=m.sender_account_id
  WHERE m.deleted_at IS NULL
+ AND NOT cloud_accounts_blocked_either_way($1, m.sender_account_id)
+ AND sender.ai_consent_status<>'declined'
  AND NOT EXISTS (SELECT 1 FROM cloud_chat_message_visibility v WHERE v.account_id=$1 AND v.message_id=m.message_id)
  AND NOT EXISTS (SELECT 1 FROM cloud_account_session_visibility v WHERE v.account_id=$1 AND v.session_id=COALESCE(c.legacy_session_id,c.conversation_id::text) AND (v.hidden_at IS NOT NULL OR v.deleted_at IS NOT NULL))";
 
@@ -159,10 +161,10 @@ async fn fetch_rows(
         request = request.bind(ids);
     }
     let mut rows = request.fetch_all(pool).await?;
-    // PiP's messages are group coordination, not anyone's commitments; its
-    // plans reach the digest as calendar events. Reading them would also
-    // rerun every member's digest each time a vote refreshes PiP's card.
-    // System's notices are the same kind of coordination.
+    // The System agent's messages are group coordination, not anyone's
+    // commitments; its plans reach the digest as calendar events. Reading them
+    // would also rerun every member's digest each time a vote refreshes its
+    // card. System's notices are the same kind of coordination.
     rows.retain(|row| !crate::system_account::is_service_account(&row.4));
     Ok(rows)
 }

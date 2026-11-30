@@ -10,6 +10,7 @@
       "prerequisites": ["node", "pnpm"],
       "paths": [
         "app/desktop/**",
+        "app/web/**",
         "shared/blob-emoji/**",
         "shared/noto-emoji/**",
         "shared/digest/**",
@@ -32,6 +33,7 @@
       "prerequisites": ["node", "pnpm", "playwright-chromium"],
       "paths": [
         "app/desktop/src/**",
+        "app/web/**",
         "app/desktop/tests/visual/**",
         "app/desktop/public/**",
         "app/desktop/index.html",
@@ -57,6 +59,7 @@
       "prerequisites": ["node", "pnpm", "playwright-chromium"],
       "paths": [
         "app/desktop/src/**",
+        "app/web/**",
         "app/desktop/tests/production/**",
         "app/desktop/tests/visual/**",
         "app/desktop/index.html",
@@ -75,7 +78,7 @@
       "always": false,
       "serial": false,
       "timeoutMinutes": 30,
-      "outputs": ["production entrypoint checks", "transcript trajectory checks", "Chromium and WebKit transcript history checks"]
+      "outputs": ["production entrypoint checks", "transcript trajectory checks", "Chromium and WebKit transcript history checks", "browser app authentication, chat and responsive shell"]
     },
     {
       "id": "server",
@@ -86,11 +89,15 @@
       "prerequisites": ["cargo", "bun"],
       "paths": [
         "agent/**",
+        "simulations/**",
+        "deploy/simulator/**",
+        "deploy/render/Dockerfile*",
         "app/server/**",
         "bridges/cli/**",
         "bridges/cloud-agent-runner/**",
         "bridges/cloud-server/**",
         "bridges/cloud-temporal-bridge/**",
+        "bridges/system-agent-eval/**",
         "bridges/Cargo.toml",
         "shared/rust/**",
         "shared/omp-runtime/**",
@@ -108,6 +115,8 @@
       "outputs": [
         "rustfmt",
         "clippy",
+        "pinned Docker Rust toolchain guard",
+        "human simulator dual-channel tests",
         "session tests",
         "provider tests",
         "tools tests",
@@ -128,7 +137,9 @@
       "paths": [
         "bridges/cloud-server/**",
         "bridges/cloud-agent-runner/**",
+        "bridges/system-agent-eval/**",
         "agent/crates/tools/**",
+        "agent/crates/human-simulator/**",
         "shared/blob-emoji/**",
         "shared/chat-sync/**",
         "shared/agent-targeting/**",
@@ -143,7 +154,7 @@
       "always": false,
       "serial": false,
       "timeoutMinutes": 45,
-      "outputs": ["database upgrade matrix", "cloud agent runtime e2e", "chat sync e2e"]
+      "outputs": ["database upgrade matrix", "cloud agent runtime e2e", "chat sync e2e", "isolated simulator recovery and provisioning tests"]
     },
     {
       "id": "desktop",

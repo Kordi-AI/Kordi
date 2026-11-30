@@ -6,26 +6,6 @@ enum MessageAuthor: String, Codable, Hashable {
     case agent
 }
 
-enum MessageDeliveryState: String, Codable, Hashable {
-    case sending
-    case sent
-    case delivered
-    case read
-    case failed
-    case cancelled
-
-    var label: String {
-        switch self {
-        case .sending: "Sending"
-        case .sent: "Sent"
-        case .delivered: "Delivered"
-        case .read: "Seen"
-        case .failed: "Failed to send"
-        case .cancelled: "Canceled"
-        }
-    }
-}
-
 struct AgentExecutionStep: Identifiable, Codable, Hashable {
     enum State: String, Codable, Hashable {
         case pending
@@ -130,7 +110,8 @@ struct BackgroundAgentSession: Identifiable, Codable, Hashable {
                   seen.insert(session.sessionId).inserted else { return nil }
             return session
         }
-        .prefix(4)
+        // A long group folds into one summary line, as on the Mac.
+        .prefix(12)
         .map { $0 }
     }
 
@@ -392,9 +373,23 @@ struct ChatAttachment: Identifiable, Codable, Hashable {
         VideoAttachmentPolicy.isMP4(name: name, mimeType: mimeType)
     }
 
+    /// Any video the chat can play in its own viewer, including received
+    /// QuickTime files. Uploads stay MP4 only.
+    var isPlayableVideo: Bool {
+        VideoAttachmentPolicy.isPlayable(name: name, mimeType: mimeType)
+    }
+
 }
 
 enum VideoAttachmentPolicy {
+    nonisolated static func isPlayable(name: String, mimeType: String?) -> Bool {
+        if isMP4(name: name, mimeType: mimeType) { return true }
+        let normalizedMIMEType = mimeType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if normalizedMIMEType.hasPrefix("video/") { return true }
+        let isGenericType = normalizedMIMEType.isEmpty || normalizedMIMEType == "application/octet-stream"
+        return isGenericType && ["mov", "m4v", "mp4"].contains(URL(fileURLWithPath: name).pathExtension.lowercased())
+    }
+
     nonisolated static func isMP4(name: String, mimeType: String?) -> Bool {
         let normalizedMIMEType = mimeType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return normalizedMIMEType == "video/mp4"
@@ -547,38 +542,53 @@ struct MessageThread: Identifiable, Equatable {
     }
 }
 
-struct MessageThreadProjection: Equatable {
-    let mainMessages: [ChatMessage]
-    let threadsByRootID: [String: MessageThread]
-    /// Main-conversation messages that quote or answer each message, oldest first.
-    let quoteReplyIDsBySourceID: [String: [String]]
+/// Resolves message references within one conversation, including IDs written by older desktop clients.
+struct MessageReferenceIndex: Equatable {
+    let messagesByID: [String: ChatMessage]
     private let primaryIDByAlias: [String: String]
 
-    private static func resolveMessageID(_ reference: String, aliases: [String: String]) -> String {
-        if let id = aliases[reference] { return id }
-        // Desktop presentation keys are not new threads. Reconcile only a
-        // known cloud message in this conversation, never an arbitrary suffix.
-        if reference.hasPrefix("collaboration-message:"),
-           let suffix = reference.split(separator: ":").last,
-           UUID(uuidString: String(suffix)) != nil,
-           let id = aliases[String(suffix)] { return id }
-        return reference
-    }
-
     init(messages: [ChatMessage]) {
-        var rootsByID: [String: ChatMessage] = [:]
-        for message in messages {
-            rootsByID[message.id] = message
-        }
+        var messagesByID: [String: ChatMessage] = [:]
+        for message in messages { messagesByID[message.id] = message }
+        self.messagesByID = messagesByID
         var aliases: [String: String] = [:]
         for message in messages {
-            for alias in [message.clientMessageId, message.reactionTargetMessageId].compactMap({ $0 })
-                where rootsByID[alias] == nil {
+            for alias in [message.clientMessageId, message.reactionTargetMessageId].compactMap({ $0?.nonEmpty })
+                where messagesByID[alias] == nil {
                 aliases[alias] = message.id
             }
         }
         for message in messages { aliases[message.id] = message.id }
         primaryIDByAlias = aliases
+    }
+
+    func resolve(_ reference: String) -> String {
+        let reference = reference.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = primaryIDByAlias[reference] { return id }
+        // Only this legacy presentation namespace may wrap a known ID. Never
+        // match arbitrary suffixes or names, or borrow a different sender's avatar.
+        if reference.hasPrefix("collaboration-message:"),
+           let suffix = reference.split(separator: ":", omittingEmptySubsequences: false).last,
+           let id = primaryIDByAlias[String(suffix)] { return id }
+        return reference
+    }
+
+    func message(for reference: String) -> ChatMessage? {
+        messagesByID[resolve(reference)]
+    }
+}
+
+struct MessageThreadProjection: Equatable {
+    let mainMessages: [ChatMessage]
+    let threadsByRootID: [String: MessageThread]
+    /// Main-conversation messages that quote or answer each message, oldest first.
+    let quoteReplyIDsBySourceID: [String: [String]]
+    let messageReferences: MessageReferenceIndex
+
+    init(messages: [ChatMessage]) {
+        let references = MessageReferenceIndex(messages: messages)
+        messageReferences = references
+        let rootsByID = references.messagesByID
         var rootIDByThreadMessageID: [String: String] = [:]
         var resolvingMessageIDs = Set<String>()
 
@@ -587,9 +597,9 @@ struct MessageThreadProjection: Equatable {
             guard resolvingMessageIDs.insert(message.id).inserted else { return nil }
             defer { resolvingMessageIDs.remove(message.id) }
             let explicitRootID = message.messageAction?.kind == "thread"
-                ? message.messageAction?.source.sourceMessageId.nonEmpty.map { Self.resolveMessageID($0, aliases: aliases) }
+                ? message.messageAction?.source.sourceMessageId.nonEmpty.map { references.resolve($0) }
                 : nil
-            let inheritedRootID = message.replyToMessageId.map { Self.resolveMessageID($0, aliases: aliases) }.flatMap { parentID in
+            let inheritedRootID = message.replyToMessageId.map { references.resolve($0) }.flatMap { parentID in
                 rootIDByThreadMessageID[parentID]
                     ?? rootsByID[parentID].flatMap { resolveRootID(for: $0) }
             }
@@ -607,7 +617,7 @@ struct MessageThreadProjection: Equatable {
                   appendingMessageIDs.insert(message.id).inserted else { return }
             defer { appendingMessageIDs.remove(message.id) }
             guard let rootID = resolveRootID(for: message) else { return }
-            if let parentID = message.replyToMessageId.map({ Self.resolveMessageID($0, aliases: aliases) }),
+            if let parentID = message.replyToMessageId.map({ references.resolve($0) }),
                let parent = rootsByID[parentID],
                resolveRootID(for: parent) == rootID {
                 appendThreadMessage(parent)
@@ -624,7 +634,7 @@ struct MessageThreadProjection: Equatable {
         let mainMessages = messages.filter { rootIDByThreadMessageID[$0.id] == nil }
         self.mainMessages = mainMessages
         quoteReplyIDsBySourceID = mainMessages.reduce(into: [:]) { result, message in
-            guard let sourceID = message.quotedReplyMessageId.map({ Self.resolveMessageID($0, aliases: aliases) }),
+            guard let sourceID = message.quotedReplyMessageId.map({ references.resolve($0) }),
                   sourceID != message.id,
                   rootsByID[sourceID] != nil else { return }
             result[sourceID, default: []].append(message.id)
@@ -632,18 +642,18 @@ struct MessageThreadProjection: Equatable {
     }
 
     func quoteReplyIDs(sourceID: String) -> [String] {
-        quoteReplyIDsBySourceID[Self.resolveMessageID(sourceID, aliases: primaryIDByAlias)] ?? []
+        quoteReplyIDsBySourceID[messageReferences.resolve(sourceID)] ?? []
     }
 
     func thread(rootID: String) -> MessageThread? {
-        let rootID = Self.resolveMessageID(rootID, aliases: primaryIDByAlias)
+        let rootID = messageReferences.resolve(rootID)
         if let thread = threadsByRootID[rootID] { return thread }
         guard let root = mainMessages.first(where: { $0.id == rootID }) else { return nil }
         return MessageThread(root: root, replies: [])
     }
 
     func replyCount(rootID: String) -> Int {
-        threadsByRootID[Self.resolveMessageID(rootID, aliases: primaryIDByAlias)]?.replies.count ?? 0
+        threadsByRootID[messageReferences.resolve(rootID)]?.replies.count ?? 0
     }
 
     static func rootSource(for message: ChatMessage, sessionID: String) -> MessageActionSource {
@@ -878,8 +888,9 @@ struct MessageMention: Codable, Hashable {
         lengthUtf16 = nsRange.length
         displayText = String(text[range])
         sourceHostId = nil
-        nodeId = target.kind == .all ? target.id : target.accountId
-        humanId = target.kind == .all ? nil : target.accountId
+        // The Facilitator's mention names no person, so no one's agent is asked.
+        nodeId = target.isFacilitator ? nil : target.kind == .all ? target.id : target.accountId
+        humanId = target.kind == .all || target.isFacilitator ? nil : target.accountId
         agentId = target.agentId
         displayLabel = target.displayName
     }
@@ -953,6 +964,8 @@ struct ComposerMentionTarget: Identifiable, Hashable {
     let agentId: String?
     let ownerName: String?
     let avatarSource: String?
+
+    var isFacilitator: Bool { id == KordiSystemAgentIdentity.mentionTargetId }
 
     var mentionText: String {
         if kind == .all { return "@all" }
@@ -1104,6 +1117,9 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     static let groupTitleUpdateMessageKind = "group-title-update"
     static let channelTitleUpdateMessageKind = "channel-title-update"
     static let channelCreatedMessageKind = "channel-created"
+    /// A System notice that describes a group event, such as "Ava created
+    /// the group"; shown as a centered timeline line, not a bubble.
+    static let groupEventNoticeMessageKind = "system-notice-group-event"
     private static let agentModelChangePrefix = "Switched model to "
     private static let agentRuntimeRouteNoticePrefix = "Model: "
     private static let agentRuntimeRouteNoticeSeparator = " · Thinking effort: "
@@ -1149,6 +1165,9 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     let conversationSequence: Int64?
     // Local outbox position; an empty anchor means the conversation start.
     var localTimelineAnchorID: String?
+    /// The place an agent reply takes in the timeline: the sequence of the
+    /// waiting row it replaced. Read state keeps using `conversationSequence`.
+    var timelineSequence: Int64?
     let author: MessageAuthor
     let authorName: String
     let senderOwnerName: String?
@@ -1169,12 +1188,16 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     var messageKind: String?
     var voiceMessage: VoiceMessage?
     var planCard: PlanCard? = nil
+    var facilitatorCard: FacilitatorCard? = nil
+    var groupJoinRequest: GroupJoinRequestCard? = nil
     var agentExecution: AgentExecutionSnapshot?
     /// How an agent reply that keeps its partial text ended early.
     var agentReplyEnding: AgentReplyEnding? = nil
     // Derived from pending requests, never from transport delivery receipts.
     var agentQueuePosition: Int? = nil
     var backgroundAgentSessions: [BackgroundAgentSession]
+    /// Connector events an agent message is based on (#2091).
+    var sources: [MessageSource]
     var mentions: [MessageMention]
     var reactions: [MessageReaction]
     var attachmentReactions: [String: [MessageReaction]]
@@ -1191,6 +1214,10 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         messageKind == Self.groupMemberJoinMessageKind
     }
 
+    var isGroupEventNotice: Bool {
+        messageKind == Self.groupEventNoticeMessageKind
+    }
+
     var isTitleUpdateNotice: Bool {
         messageKind == Self.groupTitleUpdateMessageKind
             || messageKind == Self.channelTitleUpdateMessageKind
@@ -1200,6 +1227,7 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     var isSystemNotice: Bool {
         messageKind == "session_pin_activity" || isAgentModelChangeNotice
             || isGroupMemberJoinNotice
+            || isGroupEventNotice
             || isTitleUpdateNotice
             || callActivity != nil
     }
@@ -1222,8 +1250,8 @@ struct ChatMessage: Identifiable, Codable, Hashable {
     }
 
     static func timelinePrecedes(_ left: ChatMessage, _ right: ChatMessage) -> Bool {
-        let leftSequence = left.conversationSequence.flatMap { $0 > 0 ? $0 : nil }
-        let rightSequence = right.conversationSequence.flatMap { $0 > 0 ? $0 : nil }
+        let leftSequence = (left.timelineSequence ?? left.conversationSequence).flatMap { $0 > 0 ? $0 : nil }
+        let rightSequence = (right.timelineSequence ?? right.conversationSequence).flatMap { $0 > 0 ? $0 : nil }
         if let leftSequence, let rightSequence,
            leftSequence != rightSequence {
             return leftSequence < rightSequence
@@ -1239,6 +1267,7 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         conversationId: String,
         conversationSequence: Int64? = nil,
         localTimelineAnchorID: String? = nil,
+        timelineSequence: Int64? = nil,
         author: MessageAuthor,
         authorName: String,
         senderOwnerName: String? = nil,
@@ -1260,9 +1289,12 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         messageKind: String? = nil,
         voiceMessage: VoiceMessage? = nil,
         planCard: PlanCard? = nil,
+        facilitatorCard: FacilitatorCard? = nil,
+        groupJoinRequest: GroupJoinRequestCard? = nil,
         agentExecution: AgentExecutionSnapshot? = nil,
         agentReplyEnding: AgentReplyEnding? = nil,
         backgroundAgentSessions: [BackgroundAgentSession] = [],
+        sources: [MessageSource] = [],
         reactions: [MessageReaction] = [],
         attachmentReactions: [String: [MessageReaction]] = [:]
     ) {
@@ -1271,6 +1303,7 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         self.conversationId = conversationId
         self.conversationSequence = conversationSequence
         self.localTimelineAnchorID = localTimelineAnchorID
+        self.timelineSequence = timelineSequence
         self.author = author
         self.authorName = authorName
         self.senderOwnerName = senderOwnerName
@@ -1291,9 +1324,12 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         self.messageKind = messageKind
         self.voiceMessage = voiceMessage
         self.planCard = planCard
+        self.facilitatorCard = facilitatorCard
+        self.groupJoinRequest = groupJoinRequest
         self.agentExecution = agentExecution
         self.agentReplyEnding = agentReplyEnding
         self.backgroundAgentSessions = backgroundAgentSessions
+        self.sources = sources
         self.mentions = mentions
         self.reactions = reactions
         self.attachmentReactions = attachmentReactions
@@ -1356,12 +1392,12 @@ struct ChatMessage: Identifiable, Codable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, clientMessageId, conversationId, conversationSequence, author, authorName, senderOwnerName, text, createdAt, editedAt, cloudMessageVersion, deliveryState, errorMessage
-        case localTimelineAnchorID
+        case localTimelineAnchorID, timelineSequence
         case requestMessageId, readByCount, readByAccountIds, attachments, replyToMessageId, reactionTargetMessageId, messageAction
         case messageKind, voiceMessage
         case agentExecution
         case agentReplyEnding
-        case backgroundAgentSessions
+        case backgroundAgentSessions, sources
         case mentions
         case reactions, attachmentReactions
     }
@@ -1373,6 +1409,7 @@ struct ChatMessage: Identifiable, Codable, Hashable {
         conversationId = try container.decode(String.self, forKey: .conversationId)
         conversationSequence = try container.decodeIfPresent(Int64.self, forKey: .conversationSequence)
         localTimelineAnchorID = try container.decodeIfPresent(String.self, forKey: .localTimelineAnchorID)
+        timelineSequence = try container.decodeIfPresent(Int64.self, forKey: .timelineSequence)
         author = try container.decode(MessageAuthor.self, forKey: .author)
         authorName = try container.decode(String.self, forKey: .authorName)
         senderOwnerName = try container.decodeIfPresent(String.self, forKey: .senderOwnerName)
@@ -1404,6 +1441,7 @@ struct ChatMessage: Identifiable, Codable, Hashable {
             [BackgroundAgentSession].self,
             forKey: .backgroundAgentSessions
         ) ?? []
+        sources = (try? container.decodeIfPresent(MessageSourceList.self, forKey: .sources))?.values ?? []
         mentions = try container.decodeIfPresent([MessageMention].self, forKey: .mentions) ?? []
         reactions = try container.decodeIfPresent([MessageReaction].self, forKey: .reactions) ?? []
         attachmentReactions = try container.decodeIfPresent([String: [MessageReaction]].self, forKey: .attachmentReactions) ?? [:]
@@ -1459,7 +1497,7 @@ enum PinHistoryTimeline {
             guard event.kind == "pinned" || event.kind == "unpinned", let date = event.timestamp else { return nil }
             return ChatMessage(id: "pin-history:\(event.id)", conversationId: conversationID,
                 author: .person, authorName: "", text: label(event), createdAt: date,
-                deliveryState: .delivered, errorMessage: nil, requestMessageId: nil, messageKind: "session_pin_activity")
+                deliveryState: .sent, errorMessage: nil, requestMessageId: nil, messageKind: "session_pin_activity")
         }
         var result: [ChatMessage] = []
         var index = 0

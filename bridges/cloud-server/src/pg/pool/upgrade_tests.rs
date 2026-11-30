@@ -7,16 +7,32 @@ use uuid::Uuid;
 mod account_email_tests;
 mod account_handle_tests;
 mod agent_avatar_tests;
+mod apple_token_tests;
 mod common_ground_daily_tests;
+mod common_ground_gallery_tests;
+mod common_ground_group_invitation_tests;
+mod common_ground_join_request_tests;
+mod common_ground_nearby_tests;
+mod common_ground_rematch_tests;
 mod common_ground_sources_tests;
 mod common_ground_tests;
 mod connectors_tests;
+mod contact_permission_tests;
+mod deleted_account_credential_tests;
 mod document_share_tests;
 mod email_verification_tests;
+mod identity_email_tests;
 mod memory_tests;
+mod organization_claim_tests;
+mod organization_tests;
+mod personal_agent_tests;
 mod pin_stack_tests;
 mod proactive_tests;
+mod profile_mode_tests;
 mod projection_tests;
+mod read_outbox_tests;
+mod resource_pool_tests;
+mod safety_tests;
 mod signup_email_tests;
 mod title_tests;
 
@@ -93,7 +109,7 @@ async fn latest_version(pool: &PgPool) {
 }
 
 async fn historical_runs(pool: &PgPool) -> Vec<(String, Value)> {
-    query_as("SELECT run_id,to_jsonb(r)-ARRAY['execution_backend','execution_agent_id','legacy_duplicate','parent_run_id','subsession_id','subsession_write_scope','turn_identity','omp_input_json','cancel_requested_at','run_trigger','connector_tools_json','connector_tools_delivered_at','connector_audience','document_comment_id','desktop_preferred_until'] FROM cloud_agent_fallback_runs r ORDER BY run_id")
+    query_as("SELECT run_id,to_jsonb(r)-ARRAY['execution_backend','execution_agent_id','legacy_duplicate','parent_run_id','subsession_id','subsession_write_scope','turn_identity','omp_input_json','cancel_requested_at','run_trigger','connector_tools_json','connector_tools_delivered_at','connector_audience','document_comment_id','desktop_preferred_until','organization_id','cloud_lease_attempts','lease_head_start_seconds'] FROM cloud_agent_fallback_runs r ORDER BY run_id")
         .fetch_all(pool).await.unwrap()
 }
 

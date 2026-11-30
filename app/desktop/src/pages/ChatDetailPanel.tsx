@@ -1,10 +1,15 @@
-import { memo, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { formatSessionIdSubtitle } from '@/app/viewModels/helpers';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
+import { formatPresenceLine } from '@/kordi-app/contactPresenceLine';
+import { usePresenceNow } from '@/kordi-app/contacts/usePresenceNow';
+import type { CloudAccount } from '@/features/cloud/authClient';
+import { useCloudPresence } from '@/features/cloud/useCloudPresence';
 import type { Conversation, DesktopChatTurnSnapshot, DetailTab, SessionArtifact } from '@/kordi-app/types';
 import { ArtifactInspector } from '@/pages/ArtifactInspector';
+import { setArtifactLayout, useArtifactLayout } from '@/pages/artifactLayoutPreference';
 import { ChatMemoryTab } from '@/pages/ChatMemoryTab';
 import { TaskActivityDashboardPanel } from '@/pages/TaskActivityDashboardPanel';
 import { useScheduledTasks } from '@/features/cloud/useScheduledTasks';
@@ -14,6 +19,10 @@ import { conversationIsGroupChat } from '@/pages/chatsPage.model';
 import { displayCanonicalParticipants } from '@/features/canonical/readModel/participantPresentation';
 import { ChatDocumentEntries } from '@/features/documents/ChatDocumentEntries';
 import { withChatDocumentArtifacts } from '@/features/documents/chatDocuments';
+import { documentTitleFor } from '@/features/documents/documentTitles';
+
+// The card grid and its thumbnails load in their own chunk when the card layout first shows.
+const ArtifactCardGrid = lazy(() => import('@/pages/ArtifactCardGrid').then((module) => ({ default: module.ArtifactCardGrid })));
 
 type ActiveConversation = Conversation;
 
@@ -134,7 +143,39 @@ type ChatDetailPanelProps = {
   onOpenOutreachThread?: (conversationId: string) => void;
   /** Replaces the Info tab of a direct person chat; receives today's Info and the profile popover opener. */
   renderPersonInfo?: (legacy: ReactNode, openProfile: ChatSenderProfileOpener | null) => ReactNode;
+  /** Signed-in Cloud account whose presence store gives people in the Info list a presence line. */
+  cloudAccount?: CloudAccount | null;
 };
+
+/** Cloud account id of a person in the Info list, for the presence store. */
+function canonicalParticipantAccountId(participant: NonNullable<ActiveConversation['canonicalParticipants']>[number]) {
+  return participant.humanId?.trim() || participant.sourceIdentityId?.trim() || participant.id.replace(/^human:/, '').trim();
+}
+
+/** "online" in the accent, other presence lines muted, as in Contacts rows. */
+function ParticipantPresenceLine({ line }: { line: string | null }) {
+  if (!line) return null;
+  return (
+    <span className={line === 'online' ? 'block truncate text-[11px] app-contacts-presence-online' : 'block truncate text-[11px] text-slate-500'}>
+      {line}
+    </span>
+  );
+}
+
+type PresenceLineLookup = (participant: NonNullable<ActiveConversation['canonicalParticipants']>[number]) => string | null;
+
+/** Presence for the Info list; mounted only with the Info tab, so other tabs skip the store and clock. */
+function ParticipantPresenceScope({ cloudAccount, children }: {
+  cloudAccount: CloudAccount | null;
+  children: (presenceLineFor: PresenceLineLookup) => ReactNode;
+}) {
+  const presence = useCloudPresence(cloudAccount);
+  const now = usePresenceNow();
+  return <>{children((participant) => {
+    const record = presence.presenceForAccount(canonicalParticipantAccountId(participant));
+    return record ? formatPresenceLine(record.status, record.lastSeenAt, now) : null;
+  })}</>;
+}
 
 function countLabel(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
@@ -164,6 +205,7 @@ function ChatDetailPanelView({
   onOpenArtifact,
   onNavigateToResponse,
   renderPersonInfo,
+  cloudAccount = null,
 }: ChatDetailPanelProps) {
   const activeSessionSubtitle = formatSessionIdSubtitle(activeConv.subtitle);
   const activeSessionId = activeConv.canonicalSessionId ?? activeConv.id;
@@ -182,6 +224,11 @@ function ChatDetailPanelView({
   });
   // Markdown and HTML sent in the chat are documents of the chat, listed with what agents produced.
   const listedArtifacts = useMemo(() => withChatDocumentArtifacts(artifacts, activeConv.messages), [artifacts, activeConv.messages]);
+  const artifactLayout = useArtifactLayout();
+  // The search belongs to one chat; another chat starts with the full list.
+  const [artifactSearch, setArtifactSearch] = useState<{ conversationId: string; text: string }>({ conversationId: activeConv.id, text: '' });
+  const artifactQuery = artifactSearch.conversationId === activeConv.id ? artifactSearch.text : '';
+  const shownArtifacts = useMemo(() => filterArtifacts(listedArtifacts, artifactQuery), [artifactQuery, listedArtifacts]);
   const scheduledTasks = useScheduledTasks({ enabled: true });
   const openSenderProfile = useContext(ChatSenderProfileContext);
 
@@ -211,6 +258,7 @@ function ChatDetailPanelView({
 
         <section className="app-detail-section">
           <div className="app-detail-kicker">Participants</div>
+          <ParticipantPresenceScope cloudAccount={cloudAccount}>{(presenceLineFor) => (
           <div className="app-inspector-list">
             {displayParticipants.length ? displayParticipants.map((participant) => {
               const isAgent = participant.kind === 'agent';
@@ -238,7 +286,7 @@ function ChatDetailPanelView({
                       <button
                         type="button"
                         data-info-participant-profile="true"
-                        className="shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--app-sidebar-accent)]"
+                        className="shrink-0 rounded-full"
                         aria-label={`Open ${displayName} profile`}
                         onClick={(event) => {
                           event.preventDefault();
@@ -251,7 +299,7 @@ function ChatDetailPanelView({
                     ) : avatar}
                     <span className="min-w-0">
                       <span className="block truncate text-[13px] text-[color:var(--utility-foreground)]">{displayName}</span>
-                      {ownerLabel ? <span className="block truncate text-[11px] text-slate-500">Owner: {ownerLabel}</span> : participant.presenceDetail ? <span className="block truncate text-[11px] text-slate-500">{participant.presenceDetail}</span> : null}
+                      {ownerLabel ? <span className="block truncate text-[11px] text-slate-500">Owner: {ownerLabel}</span> : participant.presenceDetail ? <span className="block truncate text-[11px] text-slate-500">{participant.presenceDetail}</span> : isAgent || isSelfHuman ? null : <ParticipantPresenceLine line={presenceLineFor(participant)} />}
                     </span>
                   </span>
                 </div>
@@ -271,8 +319,6 @@ function ChatDetailPanelView({
                       imageUrl={participantProfileImageUrl(activeConv, participant)}
                       name={displayName}
                       className="h-7 w-7 border border-white/10"
-                      presenceStatus="online"
-                      presenceLabel="Status: online"
                     />
                     <span className="truncate text-[13px] text-[color:var(--utility-foreground)]">{displayName}</span>
                   </span>
@@ -280,6 +326,7 @@ function ChatDetailPanelView({
               );
             })}
           </div>
+          )}</ParticipantPresenceScope>
         </section>
 
         {!activeConversationUsesCollaboration && activeSessionProject ? (
@@ -340,18 +387,43 @@ function ChatDetailPanelView({
   if (activeDetailTab === 'artifacts') {
     return (
       <div className="app-detail-sheet flex h-full min-h-0 flex-col overflow-hidden">
-        <ChatDocumentEntries conversationId={activeConv.id} messages={activeConv.messages} artifacts={listedArtifacts} />
-        <div className="min-h-0 flex-1">
-          <ArtifactInspector
-            isNativeShell={isNativeShell}
-            artifacts={listedArtifacts}
-            activeArtifactId={activeArtifactId}
-            onSelectArtifact={onSelectArtifact}
-            previewBaseRoot={artifactPreviewBaseRoot}
-            participants={activeConv.canonicalParticipants}
-            emptyMessage={activeConversationUsesCollaboration ? 'No generated code or docs in this chat yet.' : 'No generated code or docs in this session yet.'}
-          />
-        </div>
+        <ChatDocumentEntries
+          conversationId={activeConv.id}
+          messages={activeConv.messages}
+          artifacts={listedArtifacts}
+          query={artifactQuery}
+          onQueryChange={(text) => setArtifactSearch({ conversationId: activeConv.id, text })}
+          layout={artifactLayout}
+          onLayoutChange={setArtifactLayout}
+        >
+          {shownArtifacts.length === 0 ? (
+            <div data-artifact-search-empty="" className="px-1 py-6 text-center text-[13px] leading-5 text-[color:var(--utility-muted-text)]">No matches</div>
+          ) : artifactLayout === 'cards' ? (
+            <div className="h-full min-h-0 overflow-y-auto overflow-x-hidden">
+              <Suspense fallback={null}>
+                <ArtifactCardGrid
+                  isNativeShell={isNativeShell}
+                  artifacts={shownArtifacts}
+                  activeArtifactId={activeArtifactId}
+                  onSelectArtifact={onSelectArtifact}
+                  previewBaseRoot={artifactPreviewBaseRoot}
+                  participants={activeConv.canonicalParticipants}
+                />
+              </Suspense>
+            </div>
+          ) : (
+            <ArtifactInspector
+              isNativeShell={isNativeShell}
+              artifacts={shownArtifacts}
+              activeArtifactId={activeArtifactId}
+              onSelectArtifact={onSelectArtifact}
+              previewBaseRoot={artifactPreviewBaseRoot}
+              participants={activeConv.canonicalParticipants}
+              // The entries above show the empty state, like the Memory tab.
+              emptyMessage={null}
+            />
+          )}
+        </ChatDocumentEntries>
       </div>
     );
   }
@@ -377,6 +449,16 @@ function ChatDetailPanelView({
   );
 }
 
+/** Artifacts whose title, file name, or folder contains every word of the search. */
+function filterArtifacts(artifacts: SessionArtifact[], query: string) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return artifacts;
+  return artifacts.filter((artifact) => {
+    const haystack = [artifact.name, artifact.path, documentTitleFor(artifact.attachmentId) ?? ''].join(' ').toLowerCase();
+    return words.every((word) => haystack.includes(word));
+  });
+}
+
 function chatDetailPanelPropsEqual(previous: ChatDetailPanelProps, next: ChatDetailPanelProps) {
   return previous.isNativeShell === next.isNativeShell
     && previous.activeDetailTab === next.activeDetailTab
@@ -396,7 +478,8 @@ function chatDetailPanelPropsEqual(previous: ChatDetailPanelProps, next: ChatDet
     && previous.artifacts === next.artifacts
     && previous.activeArtifactId === next.activeArtifactId
     && previous.onOpenArtifact === next.onOpenArtifact
-    && previous.onNavigateToResponse === next.onNavigateToResponse;
+    && previous.onNavigateToResponse === next.onNavigateToResponse
+    && previous.cloudAccount?.accountId === next.cloudAccount?.accountId;
 }
 
 export const ChatDetailPanel = memo(ChatDetailPanelView, chatDetailPanelPropsEqual);

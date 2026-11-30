@@ -12,7 +12,7 @@ import {
 } from 'react';
 import { TranscriptWindowRows } from './TranscriptItemContent';
 import { createTranscriptContentMeasure } from './transcriptContentMeasure';
-import { useTranscriptVirtualizerOptions, useMeasureTranscriptRows } from './useTranscriptVirtualizer';
+import { scrollTranscriptToIndex, scrollTranscriptToTail, useTranscriptVirtualizerOptions, useMeasureTranscriptRows } from './useTranscriptVirtualizer';
 import { TRANSCRIPT_FOLLOW_TAIL_EVENT } from './transcriptNavigation';
 import { useTranscriptTailAlignment } from './useTranscriptTailAlignment';
 
@@ -33,7 +33,7 @@ import {
 import { TranscriptNavigationControls } from './TranscriptLatestButton';
 import { useTranscriptSelectionViewportProps } from './transcriptSelection';
 import {
-  clearTranscriptDisclosureConstraint,
+  clearTranscriptDisclosureConstraint, rebaseTranscriptDisclosureAnchor,
   constrainTranscriptDisclosureBody,
   forcedTranscriptDisclosureDirection,
   transcriptDisclosureBody,
@@ -140,7 +140,7 @@ export function VirtualTranscript<Item>({
     if (node) node.style.height = `${totalSize}px`;
   }, [totalSize, virtualizer]);
 
-  const { cancelTailLiftAnimation, cancelTailAlignment, handleUserWheel, scheduleTailAlignment } = useTranscriptTailAlignment({
+  const { cancelTailLiftAnimation, cancelTailAlignment, handleUserWheel, leaveTail, scheduleTailAlignment } = useTranscriptTailAlignment({
     internalScrollRef, viewportWasAtTailRef, tailAlignmentActiveRef, tailAlignmentTargetRef,
     tailLiftRowsRef, sizeContainerRef, virtualizer, gap, setIsAtTail, onTailChange, animateTailResize: animateTailResize && !stableDisclosureActive,
     hasItems: items.length > 0, suspendTailResize: stableDisclosureActive || passiveViewport.preserving,
@@ -244,8 +244,8 @@ export function VirtualTranscript<Item>({
     if (alignedSessionRef.current?.sessionKey !== sessionKey) return;
     scrollOrigin.scroll(virtualizer);
     const element = event.currentTarget;
-    const distanceFromTail = transcriptLayoutMaxScrollTop(element) - element.scrollTop;
-    const isAtTail = distanceFromTail <= Math.max(4, gap);
+    rebaseTranscriptDisclosureAnchor(stableDisclosureAnchorRef.current, element.scrollTop);
+    const isAtTail = transcriptLayoutMaxScrollTop(element) - element.scrollTop <= Math.max(4, gap);
     const matchesAlignmentTarget = tailAlignmentActiveRef.current
       && tailAlignmentTargetRef.current !== null
       && Math.abs(element.scrollTop - tailAlignmentTargetRef.current) <= 1;
@@ -255,12 +255,12 @@ export function VirtualTranscript<Item>({
     } else if (!matchesAlignmentTarget) {
       viewportWasAtTailRef.current = false;
       setIsAtTail(false);
-      cancelTailAlignment();
+      leaveTail();
     }
     onScroll?.(event);
     if (isAtTail || tailAlignmentActiveRef.current || !shouldPrefetchTranscriptHistory(element.scrollTop, element.clientHeight)) return;
     void requestOlder(`scroll:${sessionKey}:${items.length}:${oldestItemKey}`);
-  }, [cancelTailAlignment, gap, items.length, oldestItemKey, onScroll, requestOlder, scrollOrigin, sessionKey, virtualizer]);
+  }, [gap, items.length, leaveTail, oldestItemKey, onScroll, requestOlder, scrollOrigin, sessionKey, virtualizer]);
 
   const handleWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
     handleUserWheel(event);
@@ -324,7 +324,7 @@ export function VirtualTranscript<Item>({
 
         if (anchor.opening && body) {
           const available = direction === 'up' ? anchor.availableAbove : anchor.availableBelow;
-          if (fullGrowth > available) {
+          if (fullGrowth > available && body.dataset.transcriptDisclosureScroll !== 'conversation') {
             const nonBodyGrowth = Math.max(0, heightDelta - bodyHeight);
             const maxBodyHeight = Math.max(
               TRANSCRIPT_DISCLOSURE_MIN_BODY_HEIGHT,
@@ -430,7 +430,7 @@ export function VirtualTranscript<Item>({
       const tailIsMounted = virtualizer.getVirtualItems().some(item => item.index === items.length - 1);
       if (items.length > 0 && (!tailIsMounted
         || (revealFromIndex === undefined && !hasActiveTranscriptRowLift(tailLiftRowsRef.current)))) {
-        virtualizer.scrollToIndex(items.length - 1, { align: 'end' });
+        scrollTranscriptToTail(virtualizer, internalScrollRef.current, items.length - 1, aligned?.sessionKey !== sessionKey);
       }
       scheduleTailAlignment(revealFromIndex);
     }
@@ -449,7 +449,7 @@ export function VirtualTranscript<Item>({
     passiveViewport.release();
     viewportWasAtTailRef.current = true;
     setIsAtTail(true);
-    if (items.length > 0) virtualizer.scrollToIndex(items.length - 1, { align: 'end' });
+    if (items.length > 0) scrollTranscriptToTail(virtualizer, null, items.length - 1, false);
     scheduleTailAlignment();
   }, [passiveViewport, items.length, scheduleTailAlignment, scrollOrigin, virtualizer]);
 
@@ -476,7 +476,7 @@ export function VirtualTranscript<Item>({
   const scrollToNavigationIndex = useCallback((index: number) => {
     scrollOrigin.settle();
     passiveViewport.release();
-    virtualizer.scrollToIndex(index, { align: 'center' });
+    scrollTranscriptToIndex(virtualizer, index);
   }, [passiveViewport, scrollOrigin, virtualizer]);
   const {
     navigationTargetIndex,

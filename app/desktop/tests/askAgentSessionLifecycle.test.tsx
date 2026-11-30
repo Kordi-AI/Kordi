@@ -210,8 +210,9 @@ test('side Agent sends stay optimistic while materializing the target runtime', 
     sharedSendBlock,
     /if \(materializeTarget\) resolvedMaterializedState = await materializeTarget\(\);[\s\S]*appendOptimisticOutboundMessage/,
   );
-  assert.match(materializer, /await fetchDesktopChatState\(sessionId\)/);
-  assert.match(materializer, /materializedState\.activeSessionId !== sessionId[\s\S]*materializedState\.activeSession\.id !== sessionId/);
+  assert.match(materializer, /= fetchDesktopChatState,[\s\S]*await readState\(sessionId\)/);
+  // Another session's state is never used as the target's (see localAgentSessionTarget.test.ts).
+  assert.match(materializer, /state\.activeSessionId === sessionId && state\.activeSession\.id === sessionId/);
   const materializerStart = chatMessages.indexOf('const materializeLocalChatTarget = useCallback');
   const materializerBlock = chatMessages.slice(materializerStart, chatMessages.indexOf('const sendQueuedLocalMessage', materializerStart));
   assert.match(materializerBlock, /mergeBackgroundDesktopChatState\(current, materializedState\)/);
@@ -262,8 +263,8 @@ test('new local sessions expose centered progress and coalesce duplicate first s
   assert.ok(delayGuardIndex >= 0 && delayGuardIndex < noProviderShortcutIndex);
   assert.ok(draftDetectionIndex >= 0 && draftDetectionIndex < mentionResolutionIndex);
   assert.match(activeSendBlock, /resolvePreferredAgentMentionTarget\([\s\S]*isTransientDraftConversation/);
-  assert.match(mentionTargetSource, /return cachedRemoteTarget \?\? localTarget \?\? \(skip \? null : resolveMentionedCollaborationAgentTargetWithSharedCloudAgentRefresh/);
-  assert.ok(activeSendBlock.indexOf('setIsDesktopChatSending(true);', noProviderShortcutIndex) < activeSendBlock.indexOf('await openOrCreateCanonicalSession({', noProviderShortcutIndex));
+  assert.match(mentionTargetSource, /return leadingAgentMentionTarget\(cachedRemoteTarget, localTarget\) \?\? \(skip \? null : resolveMentionedCollaborationAgentTargetWithSharedCloudAgentRefresh/);
+  assert.ok(activeSendBlock.indexOf('setIsDesktopChatSending(true);', noProviderShortcutIndex) < activeSendBlock.indexOf('await openOrCreateCanonicalSession(withSessionOrganization({', noProviderShortcutIndex));
   assert.ok(activeSendBlock.indexOf('appendOptimisticLocalDraftMessage(current') < activeSendBlock.indexOf('const resolvedSessionId = await ensureLocalSessionId()'));
   assert.doesNotMatch(activeSendBlock, /await publishCloudAgentRuntimeRouteChange\(\{/);
 });

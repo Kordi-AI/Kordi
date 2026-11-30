@@ -1,5 +1,6 @@
 //! What a card build reads: the sources the owner turned on, redacted, in
-//! the order the model sees them.
+//! the order the model sees them, and the profile's focus line
+//! ([`focus_item`]), which the build adds last.
 
 use chrono::{Duration, Utc};
 use serde::Deserialize;
@@ -23,6 +24,8 @@ const MAX_AGENT_TEXT_CHARS: usize = 2000;
 /// Total agent file text one request may carry, before redaction.
 const MAX_AGENT_TOTAL_CHARS: usize = 60_000;
 const AGENTS_SOURCE: &str = "Agents on this Mac";
+/// The source of text the owner wrote themselves.
+const OWN_WORDS_SOURCE: &str = "Your words";
 /// Connector events from about the last six months.
 const CONNECTOR_DAYS: i64 = 183;
 
@@ -41,8 +44,8 @@ pub(in crate::common_ground) struct BuildRequest {
     /// Titles and dates the app read on the device after the person allowed
     /// access (calendar events, reminders).
     device: Vec<DeviceGroup>,
-    /// Links and text separated by `;` or new lines. Links are kept as given;
-    /// the server does not fetch pages.
+    /// Links and text separated by `;` or new lines. Public pages are read
+    /// when the build starts (`links`); the link stays the reference.
     links: String,
     notes: String,
     /// Agent instruction and memory files the app read on the Mac.
@@ -89,14 +92,22 @@ pub(in crate::common_ground) struct DeviceItem {
     date: Option<String>,
 }
 
-fn day(value: Option<&str>) -> Option<String> {
-    let value = value?.get(..10)?;
+/// Preserve instants so clients can display the source's local day. Date-only input
+/// remains a calendar date; it must never be assigned an invented timezone.
+fn evidence_date(value: Option<&str>) -> Option<String> {
+    let value = value?;
+    if let Ok(at) = chrono::DateTime::parse_from_rfc3339(value) {
+        return Some(at.with_timezone(&Utc).to_rfc3339());
+    }
+    if value.len() != 10 {
+        return None;
+    }
     chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
         .ok()
-        .map(|d| d.to_string())
+        .map(|day| day.to_string())
 }
 
-fn item(
+pub(in crate::common_ground) fn item(
     source: &str,
     title: &str,
     date: Option<String>,
@@ -127,6 +138,21 @@ pub(super) fn link_url(entry: &str) -> Option<String> {
     looks_like_host.then(|| format!("https://{entry}"))
 }
 
+/// The link box's entries, in order. The same link given twice is one source.
+fn link_entries(links: &str) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::new();
+    links
+        .split([';', '\n'])
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .filter(|entry| {
+            let key = link_url(entry).unwrap_or_else(|| entry.to_string());
+            seen.insert(key.trim_end_matches('/').to_string())
+        })
+        .take(MAX_LINKS)
+        .collect()
+}
+
 /// The text fields of a connector event summary, in order.
 fn summary_strings(value: &Value, out: &mut Vec<String>) {
     match value {
@@ -144,7 +170,8 @@ fn summary_title(summary: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-fn provider_label(provider: &str) -> &str {
+/// The source label of a connector provider's evidence.
+pub(in crate::common_ground) fn provider_label(provider: &str) -> &str {
     match provider {
         "gmail" => "Gmail",
         "google_calendar" => "Google Calendar",
@@ -152,6 +179,48 @@ fn provider_label(provider: &str) -> &str {
         "slack" => "Slack",
         other => other,
     }
+}
+
+/// One of the account's memories as evidence.
+pub(in crate::common_ground) fn memory_item(text: &str, updated_at: &str) -> Gathered {
+    let title: String = text.chars().take(80).collect();
+    item(
+        "Memory",
+        &title,
+        evidence_date(Some(updated_at)),
+        None,
+        text,
+    )
+}
+
+/// The profile's focus line as the owner's own words, so a profile with a
+/// focus has evidence even when no source is on. `None` without a focus.
+pub(in crate::common_ground) fn focus_item(focus: Option<&str>) -> Option<Gathered> {
+    let focus = focus.map(str::trim).filter(|focus| !focus.is_empty())?;
+    let today = Utc::now().to_rfc3339();
+    Some(item(
+        OWN_WORDS_SOURCE,
+        "Profile focus",
+        Some(today),
+        None,
+        focus,
+    ))
+}
+
+/// One connector event as evidence.
+pub(in crate::common_ground) fn event_item(
+    event: &crate::connectors::digest_input::ConnectorEventSummary,
+) -> Gathered {
+    let mut strings = Vec::new();
+    summary_strings(&event.summary, &mut strings);
+    let title = summary_title(&event.summary).unwrap_or_else(|| event.kind.clone());
+    item(
+        provider_label(&event.provider),
+        &title,
+        evidence_date(Some(&event.occurred_at)),
+        None,
+        &strings.join(" · "),
+    )
 }
 
 /// What the build of `target` reads, in the order the model sees it.
@@ -176,14 +245,7 @@ pub(in crate::common_ground) async fn gather(
             Vec::new()
         };
         for memory in &own {
-            let title: String = memory.text.chars().take(80).collect();
-            evidence.push(item(
-                "Memory",
-                &title,
-                day(Some(&memory.updated_at)),
-                None,
-                &memory.text,
-            ));
+            evidence.push(memory_item(&memory.text, &memory.updated_at));
         }
         if !own.is_empty() {
             used.push("Memory".to_string());
@@ -197,20 +259,11 @@ pub(in crate::common_ground) async fn gather(
                 .await?;
         let mut providers = Vec::new();
         for event in events {
-            let mut strings = Vec::new();
-            summary_strings(&event.summary, &mut strings);
-            let title = summary_title(&event.summary).unwrap_or_else(|| event.kind.clone());
-            let source = provider_label(&event.provider).to_string();
-            evidence.push(item(
-                &source,
-                &title,
-                day(Some(&event.occurred_at)),
-                None,
-                &strings.join(" · "),
-            ));
-            if !providers.contains(&source) {
-                providers.push(source);
+            let gathered = event_item(&event);
+            if !providers.contains(&gathered.source) {
+                providers.push(gathered.source.clone());
             }
+            evidence.push(gathered);
         }
         used.extend(providers);
     }
@@ -228,7 +281,7 @@ pub(in crate::common_ground) async fn gather(
                 evidence.push(item(
                     &source,
                     &title,
-                    day(entry.date.as_deref()),
+                    evidence_date(entry.date.as_deref()),
                     None,
                     &title,
                 ));
@@ -257,17 +310,15 @@ pub(in crate::common_ground) async fn gather(
     if agent_files > 0 {
         used.push("Agents".to_string());
     }
-    let today = Utc::now().date_naive().to_string();
-    let entries: Vec<&str> = request
-        .links
-        .split([';', '\n'])
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .take(MAX_LINKS)
-        .collect();
+    let today = Utc::now().to_rfc3339();
+    let entries = link_entries(&request.links);
     for entry in &entries {
         let url = link_url(entry);
-        let source = if url.is_some() { "Link" } else { "Your words" };
+        let source = if url.is_some() {
+            "Link"
+        } else {
+            OWN_WORDS_SOURCE
+        };
         // The link itself is the reference; its text is what the model reads.
         let mut gathered = item(source, entry, Some(today.clone()), url.clone(), entry);
         if let Some(url) = url {
@@ -303,6 +354,33 @@ pub(in crate::common_ground) fn request_for_tests(notes: &str, links: &str) -> B
 }
 
 #[cfg(test)]
+pub(in crate::common_ground) fn link_entries_for_tests(request: &BuildRequest) -> Vec<&str> {
+    link_entries(&request.links)
+}
+
+#[cfg(test)]
 pub(in crate::common_ground) fn link_url_for_tests(entry: &str) -> Option<String> {
     link_url(entry)
+}
+
+#[cfg(test)]
+mod date_tests {
+    use super::evidence_date;
+
+    #[test]
+    fn evidence_dates_preserve_instants_and_date_only_sources() {
+        assert_eq!(
+            evidence_date(Some("2026-11-02T01:30:00Z")).as_deref(),
+            Some("2026-11-02T01:30:00+00:00")
+        );
+        assert_eq!(
+            evidence_date(Some("2026-11-01T17:30:00-08:00")).as_deref(),
+            Some("2026-11-02T01:30:00+00:00")
+        );
+        assert_eq!(
+            evidence_date(Some("2026-11-01")).as_deref(),
+            Some("2026-11-01")
+        );
+        assert_eq!(evidence_date(Some("2026-11-01invalid")), None);
+    }
 }

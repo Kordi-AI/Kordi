@@ -83,6 +83,11 @@ export function catalogAuthKind(policy: ProviderLoginPolicy): 'api-key' | 'oauth
   return policy.acceptsApiKeyMethod ? 'api-key' : 'native';
 }
 
+/** Preserve provider directions while referring to the app that receives the callback. */
+export function loginInstructions(text: string | undefined): string | null {
+  return text?.replace(/\bOMP\b/g, 'Kordi') ?? null;
+}
+
 /** Returns the login policy for an OMP provider, or `undefined` when OMP does not know the ID. */
 export function providerLoginPolicy(id: string): ProviderLoginPolicy | undefined {
   const projected = projectLoginPolicy(id);
@@ -121,7 +126,7 @@ function projectLoginPolicy(id: string): ProviderLoginPolicy | undefined {
     case 'api-key':
       return {
         ...base,
-        instructions: login.instructions ?? null,
+        instructions: loginInstructions(login.instructions),
         prompt: login.prompt ?? null,
         placeholder: login.placeholder ?? null,
         authUrl: login.authUrl ?? null,
@@ -130,14 +135,14 @@ function projectLoginPolicy(id: string): ProviderLoginPolicy | undefined {
     case 'oauth-code':
       return {
         ...base,
-        instructions: login.instructions ?? null,
+        instructions: loginInstructions(login.instructions),
         pasteKey: login.pasteKey !== undefined,
         manualOnly: login.callback.manualOnly,
         callbackPort: login.callback.port ?? null,
         callbackPath: login.callback.manualOnly ? null : login.callback.path || null,
       };
     case 'device-code':
-      return { ...base, instructions: login.instructions ?? null };
+      return { ...base, instructions: loginInstructions(login.instructions) };
     case 'custom':
       return { ...base, hook: login.hook };
     default:

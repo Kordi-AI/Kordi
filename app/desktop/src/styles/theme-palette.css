@@ -34,6 +34,7 @@ body[data-kordi-chat-theme='sand'],
 
 :where(body, .kordi-app, .app-chat-theme-preview) {
   --app-palette-accent: var(--app-palette-accent-dark);
+  --app-copy-selection-strength: 30%;
   --app-palette-ink: oklch(92% calc(0.016 * var(--app-palette-chroma)) var(--app-palette-hue));
   --app-palette-muted: oklch(73% calc(0.023 * var(--app-palette-chroma)) var(--app-palette-hue));
   --app-palette-meta: oklch(71% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue));
@@ -46,8 +47,10 @@ body[data-kordi-chat-theme='sand'],
   --app-palette-control: oklch(34% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.50);
   --app-palette-hover: oklch(38% calc(0.03 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.66);
   --app-palette-selected: oklch(35% calc(0.041 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.86);
-  --app-palette-border: oklch(85% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.16);
-  --app-palette-divider: oklch(85% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.10);
+  /* Tinted themes sit lines on tinted, translucent surfaces, so they need more
+   * alpha than Classic's neutral planes to read as clearly. Classic restores its own below. */
+  --app-palette-border: oklch(85% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.18);
+  --app-palette-divider: oklch(85% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.12);
   --app-palette-highlight: oklch(97% calc(0.008 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.09);
   --app-palette-shadow: 0 10px 28px oklch(12% calc(0.02 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.24);
   --app-palette-popup-shadow: 0 12px 32px oklch(10% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.40);
@@ -60,6 +63,7 @@ body[data-kordi-chat-theme='sand'],
   .app-compact-model-menu-light, .app-composer-mention-menu-light,
   .kordi-app.theme-light .app-chat-theme-preview) {
   --app-palette-accent: var(--app-palette-accent-light);
+  --app-copy-selection-strength: 18%;
   --app-palette-ink: oklch(26% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue));
   --app-palette-muted: oklch(46% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue));
   --app-palette-meta: oklch(49% calc(0.018 * var(--app-palette-chroma)) var(--app-palette-hue));
@@ -70,10 +74,10 @@ body[data-kordi-chat-theme='sand'],
   --app-palette-composer-glass: oklch(98% calc(0.012 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.65);
   --app-palette-popup-glass: oklch(97% calc(0.015 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.94);
   --app-palette-control: oklch(93% calc(0.019 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.56);
-  --app-palette-hover: oklch(89% calc(0.027 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.62);
-  --app-palette-selected: oklch(89% calc(0.035 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.84);
-  --app-palette-border: oklch(36% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.15);
-  --app-palette-divider: oklch(36% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.10);
+  --app-palette-hover: oklch(88% calc(0.03 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.70);
+  --app-palette-selected: oklch(87% calc(0.04 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.88);
+  --app-palette-border: oklch(36% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.22);
+  --app-palette-divider: oklch(36% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.16);
   --app-palette-highlight: oklch(99% calc(0.004 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.70);
   --app-palette-shadow: 0 10px 28px oklch(28% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.075);
   --app-palette-popup-shadow: 0 12px 32px oklch(28% calc(0.025 * var(--app-palette-chroma)) var(--app-palette-hue) / 0.16);
@@ -90,6 +94,8 @@ body[data-kordi-chat-theme='classic'] :where(.kordi-app),
   --app-palette-control: rgba(255, 255, 255, 0.05);
   --app-palette-hover: rgba(255, 255, 255, 0.065);
   --app-palette-selected: rgba(255, 255, 255, 0.08);
+  --app-palette-border: oklch(85% 0 0 / 0.16);
+  --app-palette-divider: oklch(85% 0 0 / 0.10);
 }
 
 body[data-kordi-chat-theme='classic'].theme-light,
@@ -101,6 +107,8 @@ body[data-kordi-chat-theme='classic'] :where(.kordi-app.theme-light, .app-transi
   --app-palette-control: rgba(0, 0, 0, 0.035);
   --app-palette-hover: rgba(0, 0, 0, 0.045);
   --app-palette-selected: rgba(0, 0, 0, 0.06);
+  --app-palette-border: oklch(36% 0 0 / 0.15);
+  --app-palette-divider: oklch(36% 0 0 / 0.10);
 }
 
 body,
@@ -153,19 +161,21 @@ body[data-kordi-chat-theme] .kordi-app:is(.theme-light, .theme-dark),
   --app-nav-rail-active-hover-bg: var(--app-palette-hover);
   --app-nav-rail-active-pressed-bg: var(--app-palette-selected);
   --app-nav-rail-active-text: var(--app-palette-accent);
-  --app-nav-rail-focus-ring: var(--app-palette-accent);
+  --app-nav-rail-focus-ring: var(--app-focus-border);
   --app-nav-rail-glass-bg: var(--app-palette-title-glass);
   --app-nav-rail-glass-fallback: var(--app-palette-title-glass);
   --app-nav-rail-glass-border: var(--app-palette-border);
   --app-nav-rail-glass-highlight: var(--app-palette-highlight);
   --app-nav-rail-avatar-ring: var(--app-palette-border);
   --app-nav-rail-unread-ring: var(--app-palette-surface);
+  --app-nav-rail-badge-bg: var(--app-palette-ink);
+  --app-nav-rail-badge-text: var(--app-palette-surface);
   --app-quiet-control-text: var(--app-palette-muted);
   --app-quiet-control-hover-text: var(--app-palette-ink);
   --app-quiet-control-hover-bg: var(--app-palette-hover);
   --app-quiet-control-selected-bg: var(--app-palette-selected);
   --app-quiet-control-pressed-bg: var(--app-palette-selected);
-  --app-quiet-control-focus-ring: var(--app-palette-accent);
+  --app-quiet-control-focus-ring: var(--app-focus-border);
   --app-button-primary-bg: var(--app-palette-accent);
   --app-button-primary-text: var(--app-palette-accent-ink);
   --app-button-primary-hover: color-mix(in oklab, var(--app-palette-accent) 90%, var(--app-palette-ink));
@@ -183,7 +193,7 @@ body[data-kordi-chat-theme] .kordi-app:is(.theme-light, .theme-dark),
   --app-transient-muted-text: var(--app-palette-muted);
   --app-transient-subtle-text: var(--app-palette-meta);
   --app-transient-icon-bg: var(--app-palette-control);
-  --app-transient-focus-ring: var(--app-palette-accent);
+  --app-transient-focus-ring: var(--app-focus-border);
   --app-transient-shadow: var(--app-palette-popup-shadow);
   --app-chat-accent: var(--app-palette-accent);
   --app-chat-accent-text: var(--app-palette-accent-ink);
@@ -221,7 +231,8 @@ body[data-kordi-chat-theme] .kordi-app:is(.theme-light, .theme-dark),
   --app-mode-tab-active-text: var(--app-palette-accent-ink);
   --app-badge-primary-bg: var(--app-palette-accent);
   --app-badge-primary-text: var(--app-palette-accent-ink);
-  --app-copy-selection-bg: color-mix(in oklab, var(--app-palette-accent) 32%, transparent);
+  /* A soft tint: 18% of the accent on light surfaces, 30% on dark ones. */
+  --app-copy-selection-bg: color-mix(in oklab, var(--app-palette-accent) var(--app-copy-selection-strength, 30%), transparent);
   --app-copy-selection-surface-bg: color-mix(in oklab, var(--app-palette-accent) 18%, transparent);
   --app-copy-selection-text: var(--app-palette-ink);
 }
@@ -295,11 +306,6 @@ body[data-kordi-chat-theme='classic'] .kordi-app .app-page-header.app-chat-pane-
   -webkit-backdrop-filter: blur(24px) saturate(1.12);
   box-shadow: var(--app-palette-shadow), inset 0 1px 0 var(--app-palette-highlight);
 }
-.kordi-app:is(.theme-light, .theme-dark) .app-composer-shell:focus-within {
-  border-color: var(--app-palette-accent);
-  outline: 2px solid var(--app-palette-accent);
-  outline-offset: 2px;
-}
 .kordi-app:is(.theme-light, .theme-dark) .app-composer-send { box-shadow: none; }
 .kordi-app:is(.theme-light, .theme-dark) .app-input-shell:not(.app-flat-input) {
   color: var(--utility-foreground) !important;
@@ -311,9 +317,8 @@ body[data-kordi-chat-theme='classic'] .kordi-app .app-page-header.app-chat-pane-
   background: var(--app-main-raised-bg);
 }
 .kordi-app:is(.theme-light, .theme-dark) .app-input-shell:not(.app-flat-input):focus-within {
-  border-color: var(--app-palette-accent);
-  outline: 2px solid var(--app-palette-accent);
-  outline-offset: 2px;
+  border-color: color-mix(in oklab, var(--app-palette-border) 62%, var(--utility-muted-text));
+  outline: none;
 }
 .kordi-app:is(.theme-light, .theme-dark) .app-input-shell input,
 .kordi-app:is(.theme-light, .theme-dark) .app-input-shell textarea,

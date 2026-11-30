@@ -1,10 +1,11 @@
 import { MainContentSwitch } from '@/app/MainContentSwitch';
 import { buildChatsPageProps } from '@/app/mainContentShellBuilders';
 import { openLocalAgentChatFromArgs, usesDefaultLocalAgentSession } from '@/app/openLocalAgentChat';
+import { requestParticipantSpaceExpansion } from '@/features/chat/participantSpaceNavigation';
 import { collaborationAgentForChatStart } from '@/features/chat/chatCreateFlows';
 import { isCollaborationSelfContactId } from '@/features/collaboration/legacyBridgeCompatibility';
 import { CLOUD_HOST_SENTINEL } from '@/features/cloud/useCloudContacts';
-import { cloudDirectPersonSessionId } from '@/features/collaboration/conversationIds';
+import { cloudCollaborationConversationId, cloudDirectPersonSessionId } from '@/features/collaboration/conversationIds';
 import type { Contact } from '@/kordi-app/types';
 import { renameDesktopAgent, setDesktopSkillLibraryEnabled, type DesktopChatMessageRoute } from '@/lib/desktop';
 
@@ -91,13 +92,13 @@ export function assembleMainContentSlot(args: MainContentShellArgs) {
         },
         onOpenAgentSettings: () => args.setActiveNav('agents'),
         groupSpaces: args.participantSpaces,
-        onOpenGroup: (space) => {
-          const sessionId = space.sessions[0]?.id;
-          if (!sessionId) return;
+        onOpenGroup: (space, sessionId) => {
+          if (!space.sessions.some((session) => session.id === sessionId)) return;
           args.setActiveNav('chats');
+          requestParticipantSpaceExpansion(space.id);
           void args.handleSelectChatSession(sessionId);
         },
-        onMessageContact: (contact) => {
+        onMessageContact: (contact, options) => {
           if (isCollaborationSelfContactId(contact.id) || contact.classType === 'my-agents') {
             void openLocalAgentChat();
             return;
@@ -120,6 +121,11 @@ export function assembleMainContentSlot(args: MainContentShellArgs) {
               contact.owner,
               contactTargetsAgent ? contact.sourceRuntime : 'person',
             );
+            // Message from a Grounding Gallery item opens the chat with "About …" in its composer,
+            // unless something unsent is already there.
+            if (options?.draft && !contactTargetsAgent) {
+              args.setChatComposerTextForSession(cloudCollaborationConversationId(contact.sourceParticipantId, 'person'), options.draft, { onlyIfEmpty: true });
+            }
             return;
           }
 

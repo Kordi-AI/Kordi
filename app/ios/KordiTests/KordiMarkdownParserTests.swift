@@ -474,7 +474,7 @@ final class KordiMarkdownParserTests: XCTestCase {
                 authorName: "Person",
                 text: "Message \(index)",
                 createdAt: Date(timeIntervalSince1970: TimeInterval(index)),
-                deliveryState: .delivered,
+                deliveryState: .sent,
                 errorMessage: nil,
                 requestMessageId: nil
             )
@@ -1145,7 +1145,7 @@ final class KordiMarkdownParserTests: XCTestCase {
         let refreshView = source[start.lowerBound..<end.lowerBound]
 
         XCTAssertTrue(refreshView.contains("List {"))
-        XCTAssertTrue(refreshView.contains("visualState = .pulling(progress:"))
+        XCTAssertTrue(refreshView.contains("refreshState.updatePullDistance"))
         XCTAssertFalse(source.contains(".refreshable"))
     }
 
@@ -1715,7 +1715,7 @@ final class KordiMarkdownParserTests: XCTestCase {
             authorName: name,
             text: id,
             createdAt: date,
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: messageKind

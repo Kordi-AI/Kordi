@@ -5,6 +5,9 @@ use crate::client::{
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+#[path = "omp_media_tests.rs"]
+mod media;
+
 struct NoCloudCalls;
 #[async_trait]
 impl CloudAgentRunClient for NoCloudCalls {
@@ -37,6 +40,8 @@ impl CloudAgentRunClient for NoCloudCalls {
 
 fn run() -> CloudAgentRun {
     CloudAgentRun {
+        agent_communication: false,
+        plan_cards: false,
         turn_identity: None,
         history_messages: vec![],
         subsession_id: None,
@@ -164,7 +169,10 @@ async fn real_bun_cloud_adapter_returns_durable_context() {
                 "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
                 chunks[0], chunks[1]
             );
-            let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
             stream.write_all(response.as_bytes()).await.unwrap();
         }
     });
@@ -176,6 +184,10 @@ async fn real_bun_cloud_adapter_returns_durable_context() {
         thinking: "default".into(),
         api_mode: OpenAiApiMode::ChatCompletions,
         account_id: None,
+        verbatim_model: false,
+        max_output_tokens: None,
+        headers: Default::default(),
+        retry: Default::default(),
     };
     let worker = OmpRuntime::new(WorkerCommand {
         program: "bun".into(),
@@ -233,4 +245,162 @@ fn openai_api_keys_use_responses_without_changing_compatible_endpoints() {
     assert_eq!(api_for_provider(&auth), "openai-completions");
     auth.provider = "openrouter".into();
     assert_eq!(api_for_provider(&auth), "openai-completions");
+}
+
+#[test]
+fn vertex_service_token_uses_google_endpoint_with_chat_completions() {
+    let endpoint = "https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/endpoints/openapi";
+    let mut auth = OpenAiProviderConfig::from_material(&ProviderAuthMaterial {
+        snapshot_id: "pip-service-vertex".into(),
+        provider: "vertex-ai".into(),
+        auth_choice: "pip-service-google-cloud".into(),
+        payload: json!({"apiKey":"synthetic-oauth-token", "model":"google/synthetic-model", "baseUrl":endpoint}),
+    }).unwrap();
+    assert_eq!(api_for_provider(&auth), "openai-completions");
+    assert_eq!(omp_provider(&auth), "vertex-ai");
+    assert_eq!(auth.base_url, endpoint);
+    auth.apply_runtime_route(
+        &crate::client::AgentRuntimeRoute {
+            default_model: Some("google/synthetic-model".into()),
+            ..Default::default()
+        },
+        "vertex-ai",
+    )
+    .unwrap();
+    assert_eq!(auth.model, "google/synthetic-model");
+    assert_eq!(auth.api_key, "synthetic-oauth-token");
+}
+
+#[test]
+fn agent_communication_follows_the_server_capability() {
+    let mut run = run();
+    let memory = crate::memory::RunMemory::disabled();
+    let advertised = |run: &CloudAgentRun| {
+        crate::model_loop::run_tool_catalog(run, &memory)
+            .iter()
+            .any(|tool| tool["function"]["name"] == "reach_out")
+    };
+    assert!(!advertised(&run));
+    run.agent_communication = true;
+    assert!(advertised(&run));
+    // Another person's request or an answer to another agent: the server
+    // limits whom it reaches, so the tool stays available.
+    run.requester_account_id = "other-person".into();
+    assert!(advertised(&run));
+    run.subsession_id = Some("child".into());
+    assert!(!advertised(&run));
+}
+
+#[test]
+fn plan_cards_require_the_server_capability_and_no_subsession() {
+    let mut run = run();
+    let memory = crate::memory::RunMemory::disabled();
+    let advertised = |run: &CloudAgentRun| {
+        crate::model_loop::run_tool_catalog(run, &memory)
+            .iter()
+            .any(|tool| tool["function"]["name"] == "plan_card")
+    };
+    assert!(!advertised(&run));
+    run.plan_cards = true;
+    assert!(advertised(&run), "a shared requester may ask too");
+    run.subsession_id = Some("child".into());
+    assert!(!advertised(&run));
+    // The schema is the same on every run, for a stable prompt prefix.
+    let schema = |run: &CloudAgentRun| {
+        crate::model_loop::run_tool_catalog(run, &memory)
+            .into_iter()
+            .find(|tool| tool["function"]["name"] == "plan_card")
+    };
+    run.subsession_id = None;
+    let mut other = run.clone();
+    other.run_id = "car_other".into();
+    assert_eq!(schema(&run), schema(&other));
+}
+
+#[test]
+fn a_refused_model_is_its_own_failure() {
+    use kordi_omp_runtime::RuntimeError;
+    for code in ["provider_model_unavailable", "model_unavailable"] {
+        let error = omp_run_error(&RuntimeError::Worker(code.into()));
+        assert!(
+            matches!(error, ModelLoopError::ModelUnavailable(_)),
+            "{code}"
+        );
+    }
+    let error = omp_run_error(&RuntimeError::Worker("provider_http_429".into()));
+    assert!(matches!(error, ModelLoopError::Provider(_)));
+}
+
+#[test]
+fn reply_keeps_text_written_before_the_last_tool_call() {
+    let summary = "You have 50 GitHub notifications; three review requests wait on you.";
+    let question = "Please paste the Slack channel link you want me to check.";
+    let messages = vec![
+        json!({"role":"assistant","content":[
+            {"type":"thinking","thinking":"GitHub first."},
+            {"type":"toolCall","id":"call-1","name":"github_notifications","arguments":{}}
+        ]}),
+        json!({"role":"toolResult","toolCallId":"call-1","content":[{"type":"text","text":"50"}]}),
+        json!({"role":"assistant","content":[
+            {"type":"text","text":"Checking Slack:"},
+            {"type":"text","text":summary},
+            {"type":"toolCall","id":"call-2","name":"reach_out","arguments":{}}
+        ]}),
+        json!({"role":"toolResult","toolCallId":"call-2","isError":true,"content":[{"type":"text","text":"failed"}]}),
+        json!({"role":"assistant","content":[{"type":"text","text":question}]}),
+    ];
+    assert_eq!(
+        omp_reply_text(question.into(), &messages),
+        format!("{summary}\n\n{question}")
+    );
+    // A reserved outcome stays the whole reply.
+    let waiting = r#"{"agentExchangeOutcome":"waiting"}"#;
+    let mut outcome = messages.clone();
+    outcome[4] = json!({"role":"assistant","content":[{"type":"text","text":waiting}]});
+    assert_eq!(omp_reply_text(waiting.into(), &outcome), waiting);
+    // Without assistant text the worker's text stands.
+    assert_eq!(omp_reply_text(String::new(), &messages[..2]), "");
+}
+
+#[test]
+fn text_before_a_tool_call_does_not_replace_the_tool_fallback() {
+    // "Creating the brief now…", create_document, then an empty last message.
+    let messages = vec![
+        json!({"role":"assistant","content":[
+            {"type":"text","text":"Creating the brief now…"},
+            {"type":"toolCall","id":"call-1","name":"create_document","arguments":{}}
+        ]}),
+        json!({"role":"toolResult","toolCallId":"call-1","content":[{"type":"text","text":"created"}]}),
+        json!({"role":"assistant","content":[]}),
+    ];
+    let text = omp_reply_text(String::new(), &messages);
+    assert_eq!(text, "");
+    let created = ToolOutcome::new(
+        "create_document",
+        &Ok(json!({"created": true, "title": "Brief"})),
+    );
+    assert_eq!(
+        run_reply_text(text, &[created]).unwrap(),
+        "Created “Brief”."
+    );
+
+    // "I'll ask Priya.", reach_out, and no closing text.
+    let messages = vec![
+        json!({"role":"assistant","content":[
+            {"type":"text","text":"I'll ask Priya."},
+            {"type":"toolCall","id":"call-2","name":"reach_out","arguments":{}}
+        ]}),
+        json!({"role":"toolResult","toolCallId":"call-2","content":[{"type":"text","text":"sent"}]}),
+        json!({"role":"assistant","content":[{"type":"text","text":"  "}]}),
+    ];
+    let text = omp_reply_text(String::new(), &messages);
+    assert_eq!(text, "");
+    let reached = ToolOutcome::new(
+        "reach_out",
+        &Ok(json!({"summary": "Asked Priya for the launch date."})),
+    );
+    assert_eq!(
+        run_reply_text(text, &[reached]).unwrap(),
+        "Asked Priya for the launch date."
+    );
 }

@@ -158,7 +158,7 @@ export function useCloudGroupReplay({
               }
             }, 1_000);
           };
-          const recovery = recoverNativeCloudGroupHistory({
+          cache.nativeHistoryRecovery ??= recoverNativeCloudGroupHistory({
               accountId,
               prioritySessionId,
               applyControl: (wire, envelope, options) => (
@@ -176,8 +176,7 @@ export function useCloudGroupReplay({
                 && recoveryContextKeyRef.current === cache.contextKey
                 && durableSourceCacheRef.current === cache
               ),
-            });
-          cache.nativeHistoryRecovery ??= recovery.then((recovered) => {
+            }).then((recovered) => {
             if (recovered && durableSourceCacheRef.current === cache) {
               cache.nativeHistoryRecovered = true;
               onNativeHistorySettledRef.current?.();

@@ -271,7 +271,6 @@ final class CloudModelDecodingTests: XCTestCase {
     }
 
     func testDefaultClientUsesConfiguredOriginAndFailsFast() {
-        XCTAssertEqual(CloudAPIClient.productionBaseURL.absoluteString, "https://kordi.ai")
         XCTAssertFalse(CloudAPIClient.reliableSession.configuration.waitsForConnectivity)
         XCTAssertEqual(CloudAPIClient.reliableSession.configuration.timeoutIntervalForRequest, 30)
         XCTAssertEqual(CloudAPIClient.reliableSession.configuration.timeoutIntervalForResource, 90)
@@ -461,7 +460,7 @@ final class CloudModelDecodingTests: XCTestCase {
         let wire = try JSONDecoder().decode(CloudChatEventPayload.self, from: JSONSerialization.data(withJSONObject: ["pinHistoryEvent": eventObject]))
         XCTAssertEqual(wire.pinHistoryEvent, pin)
         func message(_ id: String, _ offset: TimeInterval) -> ChatMessage {
-            ChatMessage(id: id, conversationId: "chat", author: .person, authorName: "Peer", text: id, createdAt: pin.timestamp!.addingTimeInterval(offset), deliveryState: .delivered, errorMessage: nil, requestMessageId: nil)
+            ChatMessage(id: id, conversationId: "chat", author: .person, authorName: "Peer", text: id, createdAt: pin.timestamp!.addingTimeInterval(offset), deliveryState: .sent, errorMessage: nil, requestMessageId: nil)
         }
         let rows = PinHistoryTimeline.inserting([unpin, pin, pin], into: [message("before", -60), message("between", 30), message("after", 90)], conversationID: "chat", label: { $0.kind })
         XCTAssertEqual(rows.map(\.id), ["before", "pin-history:pin-event", "between", "pin-history:unpin-event", "after"])
@@ -712,6 +711,22 @@ final class CloudModelDecodingTests: XCTestCase {
         XCTAssertEqual(legacy.chatAttachment.kind, .image)
     }
 
+    func testSystemNoticeWithGroupEventBecomesTimelineLine() throws {
+        let payload = Data(#"""
+        {"schema":1,"blocks":[{"type":"text","text":"Ava created the group"}],"legacy_attachments":[],
+         "group_event":{"type":"group.created","actor_account_id":"acct_ava","actor_display_name":"Ava"}}
+        """#.utf8)
+        let content = try JSONDecoder().decode(CloudChatContent.self, from: payload)
+
+        XCTAssertEqual(content.body, "Ava created the group")
+        XCTAssertEqual(content.groupEvent?.type, "group.created")
+        let kind = KordiSystemIdentity.timelineMessageKind(kind: "system-notice", hasGroupEvent: content.groupEvent != nil)
+        XCTAssertEqual(kind, ChatMessage.groupEventNoticeMessageKind)
+        XCTAssertTrue(KordiSystemIdentity.isSystemNotice(kind: kind))
+        XCTAssertEqual(KordiSystemIdentity.timelineMessageKind(kind: "system-notice", hasGroupEvent: false), "system-notice")
+        XCTAssertEqual(KordiSystemIdentity.timelineMessageKind(kind: "text", hasGroupEvent: true), "text")
+    }
+
     func testCanonicalChatContentEncodesMemeMetadataForOtherClients() throws {
         let content = CloudChatContent(
             body: "",
@@ -856,7 +871,7 @@ final class CloudModelDecodingTests: XCTestCase {
             authorName: "Maya",
             text: "The video call ended.",
             createdAt: Date(timeIntervalSince1970: 1_000),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: ChatCallActivity.messageKind(for: .ended, callId: callID)

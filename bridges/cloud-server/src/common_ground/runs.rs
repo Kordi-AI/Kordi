@@ -1,17 +1,23 @@
 //! Background runs for Common ground. Every run belongs to the Kordi-operated
-//! service account (PiP's credential), so it uses the Kordi key rather than a
-//! member's own provider. Runs have no chat and no tools; the runner answers
-//! each with one completion, and the server parses the reply.
+//! service account, so it uses the key of its organization's resource pool
+//! rather than a member's own provider. Runs have no chat and no tools; the
+//! runner answers each with one completion, and the server parses the reply.
 
 use chrono::Utc;
-use sqlx_core::{query::query, transaction::Transaction};
+use sqlx_core::{query::query, query_scalar::query_scalar, transaction::Transaction};
 use sqlx_postgres::{PgPool, Postgres};
 use uuid::Uuid;
+
+use crate::resource_pools::usage::{self, Settlement};
+use crate::resource_pools::Feature;
 
 /// Every Common ground run id starts with this.
 pub const RUN_PREFIX: &str = "cg_";
 pub(super) const CARD_PREFIX: &str = "cg_card_";
 pub(super) const MATCH_PREFIX: &str = "cg_match_";
+/// A room's background match runs, which list topic labels only. Under
+/// [`MATCH_PREFIX`], so they are match runs everywhere else.
+pub(super) const BRIEF_MATCH_PREFIX: &str = "cg_match_brief_";
 pub(super) const ROOM_PREFIX: &str = "cg_room_";
 pub(super) const INTRO_PREFIX: &str = "cg_intro_";
 
@@ -23,22 +29,101 @@ pub(super) struct NewRun<'a> {
     pub run_id: &'a str,
     /// The member the run works for.
     pub requester: &'a str,
+    /// The conversation the run works in, if any. Its organization picks the
+    /// resource pool.
+    pub conversation_id: Option<Uuid>,
+    /// The checked organization of the request that started the run
+    /// (organization-requests.md). Without a conversation it picks the pool;
+    /// background work names none and uses the requester's personal one.
+    pub organization_id: Option<&'a str>,
     pub prompt: String,
     pub system_prompt: &'a str,
 }
 
+/// The lease head start of a run someone is waiting on: a match run queued
+/// because the viewer opened one person. The runner leases it as if it had
+/// been queued this much earlier, so it goes ahead of a large room's bulk
+/// runs but never ahead of a run that has waited longer than this
+/// (`cloud_agent_runtime::runs::leases`).
+pub(super) const OPENED_HEAD_START_SECONDS: i32 = 10 * 60;
+
+/// Queues a run in `tx` once the resource pool of its organization admits it,
+/// counted for the requester. Returns false, queueing nothing and leaving
+/// `tx` as it was, when the pool's daily limit is used up, the pool is
+/// stopped, or the organization is disabled.
 pub(super) async fn insert(
     tx: &mut Transaction<'_, Postgres>,
-    service: &crate::pip::PipConfig,
+    service: &crate::system_agent::SystemAgentConfig,
     run: NewRun<'_>,
-) -> sqlx_core::Result<()> {
+) -> sqlx_core::Result<bool> {
+    insert_with_head_start(tx, service, run, 0).await
+}
+
+/// [`insert`] for a run someone is waiting on, leased with
+/// [`OPENED_HEAD_START_SECONDS`].
+pub(super) async fn insert_opened(
+    tx: &mut Transaction<'_, Postgres>,
+    service: &crate::system_agent::SystemAgentConfig,
+    run: NewRun<'_>,
+) -> sqlx_core::Result<bool> {
+    insert_with_head_start(tx, service, run, OPENED_HEAD_START_SECONDS).await
+}
+
+async fn insert_with_head_start(
+    tx: &mut Transaction<'_, Postgres>,
+    service: &crate::system_agent::SystemAgentConfig,
+    run: NewRun<'_>,
+    head_start_seconds: i32,
+) -> sqlx_core::Result<bool> {
+    // A member who declined AI gets no Grounding run (`crate::ai_consent`).
+    if crate::ai_consent::is_declined(&mut **tx, run.requester).await? {
+        return Ok(false);
+    }
+    let organization_id: Option<String> =
+        match (run.conversation_id, run.organization_id) {
+            (Some(conversation_id), _) => query_scalar(
+                "SELECT organization_id FROM cloud_chat_conversations WHERE conversation_id = $1",
+            )
+            .bind(conversation_id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .flatten(),
+            (None, Some(organization_id)) => Some(organization_id.to_string()),
+            (None, None) => query_scalar(
+                "SELECT organization_id FROM cloud_organizations WHERE personal_account_id = $1",
+            )
+            .bind(run.requester)
+            .fetch_optional(&mut **tx)
+            .await?,
+        };
+    let pools = service.resource_pools();
+    // A disabled organization's work is refused outright.
+    if !pools.admits(organization_id.as_deref()) {
+        return Ok(false);
+    }
+    let pool = pools.resolve(organization_id.as_deref());
+    let admission = usage::reserve(
+        tx,
+        &usage::Request {
+            run_id: run.run_id,
+            pool,
+            feature: Feature::Grounding,
+            scope_id: run.requester,
+            organization_id: organization_id.as_deref(),
+        },
+    )
+    .await?;
+    if !admission.admitted() {
+        return Ok(false);
+    }
     let now = Utc::now().to_rfc3339();
     query(
         "INSERT INTO cloud_agent_fallback_runs (
              run_id, idempotency_key, request_message_id, session_id, owner_account_id,
              requester_account_id, status, prompt, system_prompt, runtime_route_json,
-             created_at, updated_at, run_trigger, connector_audience
-         ) VALUES ($1, $1, $1, $2, $3, $4, 'queued', $5, $6, $7, $8, $8, 'background', 'owner_private')",
+             created_at, updated_at, run_trigger, connector_audience, organization_id,
+             lease_head_start_seconds
+         ) VALUES ($1, $1, $1, $2, $3, $4, 'queued', $5, $6, $7, $8, $8, 'background', 'owner_private', $9, $10)",
     )
     .bind(run.run_id)
     .bind(format!("common-ground:{}", run.requester))
@@ -46,11 +131,15 @@ pub(super) async fn insert(
     .bind(run.requester)
     .bind(run.prompt)
     .bind(run.system_prompt)
-    .bind(service.model_routing())
+    .bind(pool.routing(Feature::Grounding))
     .bind(&now)
+    .bind(organization_id.as_deref())
+    .bind(head_start_seconds)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    // A pool worker pool's run waits for that pool's own worker.
+    crate::pool_workers::store::tag_run(tx, run.run_id, pool, Feature::Grounding).await?;
+    Ok(true)
 }
 
 /// Marks a claimed run completed. Returns false when the run is no longer
@@ -69,7 +158,11 @@ pub(super) async fn mark_completed(
     .bind(Utc::now().to_rfc3339())
     .execute(&mut **tx)
     .await?;
-    Ok(changed.rows_affected() > 0)
+    if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    usage::settle(tx, run_id, Settlement::Consumed).await?;
+    Ok(true)
 }
 
 /// Marks an unfinished run failed. Returns false when the run is no longer
@@ -94,7 +187,11 @@ pub(super) async fn mark_failed(
     .bind(Utc::now().to_rfc3339())
     .execute(&mut **tx)
     .await?;
-    Ok(changed.rows_affected() > 0)
+    if changed.rows_affected() == 0 {
+        return Ok(false);
+    }
+    usage::settle_ended_run(tx, run_id).await?;
+    Ok(true)
 }
 
 /// Stores a finished run's reply with the feature that queued it.
@@ -106,8 +203,12 @@ pub async fn complete(
 ) -> sqlx_core::Result<()> {
     if run_id.starts_with(CARD_PREFIX) {
         super::build::complete(pool, run_id, runner_id, text).await
+    } else if run_id.starts_with(super::auto::AUTO_PREFIX) {
+        super::auto::complete(pool, run_id, runner_id, text).await
     } else if run_id.starts_with(INTRO_PREFIX) {
         super::intro::complete(pool, run_id, runner_id, text).await
+    } else if run_id.starts_with(super::nearby::NEED_PREFIX) {
+        super::nearby::complete_check(pool, run_id, runner_id, text).await
     } else {
         super::matching::complete(pool, run_id, runner_id, text).await
     }
@@ -121,9 +222,17 @@ pub async fn fail(
 ) -> sqlx_core::Result<()> {
     if run_id.starts_with(CARD_PREFIX) {
         super::build::fail(pool, run_id, runner_id, code).await
+    } else if run_id.starts_with(super::auto::AUTO_PREFIX) {
+        super::auto::fail(pool, run_id, runner_id, code).await
     } else if run_id.starts_with(INTRO_PREFIX) {
         super::intro::fail(pool, run_id, runner_id, code).await
+    } else if run_id.starts_with(super::nearby::NEED_PREFIX) {
+        super::nearby::fail_check(pool, run_id, runner_id, code).await
     } else {
         super::matching::fail(pool, run_id, runner_id, code).await
     }
 }
+
+#[cfg(test)]
+#[path = "runs_pool_tests.rs"]
+mod pool_tests;

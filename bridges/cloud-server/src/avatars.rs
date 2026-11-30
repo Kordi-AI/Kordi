@@ -16,7 +16,9 @@ use sqlx_postgres::Postgres;
 use url::Url;
 use uuid::Uuid;
 
-use crate::auth::rate_limit::{CloudRateLimitConfig, CloudRateLimiter, RateLimitDecision};
+use crate::auth::rate_limit::{
+    rate_limited_response_with, CloudRateLimiter, RateLimitDecision, AVATAR_RENDER_ADDRESS_LIMIT,
+};
 use crate::server::ServerState;
 
 use self::rendering::{
@@ -26,6 +28,7 @@ use self::rendering::{
 
 pub mod assets;
 pub mod birds;
+mod boring_marble;
 mod rendering;
 
 pub const AVATAR_RENDERER_VERSION: &str = "dicebear-rust-10.6.0-styles-10.5.0";
@@ -254,14 +257,10 @@ pub async fn preserve_avatar_render_key(
     Ok(())
 }
 
-pub fn routes(state: Arc<ServerState>) -> Router {
-    // ponytail: per-process throttling plus the durable render-key allowlist bounds
-    // work today; give this route its own Redis namespace if replica-level abuse appears.
-    let rate_limiter = Arc::new(CloudRateLimiter::memory(CloudRateLimitConfig {
-        per_ip_limit: 120,
-        per_ip_window: Duration::from_secs(60),
-        ..CloudRateLimitConfig::production()
-    }));
+/// Uncached renders charge [`AVATAR_RENDER_ADDRESS_LIMIT`] on the shared
+/// limiter, a budget of their own that never touches the sign-in routes.
+pub fn routes(state: Arc<ServerState>, shared: &Arc<CloudRateLimiter>) -> Router {
+    let rate_limiter = shared.clone();
     Router::new()
         .route(
             "/v1/avatars/:renderer/:style/:file_name",
@@ -304,7 +303,10 @@ async fn render_generated_avatar(
     }
 
     if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_ip(avatar_request_ip(&headers, connect_info.as_ref()))
+        .observe_address_limit(
+            AVATAR_RENDER_ADDRESS_LIMIT,
+            avatar_request_ip(&headers, connect_info.as_ref()),
+        )
         .await
     {
         return avatar_rate_limited(retry_after);
@@ -330,7 +332,7 @@ async fn render_avatar_preview(
     headers: HeaderMap,
     Path((style, file_name)): Path<(String, String)>,
 ) -> Response {
-    if !is_supported_style(&style) {
+    if !is_supported_style(&style) && style != boring_marble::STYLE {
         return avatar_error(StatusCode::NOT_FOUND, "Avatar style was not found.");
     }
     let Some(seed) = file_name.strip_suffix(".png") else {
@@ -344,7 +346,10 @@ async fn render_avatar_preview(
         return avatar_png_response(bytes);
     }
     if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_ip(avatar_request_ip(&headers, connect_info.as_ref()))
+        .observe_address_limit(
+            AVATAR_RENDER_ADDRESS_LIMIT,
+            avatar_request_ip(&headers, connect_info.as_ref()),
+        )
         .await
     {
         return avatar_rate_limited(retry_after);
@@ -375,27 +380,14 @@ async fn render_and_cache_avatar(cache_key: RenderKey) -> Response {
     avatar_png_response(bytes)
 }
 
-/// Keys the render throttle only. Unlike the sign-in limits, which trust
-/// forwarded addresses only from `KORDI_CLOUD_TRUSTED_PROXIES`, this follows
-/// any private proxy's `X-Real-IP` so the product edge's forwarded address
-/// spreads render load instead of sharing one in-cluster bucket.
+/// The client address for the render budget, resolved like every other route
+/// (see [`crate::client_ip`]): forwarded headers count only from a configured
+/// trusted proxy, so a client cannot choose its own bucket.
 fn avatar_request_ip(
     headers: &HeaderMap,
     connect_info: Option<&ConnectInfo<SocketAddr>>,
 ) -> Option<std::net::IpAddr> {
-    let peer = connect_info.map(|info| info.0.ip())?;
-    let trusted_proxy = match peer {
-        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private(),
-        std::net::IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local(),
-    };
-    if !trusted_proxy {
-        return Some(peer);
-    }
-    headers
-        .get("x-real-ip")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse().ok())
-        .or(Some(peer))
+    crate::client_ip::resolve_client_ip(headers, connect_info.map(|info| info.0.ip()))
 }
 
 async fn canonical_avatar_render_key_exists(
@@ -441,12 +433,15 @@ pub fn is_valid_avatar_seed(seed: &str) -> bool {
 
 fn avatar_png_response(bytes: Arc<[u8]>) -> Response {
     let mut response = bytes.to_vec().into_response();
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
-    response.headers_mut().insert(
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
+    headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
     );
     response
 }
@@ -460,14 +455,7 @@ fn avatar_error(status: StatusCode, message: &'static str) -> Response {
 }
 
 fn avatar_rate_limited(retry_after: Duration) -> Response {
-    let mut response = avatar_error(
-        StatusCode::TOO_MANY_REQUESTS,
-        "Too many avatar requests. Try again shortly.",
-    );
-    if let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string()) {
-        response.headers_mut().insert(header::RETRY_AFTER, value);
-    }
-    response
+    rate_limited_response_with(retry_after, "Too many avatar requests.")
 }
 
 #[cfg(test)]

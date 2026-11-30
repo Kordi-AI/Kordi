@@ -232,7 +232,7 @@ struct ProviderLoginMethod: Identifiable, Hashable {
 
     /// OMP's own instructions, or one short line that does not name the provider.
     var summary: String {
-        if let instructions = policy.instructions?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+        if let instructions = policy.instructions?.providerLoginInstructions.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
            !instructions.contains("{") {
             return instructions.last.map { ".!?".contains($0) } == true ? instructions : instructions + "."
         }
@@ -240,6 +240,9 @@ struct ProviderLoginMethod: Identifiable, Hashable {
         case .browserSignIn:
             return "Opens the provider's page in your browser to approve access."
         case .apiKey:
+            if let variable = policy.envVars.first(where: { $0.hasSuffix("_API_KEY") }) {
+                return "Paste the key you use for \(variable)."
+            }
             return "Paste a key from the provider's console."
         case .deviceCode:
             return "Shows a one-time code to approve on the provider's page."
@@ -411,5 +414,12 @@ enum OMPBackendSupport {
     static func isTransient(_ error: Error) -> Bool {
         guard let error = error as? CloudAPIError else { return false }
         return error.code == transientCode || error.code == "omp_busy"
+    }
+}
+
+extension String {
+    /// Older hosted catalogs and login steps can refer to the upstream app.
+    var providerLoginInstructions: String {
+        replacing(/\bOMP\b/, with: "Kordi")
     }
 }

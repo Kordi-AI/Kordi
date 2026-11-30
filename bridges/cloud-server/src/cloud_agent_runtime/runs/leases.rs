@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sqlx_core::query_as::query_as;
 use sqlx_postgres::PgPool;
 
+use super::attempts::attempts_limit;
 use super::{AgentRuntimeRoute, RunError, RunResult};
 use crate::connectors;
 use crate::connectors::delivery::LeaseConnectorTool;
@@ -50,6 +51,11 @@ pub struct RunnerRunEnvelope {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RunnerRunResponse {
+    #[serde(rename = "agentCommunication")]
+    pub agent_communication: bool,
+    /// The run may open and update plan and vote cards (issue #2446).
+    #[serde(rename = "planCards")]
+    pub plan_cards: bool,
     #[serde(rename = "turnIdentity")]
     pub turn_identity: serde_json::Value,
     #[serde(rename = "historyMessages")]
@@ -131,12 +137,24 @@ const ELIGIBLE: &str = concat!(
     "status IN ('leased', 'running') ",
     "AND lease_expires_at IS NOT NULL ",
     "AND lease_expires_at::timestamptz <= $1::timestamptz ",
+    // A run whose leases kept lapsing is failed by the attempts sweep
+    // (`attempts::fail_exhausted_runs`) instead of being leased again.
+    "AND candidate.cloud_lease_attempts < ",
+    attempts_limit!(),
     ")) ",
     // Proactive runs need no project folder (`proactive::needs_no_project_folder`).
-    "AND (starts_with(candidate.run_id, 'proactive_eval_') OR starts_with(candidate.run_id, 'proactive_run_') OR NOT EXISTS(SELECT 1 FROM cloud_project_devices p JOIN cloud_devices d USING(device_id), jsonb_array_elements(p.projects) project WHERE p.account_id=candidate.owner_account_id AND (project->'sessions') ? candidate.session_id AND d.revoked_at IS NULL AND (candidate.execution_backend='desktop' OR p.updated_at>now()-make_interval(secs=>$3)))) ",
+    "AND (starts_with(candidate.run_id, 'proactive_eval_') OR starts_with(candidate.run_id, 'proactive_run_') OR starts_with(candidate.run_id, 'personal_agent_eval_') OR NOT EXISTS(SELECT 1 FROM cloud_project_devices p JOIN cloud_devices d USING(device_id), jsonb_array_elements(p.projects) project WHERE p.account_id=candidate.owner_account_id AND (project->'sessions') ? candidate.session_id AND d.revoked_at IS NULL AND (p.updated_at>now()-make_interval(secs=>$3) OR (candidate.execution_backend='desktop' AND ",
+    crate::projects::listed_project_device!(),
+    ")))) ",
     "AND NOT candidate.legacy_duplicate AND candidate.cancel_requested_at IS NULL ",
-    // A memory import runs only on the Mac that started it (`import_runs`).
+    // Nothing runs for an owner or requester who declined AI (`crate::ai_consent`).
+    "AND NOT EXISTS(SELECT 1 FROM cloud_accounts consent WHERE consent.account_id IN (candidate.owner_account_id, candidate.requester_account_id) AND consent.ai_consent_status='declined') ",
+    // Memory imports and Factory tests stay on the Mac that started them.
     "AND NOT starts_with(candidate.run_id, 'import_') ",
+    "AND NOT starts_with(candidate.run_id, 'factory_') ",
+    // Runs of a pool worker pool wait for that pool's own worker
+    // (`crate::pool_workers`); the control plane never runs them.
+    "AND NOT EXISTS(SELECT 1 FROM cloud_pool_worker_runs w WHERE w.run_id=candidate.run_id) ",
     "AND (candidate.desktop_preferred_until IS NULL OR candidate.desktop_preferred_until <= now()) ",
     "AND ($2::text IS NULL OR candidate.run_id=$2) ",
     "AND (NOT EXISTS(SELECT 1 FROM cloud_agent_subsession_chat q WHERE q.run_id=candidate.run_id) OR ( ",
@@ -152,11 +170,20 @@ const ELIGIBLE: &str = concat!(
 /// session lock before it is leased.
 const LEASE_CANDIDATES: usize = 8;
 
+/// Lease order: oldest first, where a run with a head start counts as queued
+/// that many seconds earlier. A run someone is waiting on (Grounding's
+/// opened match) goes ahead of runs queued shortly before it, but never
+/// ahead of one that has waited longer than its head start. Every other run
+/// has none and keeps its place.
+const LEASE_ORDER: &str = "candidate.created_at::timestamptz \
+     - make_interval(secs => candidate.lease_head_start_seconds) ASC, candidate.run_id ASC";
+
 async fn lease_run(
     pool: &PgPool,
     runner_id: &str,
     canary_run_id: Option<&str>,
 ) -> RunResult<Option<RunnerRunResponse>> {
+    super::exchanges::reconcile(pool).await?;
     let started = std::time::Instant::now();
     let leased = lease_eligible(pool, runner_id, canary_run_id).await;
     let outcome = match &leased {
@@ -173,6 +200,9 @@ async fn lease_run(
     let Some(row) = leased? else {
         return Ok(None);
     };
+    if let Err(error) = super::processing_slot::show(pool, &row.0, false).await {
+        eprintln!("[cloud-agent] processing reply for {}: {error}", row.0);
+    }
     runner_response_from_row(pool, row).await.map(Some)
 }
 
@@ -181,13 +211,27 @@ async fn lease_eligible(
     runner_id: &str,
     canary_run_id: Option<&str>,
 ) -> RunResult<Option<RunnerRunRow>> {
+    lease_eligible_among(pool, runner_id, canary_run_id, None).await
+}
+
+/// [`lease_eligible`], considering only `among` when it is given (tests
+/// that share a database with other tests' queued runs); the runner gives
+/// none.
+async fn lease_eligible_among(
+    pool: &PgPool,
+    runner_id: &str,
+    canary_run_id: Option<&str>,
+    among: Option<&[String]>,
+) -> RunResult<Option<RunnerRunRow>> {
     let candidates: Vec<(String, String)> = query_as(&format!(
         "SELECT candidate.run_id, candidate.session_id FROM cloud_agent_fallback_runs candidate \
-         {ELIGIBLE} ORDER BY candidate.created_at ASC LIMIT {LEASE_CANDIDATES}"
+         {ELIGIBLE} AND ($4::text[] IS NULL OR candidate.run_id = ANY($4)) \
+         ORDER BY {LEASE_ORDER} LIMIT {LEASE_CANDIDATES}"
     ))
     .bind(Utc::now().to_rfc3339())
     .bind(canary_run_id)
     .bind(crate::projects::PROJECT_DEVICE_ONLINE_SECONDS as f64)
+    .bind(among)
     .fetch_all(pool)
     .await?;
     for (run_id, session_id) in candidates {
@@ -208,7 +252,8 @@ async fn lease_eligible(
         // that prefers the owner's Mac waits until `desktop_preferred_until`.
         let row: Option<RunnerRunRow> = query_as(&format!(
             "UPDATE cloud_agent_fallback_runs \
-             SET status = 'leased', execution_backend = 'cloud', claimed_by = $4, lease_expires_at = $5, updated_at = $1 \
+             SET status = 'leased', execution_backend = 'cloud', claimed_by = $4, lease_expires_at = $5, updated_at = $1, \
+                 cloud_lease_attempts = cloud_lease_attempts + 1 \
              WHERE run_id = (SELECT candidate.run_id FROM cloud_agent_fallback_runs candidate {ELIGIBLE} FOR UPDATE SKIP LOCKED) \
              RETURNING run_id, status, prompt, owner_account_id, requester_account_id, session_id, sandbox_id, runtime_route_json, response_message_id, error_code, error_message, system_prompt"
         ))
@@ -225,6 +270,18 @@ async fn lease_eligible(
         }
     }
     Ok(None)
+}
+
+/// Leases the next run as [`lease_next_run`] would, among `run_ids` only,
+/// and returns its id.
+#[cfg(test)]
+pub async fn lease_next_run_among(
+    pool: &PgPool,
+    runner_id: &str,
+    run_ids: &[String],
+) -> RunResult<Option<String>> {
+    let row = lease_eligible_among(pool, runner_id, None, Some(run_ids)).await?;
+    Ok(row.map(|row| row.0))
 }
 
 pub async fn lease_canary_run(
@@ -288,6 +345,25 @@ pub(super) async fn runner_response_from_row(
         row.1 = "cancelled".into();
         row.2.clear();
     }
+    // A run for someone the owner has since stopped from using their agents,
+    // or whose agent is no longer open to them, ends here instead of running.
+    if row.3 != row.4
+        && matches!(row.1.as_str(), "leased" | "running")
+        && !crate::agent_access::run_usable(pool, &row.0).await?
+    {
+        sqlx_core::query::query(
+            "UPDATE cloud_agent_fallback_runs SET status = 'cancelled', \
+               cancel_requested_at = COALESCE(cancel_requested_at, now()), \
+               completed_at = now()::text, updated_at = now()::text \
+             WHERE run_id = $1 AND status IN ('leased', 'running')",
+        )
+        .bind(&row.0)
+        .execute(pool)
+        .await?;
+        crate::contact_permissions::publish_refusal(pool, &row.0).await;
+        row.1 = "cancelled".into();
+        row.2.clear();
+    }
     if subsession_id.is_some()
         && matches!(row.1.as_str(), "leased" | "running")
         && !super::super::subsession_execution::revalidate(pool, &row.0).await?
@@ -300,7 +376,19 @@ pub(super) async fn runner_response_from_row(
     let provider_auth_needs_reconnect = !provider_auth_available
         && super::super::provider_auth::snapshot_needs_reconnect_for_route(pool, &row.3, &row.7)
             .await?;
+    let communication = if subsession_id.is_none() {
+        super::exchanges::guidance(pool, &row.0).await?
+    } else {
+        None
+    };
+    if let Some(guidance) = communication.as_ref() {
+        row.11.push_str(&format!("\n{guidance}"));
+    }
+    let plan_cards = matches!(row.1.as_str(), "leased" | "running")
+        && crate::plan_cards::agent::available(pool, &row.0).await;
     Ok(RunnerRunResponse {
+        agent_communication: communication.is_some(),
+        plan_cards,
         turn_identity: super::identity::identity_for_run(pool, &row.0).await?,
         history_messages: super::super::subsession_execution::history(pool, &row.0).await?,
         subsession_id: subsession_id.map(|id| id.to_string()),

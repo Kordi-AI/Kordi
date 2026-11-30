@@ -156,6 +156,9 @@ pub(crate) async fn plan(
     {
         return Ok(None);
     }
+    // No run for a requester who declined AI, or for another person's agent
+    // whose owner has not allowed AI (`crate::ai_consent`).
+    crate::ai_consent::require_for_run(pool, &requester, &agent.owner_account_id).await?;
     if let RateLimitDecision::Limited { retry_after } =
         rate_limiter.observe_agent_run(&requester).await
     {
@@ -252,6 +255,7 @@ pub(crate) async fn start(
         session_has_document: true,
         group_session: false,
         owner_request: plan.requester_account_id == plan.agent.owner_account_id,
+        background_session: false,
     })
     .edit;
     let owner = &plan.agent.owner_account_id;

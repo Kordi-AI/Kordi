@@ -52,6 +52,14 @@ extension CloudAPIClient {
         )
     }
 
+    func setCommonGroundAutoRebuild(token: String, autoRebuild: Bool, profileId: String? = nil) async throws -> CommonGroundOwnerView {
+        struct Body: Encodable { let autoRebuild: Bool; let profileId: String? }
+        return try await send(
+            path: cg("settings"), method: "PUT", token: token,
+            body: Body(autoRebuild: autoRebuild, profileId: profileId), fallback: "Could not change automatic rebuilds."
+        )
+    }
+
     // MARK: Profiles
 
     func commonGroundProfiles(token: String) async throws -> CommonGroundProfileList {
@@ -132,6 +140,40 @@ extension CloudAPIClient {
         )
     }
 
+    // MARK: Join requests
+
+    /// Asks to join a group started from the room; approvers decide.
+    func askToJoinCommonGroundGroup(token: String, code: String, groupSpaceId: String) async throws -> GroupJoinRequestCard {
+        struct Body: Encodable { let groupSpaceId: String }
+        let response: GroupJoinRequestResponse = try await send(
+            path: cg("rooms/\(cgSegment(code))/join-requests"), method: "POST", token: token,
+            body: Body(groupSpaceId: groupSpaceId), fallback: "Could not send the request."
+        )
+        return response.request
+    }
+
+    /// Withdraws the viewer's own pending request.
+    func cancelCommonGroundJoinRequest(token: String, code: String, requestId: String) async throws -> GroupJoinRequestCard {
+        let response: GroupJoinRequestResponse = try await send(
+            path: cg("rooms/\(cgSegment(code))/join-requests/\(cgSegment(requestId))"), method: "DELETE", token: token,
+            fallback: "Could not cancel the request."
+        )
+        return response.request
+    }
+
+    /// The request's current state, or `action` ("approve" or "decline") applied by an approver.
+    func groupJoinRequest(token: String, requestId: String, action: String? = nil) async throws -> GroupJoinRequestCard {
+        struct Body: Encodable { let action: String }
+        let path = cg("join-requests/\(cgSegment(requestId))")
+        let response: GroupJoinRequestResponse
+        if let action {
+            response = try await send(path: path, method: "POST", token: token, body: Body(action: action), fallback: "Could not answer the request.")
+        } else {
+            response = try await send(path: path, method: "GET", token: token, fallback: "Could not load the request.")
+        }
+        return response.request
+    }
+
     // MARK: People
 
     /// `profileId` is the viewer's profile to see them through.
@@ -169,6 +211,48 @@ extension CloudAPIClient {
         try await send(path: cg("recent"), method: "GET", token: token, fallback: "Could not load recent matches.")
     }
 
+    // MARK: Group invitations
+
+    /// Groups the viewer manages, each with where the person stands in it.
+    /// 404 when the person cannot be invited.
+    func commonGroundInviteGroups(token: String, accountId: String) async throws -> CommonGroundInviteGroups {
+        try await send(path: cg("people/\(cgSegment(accountId))/groups"), method: "GET", token: token, fallback: "Could not load your groups.")
+    }
+
+    /// People from Grounding that the group can invite. 403 unless the viewer manages the group.
+    func commonGroundGroupCandidates(token: String, groupSpaceId: String) async throws -> [CommonGroundGroupCandidate] {
+        let list: CommonGroundGroupCandidates = try await send(
+            path: cg("group-people"), method: "GET", token: token,
+            query: [URLQueryItem(name: "groupSpaceId", value: groupSpaceId)], fallback: "Could not load people."
+        )
+        return list.people
+    }
+
+    /// Adds contacts directly and invites everyone else (1-20 people).
+    func inviteToCommonGroundGroup(token: String, groupSpaceId: String, accountIds: [String]) async throws -> CommonGroundGroupInviteResult {
+        struct Body: Encodable { let groupSpaceId: String; let accountIds: [String] }
+        return try await send(
+            path: cg("group-invitations"), method: "POST", token: token,
+            body: Body(groupSpaceId: groupSpaceId, accountIds: accountIds), fallback: "Could not invite people to this group."
+        )
+    }
+
+    /// Joins the group a person invited the viewer to.
+    func joinCommonGroundGroupInvitation(token: String, invitationRef: String) async throws -> CommonGroundJoinedGroup {
+        try await send(
+            path: cg("group-invitations/\(cgSegment(invitationRef))/join"), method: "POST", token: token,
+            fallback: "Could not join the group."
+        )
+    }
+
+    /// Declines quietly; the person who invited is not told.
+    func declineCommonGroundGroupInvitation(token: String, invitationRef: String) async throws {
+        try await sendWithoutResponse(
+            path: cg("group-invitations/\(cgSegment(invitationRef))/decline"), method: "POST", token: token,
+            fallback: "Could not decline the invitation."
+        )
+    }
+
     // MARK: Pairing
 
     func commonGroundPairings(token: String) async throws -> CommonGroundPeopleResponse<CommonGroundPerson> {
@@ -181,6 +265,12 @@ extension CloudAPIClient {
     }
 
     /// Pairs with the person who showed `code`, sharing `profileId` back.
+    func commonGroundPairStatus(token: String, code: String) async throws -> CommonGroundPairStatus {
+        struct Body: Encodable { let code: String }
+        return try await send(path: cg("pairings/status"), method: "POST", token: token,
+                              body: Body(code: code), fallback: "Could not check pairing.")
+    }
+
     func redeemCommonGroundPairCode(token: String, code: String, profileId: String? = nil) async throws -> CommonGroundPersonCard {
         struct Body: Encodable { let code: String; let profileId: String? }
         return try await send(path: cg("pairings/redeem"), method: "POST", token: token, body: Body(code: code, profileId: profileId), fallback: "Could not pair.")

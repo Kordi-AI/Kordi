@@ -1,5 +1,6 @@
 import type { DesktopChatTurnSnapshot } from '@/kordi-app/types';
 import { invokeDesktop } from '@/lib/desktop';
+import { observeStartedTurn, routeWithAvailableModel } from '@/features/chat/modelAvailabilityRoutes';
 import type {
   DesktopChatContextMessage,
   DesktopChatMessageRoute,
@@ -13,7 +14,7 @@ export function desktopSharedRequestAlreadyStarted(error: unknown) {
   return String(error).includes('shared_request_already_started');
 }
 
-export function startDesktopSharedChatMessage(
+export async function startDesktopSharedChatMessage(
   requestId: string,
   sessionId: string,
   text: string,
@@ -27,19 +28,21 @@ export function startDesktopSharedChatMessage(
   backgroundFollowUpRoute: unknown = null,
   workingFolder: DesktopChatWorkingFolder | null = null,
 ) {
-  return invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_start_shared_message', {
+  // A model the provider refused for the sign-in gives way to its best available model.
+  const runRoute = routeWithAvailableModel(route ?? null);
+  return observeStartedTurn(runRoute, await invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_start_shared_message', {
     requestId,
     sessionId,
     text,
     attachmentPaths,
-    route: route ?? null,
+    route: runRoute,
     contextMessages,
     visibleTaskRecords,
     scheduledTaskSessionId,
     executionLeaseDeadlineMs,
     backgroundFollowUpRoute,
     workingFolder,
-  });
+  }));
 }
 
 export function markDesktopBackgroundFollowUpPublished(turnId: string) {
@@ -56,4 +59,20 @@ export function fetchDesktopSubsessionSnapshot(sessionId: string) {
 
 export function fetchDesktopChatActiveTurns() {
   return invokeDesktop<DesktopChatTurnSnapshot[]>('desktop_chat_active_turns');
+}
+
+/** The model and account a background session runs on. Never a credential. */
+export type DesktopBackgroundSessionRoute = {
+  model?: string | null;
+  authProvider?: string | null;
+  authChoice?: string | null;
+  thinking?: string | null;
+};
+
+export function fetchDesktopBackgroundSessionRoute(sessionId: string) {
+  return invokeDesktop<DesktopBackgroundSessionRoute | null>('desktop_chat_background_session_route', { sessionId, model: null, thinking: null });
+}
+
+export function setDesktopBackgroundSessionRoute(sessionId: string, model: string, thinking: string | null) {
+  return invokeDesktop<DesktopBackgroundSessionRoute | null>('desktop_chat_background_session_route', { sessionId, model, thinking });
 }

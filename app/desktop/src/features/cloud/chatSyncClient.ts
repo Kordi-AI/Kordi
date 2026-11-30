@@ -1,5 +1,8 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { cachedSessionSnapshot } from './session';
 import type { CloudMessage, CloudSessionTitle, CloudSyncResponse, SendCloudMessageOptions, UpdateCloudSessionTitleInput } from './authClient';
 import { ChatSyncConversationClient } from './chatSyncConversationClient';
+import { withDeletedDirectRefusals } from './cloudDeletedDirectCatalog';
 import { ChatSyncState, type ChatSyncRequest } from './chatSyncState';
 import { ChatSyncSyncClient } from './chatSyncSyncClient';
 import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncConversationInput, ChatSyncMessage } from './chatSyncTypes';
@@ -18,14 +21,27 @@ export class ChatSyncClient {
 
   constructor(options: ChatSyncClientOptions) {
     this.state = new ChatSyncState(
-      options.request,
+      withDeletedDirectRefusals(options.request, (conversationId) => this.state.conversationById.get(conversationId)),
       options.getActiveAccountId,
       options.setActiveAccountId,
       options.errorStatus,
     );
     this.conversations = new ChatSyncConversationClient(this.state);
     this.sync = new ChatSyncSyncClient(this.state);
-    this.state.bootstrap = (token) => this.sync.bootstrapChatSync(token);
+    // Several conversations missing at once (for example a batch of read
+    // receipts) share one bootstrap instead of downloading it per conversation.
+    let bootstrapInFlight: { key: string; promise: Promise<ChatSyncBootstrapResponse> } | null = null;
+    this.state.bootstrap = (token) => {
+      const key = isBrowserAppRuntime() ? JSON.stringify([token, cachedSessionSnapshot()?.organizationId]) : token;
+      if (bootstrapInFlight?.key !== key) {
+        const promise = this.sync.bootstrapChatSync(token).finally(() => {
+          if (bootstrapInFlight?.promise === promise) bootstrapInFlight = null;
+        });
+        bootstrapInFlight = { key, promise };
+      }
+      // Callers may complete fields on their response; each receives its own copy.
+      return bootstrapInFlight.promise.then((response) => ({ ...response }));
+    };
     this.state.ensureConversation = (token, input) => (
       this.conversations.ensureChatConversation(token, input)
     );
@@ -51,6 +67,18 @@ export class ChatSyncClient {
 
   sendMessage(token: string, peerAccountId: string, body: string, options: SendCloudMessageOptions): Promise<CloudMessage> {
     return this.conversations.sendMessage(token, peerAccountId, body, options);
+  }
+
+  dissolveGroup(token: string, groupSpaceId: string): Promise<void> {
+    return this.conversations.dissolveGroup(token, groupSpaceId);
+  }
+
+  dissolveGroupChannel(token: string, groupSpaceId: string, channelSessionId: string): Promise<void> {
+    return this.conversations.dissolveGroupChannel(token, groupSpaceId, channelSessionId);
+  }
+
+  leaveGroup(token: string, groupSpaceId: string): Promise<void> {
+    return this.conversations.leaveGroup(token, groupSpaceId);
   }
 
   drainOutbox(token: string, accountId: string): Promise<CloudMessage[]> {
@@ -103,12 +131,12 @@ export class ChatSyncClient {
     return this.sync.listMessageSnapshot(token, peerAccountId, limit, viewerAccountId);
   }
 
-  listHistoryPage(token: string, conversationId: string, beforeSequence?: number, limit = 200): Promise<{ messages: ChatSyncMessage[]; nextBeforeSequence: number | null; hasMore: boolean }> {
-    return this.sync.listChatConversationHistoryPage(token, conversationId, beforeSequence, limit);
+  listHistoryPage(token: string, conversationId: string, beforeSequence?: number, limit = 200, options?: { signal?: AbortSignal; aroundMessageId?: string }): Promise<{ messages: ChatSyncMessage[]; anchorMessageId?: string; nextBeforeSequence: number | null; hasMore: boolean }> {
+    return this.sync.listChatConversationHistoryPage(token, conversationId, beforeSequence, limit, options);
   }
 
   bootstrap(token: string): Promise<ChatSyncBootstrapResponse> {
-    return this.sync.bootstrapChatSync(token);
+    return this.state.bootstrap(token);
   }
 
   issueRealtimeTicket(token: string): Promise<{ ticket: string; device_id: string; expires_at: string }> {

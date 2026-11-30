@@ -1,3 +1,5 @@
+import { agentExchangeStatus, agentExchangeWaitsForViewer, withAgentExchangeProgress } from '@/features/cloud/agentExchangePresentation';
+import { toolsWithEventTaskTarget } from './toolTaskTarget';
 import { canonicalTools } from './toolMapping';
 export { canonicalTools } from './toolMapping';
 import { parseTurnSegments } from '@/features/chat/turnSegments';
@@ -5,15 +7,20 @@ import { cancelledTurnContent } from '@/features/chat/cancellation';
 import { canonicalMessageRole } from './messageRole';
 export { canonicalMessageRole } from './messageRole';
 import { canonicalIdentityAvatarSeed } from '@/features/canonical/avatarIdentity';
-import { cloudAgentFallbackErrorNotice } from '@/features/cloud/cloudAgentMessages';
+import { canonicalAgentTurnErrorText } from './agentFailureText';
 import { cloudAgentStoredReplyHasRunOutput, isCloudAgentStoredNoProviderReply, isFailedReplyTextOnlyItsError } from '@/features/cloud/cloudAgentReplyText';
 import { cloudDirectMessageDisplayText, parseCloudDirectMessageEnvelope } from '@/features/cloud/cloudDirectMessages';
 import { cloudGroupAgentConversationId } from '@/features/cloud/cloudGroupMessages';
+import { canonicalAgentSenderAvatar } from '@/features/cloud/cloudAgentAvatar';
 import { storedVoiceMessage, withoutVoiceAttachment } from '@/features/cloud/cloudVoiceMessage';
+import { normalizeFacilitatorCard } from '@/features/cloud/facilitatorCard';
+import { normalizeGroupJoinRequestCard } from '@/features/cloud/groupJoinRequest';
 import { normalizePlanCardSnapshot } from '@/features/cloud/planCardSnapshot';
+import { messageEventSourcesField } from '@/features/cloud/cloudAgentSources';
 import { isProcessingPlaceholderText, stripOutreachContextEnvelope } from '@/features/collaboration/agentPlaceholderText';
 import { compatibleSourceConversationId } from '@/features/collaboration/legacyBridgeCompatibility';
-import type { CanonicalIdentity, CanonicalSessionMessage, CanonicalSessionState, DesktopChatToolSnapshot, Message, MessageActionMetadata } from '@/kordi-app/types';
+import { isFacilitatorHandoffRequestId } from '@/features/systemAgent/systemAgentIdentity';
+import type { CanonicalIdentity, CanonicalSessionMessage, CanonicalSessionState, Message, MessageActionMetadata } from '@/kordi-app/types';
 import { isSelfReferenceName, rewriteLeadingFirstPersonAgentMention, selfDisplayName } from '@/lib/identityLabels';
 import { formatDesktopClockTime } from '@/lib/time';
 import { agentMessagePresentation, ownerScopedAgentName } from './agentMessagePresentation';
@@ -27,7 +34,6 @@ import { systemNoticeSender } from './systemNotice';
 import { isInternalCloudAgentControlMessage, isPlaceholderSessionTitleNotice, isSynchronizationOnlyCloudGroupTitleNotice, RETIRED_BY_RETRY_CONTENT_KEY } from './messageVisibility';
 
 export { ownerScopedAgentName } from './agentMessagePresentation';
-
 export { canonicalAttachments } from './attachmentMapping';
 export { isProcessingPlaceholderText,stripOutreachContextEnvelope };
 
@@ -58,57 +64,6 @@ function canonicalMessageActionWithRealSourceLabel(
       senderLabel,
     },
   };
-}
-
-function safeToolArguments(rawArguments: string) {
-  if (!rawArguments.trim()) return {};
-  try {
-    const parsed = JSON.parse(rawArguments);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
-  }
-}
-
-function contentTaskTarget(content: Record<string, unknown>) {
-  const explicit = stringValue(content.taskTarget)?.trim();
-  if (explicit) return explicit;
-  const parentSessionKind = stringValue(content.parentSessionKind)?.trim().toLowerCase();
-  const parentGroupSpaceId = stringValue(content.parentGroupSpaceId)?.trim();
-  const parentSessionTitle = stringValue(content.parentSessionTitle)?.trim();
-  if (parentSessionKind === 'group' || parentGroupSpaceId || parentSessionTitle?.startsWith('Group:')) {
-    return `Group: ${parentSessionTitle || parentGroupSpaceId || 'Shared session'}`;
-  }
-  const targetDisplayName = stringValue(content.targetDisplayName)?.trim();
-  if (targetDisplayName) return `User: ${targetDisplayName}`;
-  return null;
-}
-
-function toolHasTaskTarget(tool: DesktopChatToolSnapshot) {
-  const args = safeToolArguments(tool.arguments);
-  return Boolean(
-    stringValue(args.taskTarget)
-      || stringValue(args.task_target)
-      || stringValue(args.targetAudience)
-      || stringValue(args.target_audience)
-      || stringValue(args.targetGroup)
-      || stringValue(args.target_group)
-      || stringValue(args.targetUser)
-      || stringValue(args.target_user),
-  );
-}
-
-function toolsWithEventTaskTarget(tools: DesktopChatToolSnapshot[], content: Record<string, unknown>) {
-  const target = contentTaskTarget(content);
-  if (!target) return tools;
-  return tools.map((tool) => {
-    const name = tool.name.trim().toLowerCase();
-    if ((name !== 'task_operator' && name !== 'update_plan') || toolHasTaskTarget(tool)) return tool;
-    return {
-      ...tool,
-      arguments: JSON.stringify({ ...safeToolArguments(tool.arguments), taskTarget: target }),
-    };
-  });
 }
 
 export function directCollaborationSourceEventForOutreachDuplicate(message: CanonicalSessionMessage) {
@@ -204,7 +159,7 @@ export function processingAgentMessage(
     sender: ownerScopedAgentName(target, identityById, profileHumanIdentityId) ?? target.displayName,
     senderType: 'agent',
     senderProfileImageUrl: target.profileImageUrl ?? null,
-    senderAvatarSeed: target.avatarKey ?? null,
+    senderAvatarSeed: canonicalIdentityAvatarSeed(target) ?? target.avatarKey ?? null,
     isOwnMessage: false,
     showSenderMeta: role === 'external-agent',
     text: '',
@@ -245,7 +200,7 @@ export function cancelledCollaborationAgentDelegationMessage(
     sender: ownerScopedAgentName(target, identityById, profileHumanIdentityId) ?? target.displayName,
     senderType: 'agent',
     senderProfileImageUrl: target.profileImageUrl ?? null,
-    senderAvatarSeed: target.avatarKey ?? null,
+    senderAvatarSeed: canonicalIdentityAvatarSeed(target) ?? target.avatarKey ?? null,
     isOwnMessage: false,
     showSenderMeta: role === 'external-agent',
     text: '',
@@ -291,7 +246,7 @@ export function mapCanonicalMessage(
   const identity = identityById.get(message.senderIdentityId);
   const role = canonicalMessageRole(message, identity, profileHumanIdentityId);
   const messageKind = message.messageKind; const isAgentTurn = messageKind === 'agent-turn' || role === 'owned-agent' || role === 'external-agent';
-  const completed = canonicalMessageIsComplete(message, content);
+  const completed = canonicalMessageIsComplete(message, content); const senderAvatar = canonicalAgentSenderAvatar({ identity, senderIdentityId: message.senderIdentityId, ownerAccountId: stringValue(content.senderOwnerAccountId), identityById });
   const deliveryState = isAgentTurn && !completed && contentRecord(content.execution).phase === 'queued'
     ? 'queued'
     : stringValue(content.deliveryState)?.trim().toLowerCase();
@@ -302,6 +257,9 @@ export function mapCanonicalMessage(
   const legacyCollaborationAgentFailure = isAgentTurn && failed && sourceTransport.startsWith('desktop-bridge');
   const sourceConversationId = compatibleSourceConversationId(content)?.trim();
   const sourceRequestId = stringValue(content.requestId)?.trim();
+  const reportedRunStatus = deliveryState === 'processing' && isFacilitatorHandoffRequestId(sourceRequestId)
+    ? 'running'
+    : content.hostedRunStatus;
   const desktopEntryId = stringValue(content.desktopEntryId)?.trim()
     || (sourceTransport === 'cloud-self-agent' && message.senderRole === 'user' ? message.sourceEventId?.trim() : undefined);
   const parentMessageId = message.parentMessageId?.trim();
@@ -389,7 +347,10 @@ export function mapCanonicalMessage(
   const isProcessingAgentPlaceholder = isAgentTurn
     && (deliveryState === 'queued' || deliveryState === 'processing')
     && (!rawDisplayText.trim() || isProcessingPlaceholderText(rawDisplayText));
-  const displayText = isProcessingAgentPlaceholder || legacyCollaborationAgentFailure || noProviderFailure || (isAgentTurn && statusFailed && isFailedReplyTextOnlyItsError(rawDisplayText, stringValue(content.error))) ? '' : rawDisplayText;
+  // A task slot that waits or processes (#2416) carries a status line for older
+  // clients; its progress header already says it, so it is never reply text.
+  const agentExchangeStatusLine = isAgentTurn && deliveryState === 'processing' && Boolean(agentExchangeStatus(content.agentExchangeStatus));
+  const displayText = isProcessingAgentPlaceholder || agentExchangeStatusLine || legacyCollaborationAgentFailure || noProviderFailure || (isAgentTurn && statusFailed && isFailedReplyTextOnlyItsError(rawDisplayText, stringValue(content.error))) ? '' : rawDisplayText;
   // A reply that ended early keeps its partial text and marks how it ended.
   const rawEnding = isAgentTurn && completed && displayText.trim() ? stringValue(content.ending) : undefined;
   const ending = rawEnding === 'stopped' || rawEnding === 'interrupted' ? rawEnding : undefined;
@@ -398,11 +359,9 @@ export function mapCanonicalMessage(
     ? cancelledTurnContent(displayText, cancelledByRole ? `Request canceled by ${cancelledByRole}.` : displayText.trim() || 'Request canceled.')
     : null;
   const rawErrorText = stringValue(content.error) ?? (noProviderFailure ? rawDisplayText : null) ?? 'Message failed';
-  const agentTurnErrorText = failed
-    ? sourceTransport.startsWith('cloud-') || rawErrorText.toLowerCase().includes('cloud fallback')
-      ? cloudAgentFallbackErrorNotice({ message: rawErrorText })
-      : rawErrorText
-    : null;
+  const agentOwnerName = (identity?.kind === 'agent' && identity.ownerIdentityId ? identityById.get(identity.ownerIdentityId)?.displayName : null) ?? stringValue(content.senderOwnerName);
+  const agentTurnErrorText = failed ? canonicalAgentTurnErrorText({ message, failureCode: content.failureCode, storedError: rawErrorText,
+    legacyCollaborationFailure: legacyCollaborationAgentFailure, viewerOwnsAgent: role === 'owned-agent', agentName: sender, ownerName: agentOwnerName }) : null;
   const sourceHumanIdentity = identity?.kind === 'agent' && identity.ownerIdentityId
     ? identityById.get(identity.ownerIdentityId)
     : identity;
@@ -418,7 +377,10 @@ export function mapCanonicalMessage(
   const sourceMessage = canonicalMessageActionSourceReference(messageAction);
   if (role === 'system' && !displayText.trim()) return null;
   const voiceMessage = storedVoiceMessage(content.voiceMessage, isOwnMessage);
-  return {
+  const planCard = normalizePlanCardSnapshot(content.planCard);
+  const facilitatorCard = normalizeFacilitatorCard(content.facilitatorCard);
+  const groupJoinRequest = normalizeGroupJoinRequestCard(content.groupJoinRequest);
+  return withAgentExchangeProgress({
     id: message.id,
     // A message typed in this window keeps its canonical id as its render
     // identity from the first frame, as the optimistic copy and the runtime
@@ -432,13 +394,17 @@ export function mapCanonicalMessage(
     isForkSnapshot: sourceTransport === 'canonical-fork-snapshot' || undefined,
     role,
     sender,
+    // Persist the source account name, never the viewer-relative bubble label.
+    sourceSenderLabel: isAgentTurn ? sender
+      : contentSender && !isSelfReferenceName(contentSender) ? contentSender
+        : identity?.displayName || sender,
     senderOwnerName: agentPresentation.senderOwnerName,
     senderIdentityId: message.senderIdentityId,
     senderType: isAgentTurn || identity?.kind === 'agent' ? 'agent' : 'human',
-    senderProfileImageUrl: identity?.profileImageUrl ?? null,
-    senderAvatarSeed: canonicalIdentityAvatarSeed(identity),
+    senderProfileImageUrl: senderAvatar.imageUrl,
+    senderAvatarSeed: senderAvatar.seed,
     isOwnMessage,
-    showSenderMeta: role === 'person' || role === 'external-agent', ...systemNoticeSender(messageKind, identity),
+    showSenderMeta: role === 'person' || role === 'external-agent', ...systemNoticeSender(messageKind, identity, planCard, isOwnMessage, identityById, Boolean(facilitatorCard)),
     text: isAgentTurn ? '' : displayText,
     time,
     timestampMs: message.createdAtMs,
@@ -446,17 +412,18 @@ export function mapCanonicalMessage(
     callActivity: canonicalCallActivity(message, content, isOwnMessage),
     messageKind: voiceMessage ? 'voice' : role === 'system' ? stringValue(content.kind) ?? messageKind : undefined,
     voiceMessage,
-    planCard: normalizePlanCardSnapshot(content.planCard),
+    planCard, facilitatorCard, ...(groupJoinRequest ? { groupJoinRequest } : {}), ...messageEventSourcesField(content.sources),
     detail: stringValue(content.detail),
     attachments: withoutVoiceAttachment(canonicalAttachments(content.attachments), voiceMessage),
     mentions,
     replyToMessageId: replyToMessageId ?? undefined,
+    ...(isAgentTurn && stringValue(content.cloudGroupMessageId) && !sourceRequestId && !replyToMessageId ? { answersNoRequest: true } : {}),
     replyAliasIds: replyAliasIds.length ? replyAliasIds : undefined,
     readReceiptSummary: isOwnMessage && role === 'user' ? canonicalReadReceiptSummary(content, identityById) : null,
     messageAction,
     sourceMessage,
     ...canonicalMessageReactionMetadata(message, content, sourceTransport),
-    cloudMessageVersion: numberValue(content.cloudMessageVersion) ?? null, editedAt: stringValue(content.editedAt) ?? null, statusChips: role === 'user' ? [canonicalUserStatusChip(message, content)] : undefined,
+    cloudMessageVersion: numberValue(content.cloudMessageVersion) ?? null, editedAt: content.agentExchangeStatus ? null : stringValue(content.editedAt) ?? null, statusChips: role === 'user' ? [canonicalUserStatusChip(message, content)] : undefined,
     turn: isAgentTurn
       ? {
           id: `canonical-turn:${message.id}`,
@@ -472,15 +439,22 @@ export function mapCanonicalMessage(
           completedAtMs: numberValue(content.completedAtMs) ?? (execution.completed === true ? numberValue(execution.updatedAtMs) : undefined),
           completed,
           succeeded: completed && !failed && !cancelled,
-          error: cancelled || ending ? null : failed ? (legacyCollaborationAgentFailure ? 'Message failed' : agentTurnErrorText) : null,
+          error: cancelled || ending ? null : agentTurnErrorText,
           ...(ending ? { ending } : {}),
           replyToMessageId,
           pendingCollaborationAgentRequest,
-          hostedRunStatus: !completed && (content.hostedRunStatus === 'queued' || content.hostedRunStatus === 'leased' || content.hostedRunStatus === 'running')
-            ? content.hostedRunStatus : undefined,
+          hostedRunStatus: !completed && (reportedRunStatus === 'queued' || reportedRunStatus === 'leased' || reportedRunStatus === 'running')
+            ? reportedRunStatus : undefined,
+          // A reply row the server stored exists only because the server has the request.
+          ...(isHostedCloudAgentTurn && typeof content.cloudMessageVersion === 'number' ? { serverStored: true } : {}),
         }
       : undefined,
-  };
+  }, content.agentExchangeStatus, content.agentExchangeWaitingFor, agentExchangeWaitsForViewer(
+    content.agentExchangeWaitingForAccountId,
+    // The viewer's cloud account, from their profile identity.
+    trimmedProfileIdentityId ? identityById.get(trimmedProfileIdentityId)?.humanId?.trim() || null : null,
+    content.agentExchangeWaitingForRequester === true && role === 'owned-agent',
+  ));
 }
 
 export { contentRecord,numberValue,stringValue } from "./messageContent";

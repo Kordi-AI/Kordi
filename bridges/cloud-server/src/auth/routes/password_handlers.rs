@@ -1,8 +1,15 @@
 use super::*;
+use crate::auth::rate_limit::{SIGNUP_ADDRESS_LIMIT, SIGNUP_EMAIL_LIMIT};
+use crate::organizations::admission::hooks::record_verified_primary_email;
+mod existing_account;
 #[cfg(test)]
 mod legacy_signup_tests;
 mod login;
 mod signup_avatar;
+use existing_account::{
+    add_password_to_existing_account, email_in_use, existing_email_account,
+    PasswordForExistingAccount,
+};
 pub(super) use login::login;
 use signup_avatar::{apply_deferred_signup_avatar, deferred_signup_avatar_bytes, signup_avatar};
 
@@ -15,7 +22,10 @@ pub(super) async fn signup(
     Json(req): Json<SignupRequest>,
 ) -> Response {
     let peer_ip = client_ip(&headers, connect_info.as_ref());
-    if let RateLimitDecision::Limited { retry_after } = rate_limiter.observe_ip(peer_ip).await {
+    if let RateLimitDecision::Limited { retry_after } = rate_limiter
+        .observe_address_limit(SIGNUP_ADDRESS_LIMIT, peer_ip)
+        .await
+    {
         return limited_response(retry_after);
     }
 
@@ -23,6 +33,12 @@ pub(super) async fn signup(
         Ok(value) => value,
         Err(err_value) => return map_email_format(err_value),
     };
+    if let RateLimitDecision::Limited { retry_after } = rate_limiter
+        .observe_identifier_limit(SIGNUP_EMAIL_LIMIT, &normalized_email)
+        .await
+    {
+        return limited_response(retry_after);
+    }
     if let Err(policy_err) = validate_password_strength(&req.password) {
         return map_password_policy(policy_err);
     }
@@ -40,7 +56,11 @@ pub(super) async fn signup(
             };
             Some((email_service, verification_id, verification_code))
         }
-        (None, None) if state.legacy_signup_is_open() => None,
+        (None, None)
+            if state.legacy_signup_is_open() && !state.admission().requires_verified_email() =>
+        {
+            None
+        }
         _ => {
             return err("email_verification_required", "Verify your email with the code sent to your inbox before creating an account. Update Kordi if the code field is unavailable.", StatusCode::BAD_REQUEST);
         }
@@ -74,45 +94,55 @@ pub(super) async fn signup(
     let pool = state.db_pool();
 
     // The partial unique index on LOWER(primary_email) remains the backstop.
-    let existing: Option<(String,)> =
-        match query_as("SELECT account_id FROM cloud_accounts WHERE LOWER(primary_email) = $1")
-            .bind(&normalized_email)
-            .fetch_optional(pool)
-            .await
-        {
-            Ok(value) => value,
-            Err(_) => {
-                return err(
-                    "server_error",
-                    "Database error.",
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                );
-            }
-        };
-    if existing.is_some() {
-        return err(
-            "email_in_use",
-            "An account with this email already exists.",
-            StatusCode::CONFLICT,
-        );
-    }
-
-    let password_hash = match tokio::task::spawn_blocking({
-        let plaintext = req.password.clone();
-        let config = *hasher_config.as_ref();
-        move || hash_password(&plaintext, config)
-    })
-    .await
-    {
-        Ok(Ok(hash)) => hash,
-        _ => {
+    let existing = match existing_email_account(pool, &normalized_email).await {
+        Ok(value) => value,
+        Err(_) => {
             return err(
                 "server_error",
-                "Could not hash password.",
+                "Database error.",
                 StatusCode::INTERNAL_SERVER_ERROR,
             );
         }
     };
+    if let Some(existing) = existing {
+        // An account created through Google or GitHub gains a password once
+        // the emailed code proves the address; it never gets a twin account.
+        return match email_proof {
+            Some((email_service, verification_id, verification_code))
+                if existing.accepts_password() =>
+            {
+                add_password_to_existing_account(PasswordForExistingAccount {
+                    state: &state,
+                    rate_limiter: &rate_limiter,
+                    hasher_config: *hasher_config.as_ref(),
+                    peer_ip,
+                    account_id: &existing.account_id,
+                    normalized_email: &normalized_email,
+                    password: &req.password,
+                    display_name: display_name.as_deref(),
+                    registration: &registration,
+                    email_service,
+                    verification_id,
+                    verification_code,
+                })
+                .await
+            }
+            _ => email_in_use(),
+        };
+    }
+
+    let password_hash =
+        match hash_password_queued(req.password.clone(), *hasher_config.as_ref()).await {
+            Ok(hash) => hash,
+            Err(PasswordWorkError::Busy) => return password_busy_response(),
+            Err(PasswordWorkError::Failed) => {
+                return err(
+                    "server_error",
+                    "Could not hash password.",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                );
+            }
+        };
 
     let now = Utc::now().to_rfc3339();
     let account_id = format!("acct_{}", uuid::Uuid::new_v4().simple());
@@ -176,6 +206,16 @@ pub(super) async fn signup(
             }
             return super::signup_email_handlers::signup_code_error(error);
         }
+    }
+    if let Err(error) = state
+        .admission()
+        .admit_identity(pool, Some(&normalized_email), email_proof.is_some())
+        .await
+    {
+        if tx.commit().await.is_err() {
+            return crate::auth::admission::AdmissionError::Unavailable.response();
+        }
+        return error.response();
     }
     // Only an emailed code proves ownership; a legacy signup stays unverified.
     let email_verified_at = email_proof.is_some().then_some(&now);
@@ -292,6 +332,9 @@ pub(super) async fn signup(
         eprintln!(
             "[auth] legacy signup without email code created unverified account {account_id}"
         );
+    } else {
+        let admission = state.organization_admission();
+        record_verified_primary_email(state.db_pool(), admission, &account_id).await;
     }
     apply_deferred_signup_avatar(&state, &account_id, &avatar, &now, deferred_avatar_bytes).await;
     rate_limiter

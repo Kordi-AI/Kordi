@@ -1,0 +1,55 @@
+{
+  "kind": "systemAgent",
+  "id": "organizer-cancels",
+  "description": "The organizer calls a confirmed picnic off.",
+  "title": "Weekend",
+  "members": [
+    {
+      "key": "maya",
+      "name": "Maya Chen"
+    },
+    {
+      "key": "jordan",
+      "name": "Jordan Lee"
+    },
+    {
+      "key": "riya",
+      "name": "Riya Shah"
+    }
+  ],
+  "card": {
+    "organizer": "maya",
+    "title": "Picnic at Riverside Park",
+    "state": "confirmed",
+    "startAt": "{{d+4}}T12:00:00+00:00",
+    "location": "Riverside Park"
+  },
+  "turns": [
+    {
+      "expect": {
+        "reply": "any",
+        "allowedActions": [],
+        "card": {
+          "state": [
+            "canceled"
+          ],
+          "sameCard": true
+        }
+      },
+      "stub": [
+        {
+          "final": {
+            "message": null,
+            "hooksHandled": []
+          }
+        }
+      ],
+      "cardActions": [
+        {
+          "action": "cancel",
+          "by": "maya"
+        }
+      ]
+    }
+  ]
+}

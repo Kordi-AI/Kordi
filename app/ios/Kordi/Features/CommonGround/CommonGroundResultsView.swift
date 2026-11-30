@@ -3,6 +3,8 @@ import SwiftUI
 private enum CommonGroundRoomTab: String, CaseIterable, Identifiable {
     case people = "People"
     case topics = "Topics"
+    /// Only when the server has the room gallery.
+    case gallery = "Gallery"
     var id: Self { self }
 }
 
@@ -27,6 +29,7 @@ struct CommonGroundResultsView: View {
     @EnvironmentObject private var model: CommonGroundModel
     @EnvironmentObject private var appModel: AppModel
     @Environment(\.commonGroundOpenConversation) private var openConversation
+    @Environment(\.scenePhase) private var scenePhase
     let code: String
     @Binding var path: [CommonGroundRoute]
     @State private var tab = CommonGroundRoomTab.people
@@ -40,19 +43,8 @@ struct CommonGroundResultsView: View {
     var body: some View {
         let topics = results?.topics ?? []
         CommonGroundPage(onBack: { path = [] }) {
-            CommonGroundHero(title: model.roomTitle(code), status: status(topics: topics.count)) {
-                CommonGroundStack(people: [model.me] + members, size: 92)
-            } actions: {
-                if !closed {
-                    CommonGroundActions(columns: 2) {
-                        ShareLink(item: code) {
-                            SessionProfileActionLabel(title: "Share code", symbol: "square.and.arrow.up", tint: chatTheme.accent, isSelected: false)
-                        }
-                        .buttonStyle(.plain)
-                        SessionProfileActionButton(title: "Leave", symbol: "rectangle.portrait.and.arrow.right", tint: chatTheme.accent, action: leave)
-                    }
-                }
-            }
+            CommonGroundRoomHeader(title: model.roomTitle(code), status: status(topics: topics.count),
+                                   code: code, people: [model.me] + members, closed: closed, leave: leave)
 
             VStack(spacing: 16) {
                 CommonGroundSharingRow(code: code)
@@ -62,13 +54,18 @@ struct CommonGroundResultsView: View {
                 invitationsSection
                 groupsSection
                 Picker("Room content", selection: $tab) {
-                    ForEach(CommonGroundRoomTab.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(model.galleryEnabled ? CommonGroundRoomTab.allCases : [.people, .topics]) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                CommonGroundSection {
-                    switch tab {
-                    case .people: peopleRows
-                    case .topics: topicRows(topics)
+                if tab == .gallery, model.galleryEnabled {
+                    CommonGroundGalleryTab(code: code, roomTitle: model.roomTitle(code), roomTopics: topics.map(\.label),
+                                           closed: closed, path: $path)
+                } else {
+                    CommonGroundSection {
+                        switch tab {
+                        case .people, .gallery: peopleRows
+                        case .topics: topicRows(topics)
+                        }
                     }
                 }
                 if closed {
@@ -80,11 +77,26 @@ struct CommonGroundResultsView: View {
             }
             .padding(.horizontal, 16)
         }
-        .task(id: results?.status) {
-            if results == nil { await model.loadResults(code, quiet: true) }
-            await model.waitForResults(code)
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await model.followRoomResults(code)
         }
-        .task { if room == nil { await model.refreshRoom(code) } }
+        .task(id: scenePhase) {
+            // An older server answers with no route, which keeps the segment hidden.
+            guard scenePhase == .active else { return }
+            await model.loadGallery(code)
+        }
+        .onChange(of: tab) { _, tab in
+            guard tab == .gallery else { return }
+            Task { await model.loadGallery(code, quiet: model.gallery.lists[code] != nil) }
+        }
+        .onChange(of: model.galleryEnabled) { _, enabled in
+            if !enabled, tab == .gallery { tab = .people }
+        }
+        .refreshable {
+            if await model.refreshRoom(code) { await model.loadResults(code, quiet: true) }
+            await model.loadGallery(code)
+        }
         .sheet(item: $draft) { draft in
             CommonGroundStartGroupSheet(
                 defaultName: draft.name,
@@ -137,7 +149,9 @@ struct CommonGroundResultsView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                if !closed {
+                if let group = group(for: suggestion) {
+                    topicGroupAction(group)
+                } else if !closed {
                     Button("Start group") { draft = CommonGroundGroupDraft(theme: suggestion, me: model.me.accountId) }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
@@ -191,18 +205,78 @@ struct CommonGroundResultsView: View {
                             }
                         }
                         Spacer(minLength: 8)
-                        if group.joined {
-                            Button("Open") { Task { await openGroup(group.groupSpaceId, conversationId: group.conversationId) } }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                        }
+                        groupAction(group)
                     }
                     .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
                     .padding(.vertical, 8)
                     .frame(minHeight: SessionDetailMetrics.rowMinHeight)
+                    // Requests sent while the room was open can still be answered after it closes.
+                    if group.joined {
+                        ForEach(group.requests) { request in
+                            SessionDetailSeparator(leading: SessionDetailMetrics.rowHorizontalInset)
+                            joinRequestRow(request)
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// Open for members; Ask to join or Requested while the room is open;
+    /// nothing after a decline.
+    @ViewBuilder private func groupAction(_ group: CommonGroundGroup) -> some View {
+        let busyKey = CommonGroundModel.joinRequestBusyKey(groupSpaceId: group.groupSpaceId)
+        if group.joined {
+            Button("Open") { Task { await openGroup(group.groupSpaceId, conversationId: group.conversationId) } }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        } else if !closed, let request = group.joinRequest, request.isPending {
+            Button("Requested") {
+                Task { await model.cancelJoinRequest(code: code, groupSpaceId: group.groupSpaceId, requestId: request.requestId) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .tint(Color.primary)
+            .disabled(model.busy == busyKey)
+            .accessibilityHint("Cancels the request")
+        } else if !closed, group.canAskToJoin {
+            Button("Ask to join") {
+                Task { await model.askToJoin(code: code, groupSpaceId: group.groupSpaceId) }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(model.busy == busyKey)
+        }
+    }
+
+    /// Someone waiting to join, under the group row, for approvers.
+    private func joinRequestRow(_ request: CommonGroundPendingJoinRequest) -> some View {
+        let busy = model.busy == CommonGroundModel.decideBusyKey(requestId: request.requestId)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                CommonGroundAvatar(person: request.person, size: 30)
+                Text("\(request.person.displayName) asked to join")
+                    .font(.body)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button("Decline") {
+                    Task { await model.decideJoinRequest(code: code, requestId: request.requestId, approve: false) }
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.primary)
+                Button("Approve") {
+                    Task { await model.decideJoinRequest(code: code, requestId: request.requestId, approve: true) }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .controlSize(.small)
+            .disabled(busy)
+        }
+        .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
+        .padding(.vertical, 10)
     }
 
     @ViewBuilder private var peopleRows: some View {
@@ -211,7 +285,14 @@ struct CommonGroundResultsView: View {
             CommonGroundRow(title: results?.isMatching == true ? "Matching" : "No matches yet")
         } else {
             CommonGroundPeopleRows(
-                entries: people.map { .init(person: $0.person, subtitle: $0.headline, score: $0.score) }
+                entries: people.map {
+                    .init(
+                        person: $0.person,
+                        subtitle: $0.estimated ? "" : $0.headline,
+                        score: $0.estimated ? nil : $0.score,
+                        matching: $0.estimated
+                    )
+                }
             ) { person in
                 model.view(person.accountId, through: model.sharedProfileID(inRoom: code))
                 path.append(.match(person.accountId))
@@ -236,7 +317,9 @@ struct CommonGroundResultsView: View {
                 }
                 Spacer(minLength: 8)
                 CommonGroundStack(people: topic.people, size: 28)
-                if !closed {
+                if let group = group(for: topic) {
+                    topicGroupAction(group)
+                } else if !closed {
                     Button("Start") { draft = CommonGroundGroupDraft(theme: topic, me: model.me.accountId) }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
@@ -246,6 +329,22 @@ struct CommonGroundResultsView: View {
             .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
             .padding(.vertical, 8)
             .frame(minHeight: SessionDetailMetrics.rowMinHeight)
+        }
+    }
+
+    private func group(for theme: CommonGroundTheme) -> CommonGroundGroup? {
+        let topic = theme.label.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return results?.groups.first { $0.topic == topic }
+    }
+
+    @ViewBuilder private func topicGroupAction(_ group: CommonGroundGroup) -> some View {
+        if !group.joined, !closed, let invitation = results?.invitations.first(where: { $0.groupSpaceId == group.groupSpaceId }) {
+            Button("Join") { Task { await join(invitation) } }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(model.busy == "invite:\(invitation.invitationRef)")
+        } else {
+            groupAction(group)
         }
     }
 
@@ -308,7 +407,7 @@ struct CommonGroundStartGroupSheet: View {
                 }
             }
             .buttonStyle(CommonGroundPrimaryButtonStyle())
-            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || selected.isEmpty || model.busy == "group")
+            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || selected.isEmpty || model.busy == "group")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)

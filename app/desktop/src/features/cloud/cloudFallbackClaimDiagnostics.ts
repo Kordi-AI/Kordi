@@ -1,4 +1,5 @@
 import type { CloudAuthErrorCode } from './authClient';
+import { isAgentUnavailableRefusal } from './agentRestrictions';
 
 export type CloudFallbackClaimFailureDiagnostic = {
   errorCode: CloudAuthErrorCode;
@@ -49,9 +50,10 @@ function cloudFallbackClaimErrorCode(error: unknown): CloudAuthErrorCode {
 
 export function cloudFallbackClaimErrorIsRetryable(error: unknown): boolean {
   const code = cloudFallbackClaimErrorCode(error);
+  // `agent_not_available` is a final refusal: the request names no agent
+  // this account may run, and asking again only repeats it.
   return code === 'network_error'
     || code === 'owner_online'
-    || code === 'agent_not_available'
     || code === 'rate_limited'
     || code === 'server_error';
 }
@@ -77,4 +79,14 @@ export function cloudFallbackClaimFailureDiagnostic(
       ? 'retry'
       : 'terminal',
   };
+}
+
+/**
+ * What a failed claim means for the request: the generic refusal ends it at
+ * once ("isn't available"), a transient error is retried, anything else
+ * waits for the no-reply timeout.
+ */
+export function cloudFallbackClaimFailureResult(error: unknown): 'refused' | 'retryable-failure' | 'terminal-failure' {
+  if (isAgentUnavailableRefusal(error)) return 'refused';
+  return cloudFallbackClaimErrorIsRetryable(error) ? 'retryable-failure' : 'terminal-failure';
 }

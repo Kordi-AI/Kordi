@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "bunVersion": "1.4.4",
+  "sources": {
+    "bun": {
+      "url": "https://codeload.github.com/oven-sh/bun/tar.gz/refs/tags/bun-v1.4.4",
+      "sha256": "00ce37fa5ac393a7d225bcf847365982fceb818b56a19b6884fefd67918468ff"
+    },
+    "javascriptcore": {
+      "git": "https://github.com/oven-sh/WebKit.git",
+      "revision": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "sha256": "405ad971e27cf0f2f16b933f78bf1f182c2ca9310d413a8b9ec0e3e9adf15740"
+    },
+    "tinycc": {
+      "url": "https://codeload.github.com/oven-sh/tinycc/tar.gz/05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+      "sha256": "50750680312923a59fdd36ae41f7091d8e35e51909d0e0b25b0b33ea9534bc08"
+    }
+  }
+}

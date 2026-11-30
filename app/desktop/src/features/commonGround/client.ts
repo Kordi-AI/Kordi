@@ -6,13 +6,17 @@ import { cloudApiBaseUrl } from '@/features/cloud/cloudApiEnvironment';
 import { cloudFetchImpl } from '@/features/cloud/cloudTransport';
 import { loadSession } from '@/features/cloud/session';
 import { isCardDesign, isCardIcon } from './cardDesign';
+import { galleryRoutes } from './clientGallery';
+import { nearbyRoutes } from './clientNearby';
 import type {
-  CgBuildRequest, CgCreatedGroup, CgDocument, CgCreateRoomInput, CgGroup, CgJoinInput, CgMatch, CgMeetInput, CgOwnerView, CgPairCode, CgPerson,
-  CgPersonCard, CgProfile, CgProfileInput, CgProfilePatch, CgRecentEntry, CgRelationship, CgResults, CgRoom, CgRoomPreview, CgRoomSummary, CgRoutedMemory,
-  CgTopicLists,
+  CgBuildRequest, CgCreatedGroup, CgDocument, CgCreateRoomInput, CgGroup, CgGroupInviteResult, CgInviteGroup, CgJoinInput, CgJoinRequestStatus, CgMatch, CgMeetInput, CgOwnerView, CgPairCode, CgPerson,
+  CgPersonCard, CgPersonGroups, CgProfile, CgProfileInput, CgProfilePatch, CgRankedPerson, CgReason, CgRecentEntry, CgRelationship, CgResults, CgRoom, CgRoomPreview,
+  CgRoomSummary, CgRoutedMemory, CgTopicLists, CgTrade,
 } from './types';
 
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Starting a build reads the linked pages first, so it may take longer than other calls. */
+export const BUILD_REQUEST_TIMEOUT_MS = 60_000;
 
 export class CommonGroundError extends Error {
   readonly status: number;
@@ -43,6 +47,15 @@ export function isRouteMissing(error: unknown): boolean {
   return error instanceof CommonGroundError && error.routeMissing;
 }
 
+/**
+ * A failure that says nothing about whether the server did the work: no answer (timeout or
+ * network), or a server error other than Grounding being unavailable.
+ */
+export function isTransientFailure(error: unknown): boolean {
+  if (!(error instanceof CommonGroundError)) return false;
+  return error.status === 0 || error.status === 408 || (error.status >= 500 && error.code !== 'common_ground_unavailable');
+}
+
 /** One line for a failed request; rate limits name the wait in minutes. */
 export function commonGroundErrorMessage(error: unknown): string {
   if (error instanceof CommonGroundError && error.status === 429) {
@@ -65,6 +78,7 @@ export type CommonGroundClientOptions = {
   fetchImpl?: () => typeof fetch;
   token?: () => Promise<string>;
   timeoutMs?: number;
+  buildTimeoutMs?: number;
 };
 
 export type CgResponse<T> = { status: number; body: T };
@@ -96,6 +110,48 @@ function withRelationship<T extends { person: CgPerson; relationship?: CgRelatio
   return relationship && body.person ? { ...body, person: { ...body.person, relationship } } : body;
 }
 
+/** Newer servers list everyone, marking quick estimates with `estimated: true`; the key is absent otherwise. */
+function rankedPerson(entry: CgRankedPerson): CgRankedPerson {
+  const { estimated, ...rest } = withRelationship(entry);
+  return estimated === true ? { ...rest, estimated: true } : rest;
+}
+
+const stringOf = (value: unknown) => (typeof value === 'string' ? value : '');
+const records = (value: unknown): Array<Record<string, unknown>> =>
+  Array.isArray(value) ? value.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object') : [];
+
+function reasonsOf(value: unknown): CgReason[] {
+  return records(value).map((item) => ({ topic: stringOf(item.topic), theirTopic: stringOf(item.theirTopic), why: stringOf(item.why) })).filter((item) => item.topic);
+}
+
+function tradesOf(value: unknown): CgTrade[] {
+  return records(value).map((item) => ({ topic: stringOf(item.topic), for: stringOf(item.for), why: stringOf(item.why) })).filter((item) => item.topic);
+}
+
+/** A 202 match from newer servers carries the quick estimate's topics; older servers send none and nothing is added. */
+function matchEstimate(body: Partial<CgMatch>): Partial<CgMatch> {
+  const raw = body as Record<string, unknown>;
+  if (!['shared', 'youBring', 'theyBring'].some((key) => Array.isArray(raw[key]))) return {};
+  return {
+    ...(typeof body.score === 'number' ? { score: body.score } : {}),
+    ...(typeof body.headline === 'string' ? { headline: body.headline } : {}),
+    shared: reasonsOf(raw.shared),
+    youBring: tradesOf(raw.youBring),
+    theyBring: tradesOf(raw.theyBring),
+    nextStep: stringOf(raw.nextStep),
+    estimated: true,
+  };
+}
+
+/**
+ * A 200 match is ready. When no model run may be queued, the server answers ready with only the
+ * estimate (`estimated: true`, empty reasons); it is read like a pending estimate and not polled.
+ */
+function readyMatch(body: CgMatch): CgMatch {
+  const { estimated, ...rest } = body;
+  return estimated === true ? { ...rest, ...matchEstimate(body), estimated: true, status: 'ready' } : { ...rest, status: 'ready' };
+}
+
 /** Groups carry `topic` from newer servers; a missing field is null. */
 function withTopic(group: CgGroup): CgGroup {
   return {
@@ -122,10 +178,12 @@ function roomSummary(entry: Partial<CgRoomSummary> & { code: string }): CgRoomSu
 
 /** A routed memory from the server; missing fields read as empty. */
 export function routedMemoryOf(entry: Partial<CgRoutedMemory>): CgRoutedMemory {
+  const categories = Array.isArray(entry.categories) ? entry.categories.filter((category): category is string => typeof category === 'string' && category.length > 0) : [];
   return {
     memoryId: entry.memoryId ?? '',
     text: entry.text ?? '',
     category: typeof entry.category === 'string' ? entry.category : null,
+    ...(categories.length > 0 ? { categories } : {}),
     updatedAt: entry.updatedAt ?? '',
     profileId: typeof entry.profileId === 'string' && entry.profileId ? entry.profileId : null,
     profileIds: Array.isArray(entry.profileIds) ? entry.profileIds.filter((id): id is string => typeof id === 'string' && id.length > 0) : [],
@@ -138,19 +196,33 @@ export function profileOf(entry: CgProfile): CgProfile {
   return { ...entry, design: isCardDesign(entry.design) ? entry.design : null, icon: isCardIcon(entry.icon) ? entry.icon : null };
 }
 
+/** A group from the person-page picker; missing members and counts read as empty. */
+function inviteGroupOf(entry: Partial<CgInviteGroup>): CgInviteGroup | null {
+  if (typeof entry?.groupSpaceId !== 'string' || !entry.groupSpaceId) return null;
+  const members = Array.isArray(entry.members) ? entry.members : [];
+  return {
+    groupSpaceId: entry.groupSpaceId,
+    conversationId: typeof entry.conversationId === 'string' ? entry.conversationId : null,
+    name: typeof entry.name === 'string' && entry.name ? entry.name : 'Group',
+    memberCount: typeof entry.memberCount === 'number' ? entry.memberCount : members.length,
+    members,
+    state: entry.state === 'member' || entry.state === 'invited' ? entry.state : null,
+  };
+}
+
 export function createCommonGroundClient(options: CommonGroundClientOptions = {}) {
   const baseUrl = options.baseUrl ?? (() => cloudApiBaseUrl());
   const fetchImpl = options.fetchImpl ?? (() => cloudFetchImpl());
   const token = options.token ?? sessionToken;
   const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const buildTimeoutMs = options.buildTimeoutMs ?? BUILD_REQUEST_TIMEOUT_MS;
 
-  async function send<T>(method: string, path: string, body?: unknown): Promise<CgResponse<T>> {
+  async function request(method: string, path: string, body: unknown, timeout: number): Promise<Response> {
     const bearer = await token();
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    let response: Response;
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-      response = await fetchImpl()(`${baseUrl()}/v1/cloud/${path}`, {
+      return await fetchImpl()(`${baseUrl()}/v1/cloud/${path}`, {
         method,
         signal: controller.signal,
         headers: body === undefined
@@ -163,18 +235,30 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
     } finally {
       clearTimeout(timer);
     }
-    const text = response.status === 204 ? '' : await response.text();
-    let parsed: unknown = null;
-    try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
-    if (!response.ok) {
-      const record = (parsed && typeof parsed === 'object' ? parsed : {}) as { errorCode?: unknown; message?: unknown };
-      const code = typeof record.errorCode === 'string' && record.errorCode ? record.errorCode : null;
-      const message = typeof record.message === 'string' && record.message ? record.message : 'Something went wrong. Try again.';
-      throw new CommonGroundError(message, response.status, code, parseRetryAfter(response.headers.get('retry-after')), parsed);
-    }
+  }
+  const parse = (text: string): unknown => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
+  /** The server's `errorCode`, message, status and body for a refused request. */
+  function failure(response: Response, parsed: unknown): CommonGroundError {
+    const record = (parsed && typeof parsed === 'object' ? parsed : {}) as { errorCode?: unknown; message?: unknown };
+    const code = typeof record.errorCode === 'string' && record.errorCode ? record.errorCode : null;
+    const message = typeof record.message === 'string' && record.message ? record.message : 'Something went wrong. Try again.';
+    return new CommonGroundError(message, response.status, code, parseRetryAfter(response.headers.get('retry-after')), parsed);
+  }
+  async function send<T>(method: string, path: string, body?: unknown, timeout = timeoutMs): Promise<CgResponse<T>> {
+    const response = await request(method, path, body, timeout);
+    const parsed = parse(response.status === 204 ? '' : await response.text());
+    if (!response.ok) throw failure(response, parsed);
     return { status: response.status, body: parsed as T };
   }
-  const data = async <T>(method: string, path: string, body?: unknown) => (await send<T>(method, path, body)).body;
+  /** A file's raw bytes, keeping the server's content type (the native HTTP plugin can drop it from the blob). */
+  async function bytes(path: string): Promise<Blob> {
+    const response = await request('GET', path, undefined, buildTimeoutMs);
+    if (!response.ok) throw failure(response, parse(await response.text()));
+    const blob = await response.blob();
+    const contentType = response.headers.get('content-type');
+    return !blob.type && contentType ? blob.slice(0, blob.size, contentType) : blob;
+  }
+  const data = async <T>(method: string, path: string, body?: unknown, timeout?: number) => (await send<T>(method, path, body, timeout)).body;
   const cg = (path: string) => `common-ground/${path}`;
 
   return {
@@ -205,9 +289,13 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
       workingOn: topics.workingOn, interests: topics.interests, canHelp: topics.canHelp, lookingFor: topics.lookingFor,
     }),
     deleteCard: (profileId?: string | null) => data<CgOwnerView>('DELETE', cg(`card${profileQuery(profileId)}`)),
-    build: (request: CgBuildRequest, profileId?: string | null) => data<CgOwnerView>('POST', cg('card/build'), withProfileId(request, profileId)),
+    build: (request: CgBuildRequest, profileId?: string | null) => data<CgOwnerView>(
+      'POST', cg('card/build'), withProfileId(request, profileId), buildTimeoutMs,
+    ),
     setHidden: (hidden: string[], profileId?: string | null) => data<CgOwnerView>('PUT', cg('card/hidden'), withProfileId({ hidden }, profileId)),
     setSharing: (sharing: boolean, profileId?: string | null) => data<CgOwnerView>('PUT', cg('settings'), withProfileId({ sharing }, profileId)),
+    /** "Rebuild automatically" for one card; the body carries only this field. */
+    setAutoRebuild: (autoRebuild: boolean, profileId?: string | null) => data<CgOwnerView>('PUT', cg('settings'), withProfileId({ autoRebuild }, profileId)),
     rooms: async () => {
       const list = await data<{ rooms?: Array<Partial<CgRoomSummary> & { code: string }> }>('GET', cg('rooms'));
       return (list?.rooms ?? []).map(roomSummary);
@@ -240,7 +328,7 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
       const results = await data<CgResults>('POST', cg(`rooms/${enc(code)}/results`));
       return {
         ...results,
-        people: (results.people ?? []).map(withRelationship),
+        people: (results.people ?? []).map(rankedPerson),
         ...(results.groups ? { groups: results.groups.map(withTopic) } : {}),
       };
     },
@@ -251,6 +339,15 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
     joinInvitation: (code: string, ref: string) => data<{ status: string } & Omit<CgGroup, 'memberCount'>>(
       'POST', cg(`rooms/${enc(code)}/invitations/${enc(ref)}/join`),
     ),
+    askToJoin: (code: string, groupSpaceId: string) => data<{ request: { requestId: string; status: CgJoinRequestStatus } }>(
+      'POST', cg(`rooms/${enc(code)}/join-requests`), { groupSpaceId },
+    ),
+    cancelJoinRequest: (code: string, requestId: string) => data<{ request: { requestId: string; status: CgJoinRequestStatus } }>(
+      'DELETE', cg(`rooms/${enc(code)}/join-requests/${enc(requestId)}`),
+    ),
+    decideJoinRequest: (requestId: string, action: 'approve' | 'decline') => data<{ request: { requestId: string; status: CgJoinRequestStatus } }>(
+      'POST', cg(`join-requests/${enc(requestId)}`), { action },
+    ),
     person: async (accountId: string, profileId?: string | null) => withRelationship(
       await data<CgPersonCard>('GET', cg(`people/${enc(accountId)}${profileQuery(profileId)}`)),
     ),
@@ -258,8 +355,8 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
     match: async (accountId: string, profileId?: string | null): Promise<CgMatch> => {
       const { status, body } = await send<CgMatch>('GET', cg(`people/${enc(accountId)}/match${profileQuery(profileId)}`));
       const match: CgMatch = status === 202
-        ? { status: body.status === 'failed' ? 'failed' : 'matching', person: body.person, relationship: body.relationship, profileId: body.profileId }
-        : { ...body, status: 'ready' };
+        ? { status: body.status === 'failed' ? 'failed' : 'matching', person: body.person, relationship: body.relationship, profileId: body.profileId, ...matchEstimate(body) }
+        : readyMatch(body);
       return withRelationship(match);
     },
     addContact: (accountId: string, message?: string) => data<{ relationship: CgRelationship }>(
@@ -279,6 +376,19 @@ export function createCommonGroundClient(options: CommonGroundClientOptions = {}
     redeem: async (code: string, profileId?: string | null) => withRelationship(
       await data<CgPersonCard>('POST', cg('pairings/redeem'), profileId ? { code, profileId } : { code }),
     ),
+    /** Groups the viewer runs that a person can be invited to; 404 with a code when they cannot be invited. */
+    personGroups: async (accountId: string): Promise<CgPersonGroups> => {
+      const body = await data<{ contact?: unknown; groups?: Array<Partial<CgInviteGroup>> }>('GET', cg(`people/${enc(accountId)}/groups`));
+      const groups = Array.isArray(body?.groups) ? body.groups.map(inviteGroupOf).filter((group): group is CgInviteGroup => group !== null) : [];
+      return { contact: body?.contact === true, groups };
+    },
+    /** Adds contacts to a group and invites everyone else (owner or admin, 1-20 ids). */
+    inviteToGroup: async (groupSpaceId: string, accountIds: string[]): Promise<CgGroupInviteResult> => {
+      const body = await data<Partial<CgGroupInviteResult> | null>('POST', cg('group-invitations'), { groupSpaceId, accountIds });
+      return { invited: body?.invited ?? [], added: body?.added ?? [], skipped: body?.skipped ?? [] };
+    },
+    ...nearbyRoutes(data),
+    ...galleryRoutes(data, bytes),
   };
 }
 

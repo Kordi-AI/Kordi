@@ -184,8 +184,23 @@ struct CommonGroundProfile: Decodable, Hashable {
         evidence = c.cgValue(.evidence, [:])
     }
 
+    /// The references behind a topic, each source once: the same link cited twice is one row.
     func evidence(for label: String) -> [(id: String, item: Evidence)] {
-        (topics[label]?.refs ?? []).compactMap { id in evidence[id].map { (id, $0) } }
+        var seen = Set<String>()
+        return (topics[label]?.refs ?? []).compactMap { id in
+            guard let item = evidence[id], seen.insert(Self.sourceKey(item)).inserted else { return nil }
+            return (id, item)
+        }
+    }
+
+    /// A reference's link without a trailing slash, or its words when it has none.
+    static func sourceKey(_ item: Evidence) -> String {
+        if let url = item.url?.trimmingCharacters(in: .whitespaces), !url.isEmpty {
+            var key = url
+            while key.hasSuffix("/") { key.removeLast() }
+            return "url:\(key)"
+        }
+        return "item:\(item.source)\u{0}\(item.title)\u{0}\(item.snippet)"
     }
 }
 
@@ -212,6 +227,84 @@ struct CommonGroundBuildState: Decodable, Hashable {
     /// "idle", "building" or "failed".
     let status: String
     let errorCode: String?
+    /// Links the last build could not read; absent from older servers.
+    var unreadLinks: [CommonGroundUnreadLink]?
+}
+
+/// A link a build could not read: "blocked", "sign_in", "not_found", "unreachable" or "unreadable".
+struct CommonGroundUnreadLink: Decodable, Hashable {
+    let url: String
+    let reason: String
+
+    /// Why the link was not read: "LinkedIn needs sign-in, so Kordi can't read it."
+    var line: String { CommonGroundLinks.line(url: url, reason: reason) }
+}
+
+/// The Links box as the server reads it, and why a link could not be read.
+enum CommonGroundLinks {
+    /// Sites that show Kordi's page reader only a sign-in page, by host.
+    static let signInSites = ["linkedin.com": "LinkedIn", "facebook.com": "Facebook", "instagram.com": "Instagram"]
+
+    static func host(_ url: String) -> String {
+        var host = URL(string: url)?.host ?? url
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    /// "LinkedIn" for a link to a site that needs sign-in, or nil.
+    static func signInSite(_ url: String) -> String? {
+        let host = host(url).lowercased()
+        return signInSites.first { host == $0.key || host.hasSuffix(".\($0.key)") }?.value
+    }
+
+    /// Why a link was not read, in plain words. A sign-in site answers a reader that is not
+    /// signed in with a wall, whatever the status says.
+    static func line(url: String, reason: String) -> String {
+        let site = signInSite(url)
+        let name = site ?? host(url)
+        switch site != nil && reason != "not_found" ? "sign_in" : reason {
+        case "sign_in": return "\(name) needs sign-in, so Kordi can't read it."
+        case "blocked": return "\(name) blocked Kordi from reading it."
+        case "not_found": return "Nothing found at \(name)."
+        case "unreachable": return "Couldn't reach \(name)."
+        case "unreadable": return "\(name) has no text Kordi can read."
+        default: return "Couldn't read \(name)"
+        }
+    }
+
+    /// Full addresses, and bare hosts given https, separated by `;` or new lines.
+    static func entries(_ links: String) -> [String] {
+        links.split(whereSeparator: { $0 == ";" || $0.isNewline }).compactMap { part in
+            let entry = part.trimmingCharacters(in: .whitespaces)
+            guard !entry.isEmpty, !entry.contains(" ") else { return nil }
+            let lower = entry.lowercased()
+            if lower.hasPrefix("https://") || lower.hasPrefix("http://") { return entry }
+            let host = entry.split(separator: "/").first.map(String.init) ?? ""
+            let tld = host.split(separator: ".").last.map(String.init) ?? ""
+            let looksLikeHost = host.contains(".") && tld.count >= 2 && tld.allSatisfy { $0.isASCII && $0.isLetter }
+            return looksLikeHost ? "https://\(entry)" : nil
+        }
+    }
+
+    private static func same(_ a: String, _ b: String) -> Bool {
+        func key(_ value: String) -> String {
+            var value = value.lowercased()
+            while value.hasSuffix("/") { value.removeLast() }
+            return value
+        }
+        return key(a) == key(b)
+    }
+
+    /// The unread links still in the box: a link the person removed no longer needs a line.
+    static func current(_ unread: [CommonGroundUnreadLink], in links: String) -> [CommonGroundUnreadLink] {
+        let entries = entries(links)
+        return unread.filter { link in entries.contains { same($0, link.url) } }
+    }
+
+    /// Links in the box to a site that needs sign-in, before a build reads them.
+    static func signInLinks(_ links: String, unread: [CommonGroundUnreadLink]) -> [String] {
+        entries(links).filter { url in signInSite(url) != nil && !unread.contains { same($0.url, url) } }
+    }
 }
 
 /// `GET card`: the owner's card, sharing and the build state.
@@ -223,8 +316,12 @@ struct CommonGroundOwnerView: Decodable, Hashable {
     var profile: CommonGroundProfileTag?
     /// Routed memories saved after the card was built; nil before `memoryVersion` 2.
     var memoriesSinceBuild: Int?
+    /// Whether the card rebuilds itself; nil from servers that predate it.
+    var autoRebuild: Bool?
+    /// True while an automatic update runs; `build.status` stays idle then.
+    var autoUpdating: Bool?
 
-    private enum CodingKeys: String, CodingKey { case card, sharing, build, profile, memoriesSinceBuild }
+    private enum CodingKeys: String, CodingKey { case card, sharing, build, profile, memoriesSinceBuild, autoRebuild, autoUpdating }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -233,6 +330,8 @@ struct CommonGroundOwnerView: Decodable, Hashable {
         build = c.cgValue(.build, CommonGroundBuildState(status: "idle", errorCode: nil))
         profile = c.cgValue(.profile, nil as CommonGroundProfileTag?)
         memoriesSinceBuild = c.cgValue(.memoriesSinceBuild, nil as Int?)
+        autoRebuild = c.cgValue(.autoRebuild, nil as Bool?)
+        autoUpdating = c.cgValue(.autoUpdating, nil as Bool?)
     }
 }
 
@@ -279,13 +378,19 @@ struct CommonGroundGroup: Decodable, Hashable, Identifiable {
     let groupSpaceId: String
     let conversationId: String?
     let name: String
-    let memberCount: Int
+    var memberCount: Int
     let createdBy: CommonGroundPerson?
     var joined: Bool
     /// The shared topic the group was started from.
     var topic: String?
     /// A few of the people in the group, creator first; empty when the server sends none.
     let members: [CommonGroundPerson]
+    /// The viewer's own request to join, while they are not a member.
+    var joinRequest: CommonGroundOwnJoinRequest?
+    /// Whether the viewer may ask to join; false on older servers.
+    var canAskToJoin: Bool
+    /// Pending requests the viewer can decide, oldest first.
+    var requests: [CommonGroundPendingJoinRequest]
     var id: String { groupSpaceId }
 
     /// "From <topic> · 3 members", or just the count; nil when neither is known.
@@ -305,9 +410,15 @@ struct CommonGroundGroup: Decodable, Hashable, Identifiable {
         self.joined = joined
         self.topic = topic
         self.members = members
+        joinRequest = nil
+        canAskToJoin = false
+        requests = []
     }
 
-    private enum CodingKeys: String, CodingKey { case groupSpaceId, conversationId, name, memberCount, createdBy, joined, topic, members }
+    private enum CodingKeys: String, CodingKey {
+        case groupSpaceId, conversationId, name, memberCount, createdBy, joined, topic, members
+        case joinRequest, canAskToJoin, requests
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -319,7 +430,27 @@ struct CommonGroundGroup: Decodable, Hashable, Identifiable {
         joined = c.cgValue(.joined, false)
         topic = c.cgValue(.topic, nil as String?)
         members = c.cgValue(.members, [CommonGroundPerson]())
+        joinRequest = c.cgValue(.joinRequest, nil as CommonGroundOwnJoinRequest?)
+        canAskToJoin = c.cgValue(.canAskToJoin, false)
+        requests = c.cgValue(.requests, [CommonGroundPendingJoinRequest]())
     }
+}
+
+/// The viewer's request to join a room's group.
+struct CommonGroundOwnJoinRequest: Decodable, Hashable {
+    let requestId: String
+    /// "pending", "approved", "declined" or "cancelled".
+    let status: String
+
+    var isPending: Bool { status == "pending" }
+}
+
+/// Someone waiting for an approver to let them into a room's group.
+struct CommonGroundPendingJoinRequest: Decodable, Hashable, Identifiable {
+    let requestId: String
+    let person: CommonGroundPerson
+    let createdAt: String?
+    var id: String { requestId }
 }
 
 struct CommonGroundInvitation: Decodable, Hashable, Identifiable {
@@ -375,7 +506,23 @@ struct CommonGroundRanked: Decodable, Hashable, Identifiable {
     let score: Int
     let headline: String
     let relationship: CommonGroundRelationship?
+    /// True when the score is the quick topic-overlap estimate and no model
+    /// reasons exist yet. Newer servers list everyone this way; absent means false.
+    var estimated: Bool = false
     var id: String { person.accountId }
+}
+
+extension CommonGroundRanked {
+    private enum CodingKeys: String, CodingKey { case person, score, headline, relationship, estimated }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        person = try c.decode(CommonGroundPerson.self, forKey: .person)
+        score = try c.decode(Int.self, forKey: .score)
+        headline = c.cgValue(.headline, "")
+        relationship = c.cgValue(.relationship, nil as CommonGroundRelationship?)
+        estimated = c.cgValue(.estimated, false)
+    }
 }
 
 struct CommonGroundResults: Decodable, Hashable {
@@ -400,6 +547,9 @@ struct CommonGroundResults: Decodable, Hashable {
     }
 
     var isMatching: Bool { status == "matching" }
+    /// Rows still to come: matching, or a row keeps the matching ring
+    /// between a room's background runs, whatever the status says.
+    var awaitsRows: Bool { isMatching || people.contains { $0.estimated } }
 }
 
 struct CommonGroundReason: Decodable, Hashable {
@@ -408,20 +558,42 @@ struct CommonGroundReason: Decodable, Hashable {
     let why: String
 }
 
+/// A quick estimate sends topics with an empty `why`; missing text decodes as empty.
+extension CommonGroundReason {
+    private enum CodingKeys: String, CodingKey { case topic, theirTopic, why }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        topic = c.cgValue(.topic, "")
+        theirTopic = c.cgValue(.theirTopic, "")
+        why = c.cgValue(.why, "")
+    }
+}
+
 /// A skill one person offers and the other person's topic it helps.
 struct CommonGroundTrade: Decodable, Hashable {
     let topic: String
     let target: String
     let why: String
+}
 
+extension CommonGroundTrade {
     private enum CodingKeys: String, CodingKey {
         case topic, why
         case target = "for"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        topic = c.cgValue(.topic, "")
+        target = c.cgValue(.target, "")
+        why = c.cgValue(.why, "")
+    }
 }
 
 /// `GET people/:id/match`: 200 with `status: ready` and the match, or 202
-/// with `status: matching|failed` while it is being found.
+/// with `status: matching|failed` while it is being found. Newer servers add
+/// the quick estimate's topics (empty reasons) and `estimated: true` to a 202.
 struct CommonGroundMatch: Decodable, Hashable {
     let status: String
     let person: CommonGroundPerson
@@ -432,9 +604,10 @@ struct CommonGroundMatch: Decodable, Hashable {
     let theyBring: [CommonGroundTrade]
     let nextStep: String?
     let relationship: CommonGroundRelationship?
+    let estimated: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case status, person, score, headline, shared, youBring, theyBring, nextStep, relationship
+        case status, person, score, headline, shared, youBring, theyBring, nextStep, relationship, estimated
     }
 
     init(from decoder: Decoder) throws {
@@ -443,15 +616,18 @@ struct CommonGroundMatch: Decodable, Hashable {
         score = c.cgValue(.score, nil as Int?)
         status = c.cgValue(.status, score == nil ? "matching" : "ready")
         headline = c.cgValue(.headline, nil as String?)
-        shared = c.cgValue(.shared, [])
-        youBring = c.cgValue(.youBring, [])
-        theyBring = c.cgValue(.theyBring, [])
+        shared = c.cgValue(.shared, [CommonGroundReason]()).filter { !$0.topic.isEmpty }
+        youBring = c.cgValue(.youBring, [CommonGroundTrade]()).filter { !$0.topic.isEmpty }
+        theyBring = c.cgValue(.theyBring, [CommonGroundTrade]()).filter { !$0.topic.isEmpty }
         nextStep = c.cgValue(.nextStep, nil as String?)
         relationship = c.cgValue(.relationship, nil as CommonGroundRelationship?)
+        estimated = c.cgValue(.estimated, false)
     }
 
     var isReady: Bool { status == "ready" }
     var isMatching: Bool { status == "matching" }
+    /// Still matching, with the quick estimate's topics to show meanwhile.
+    var hasEstimateTopics: Bool { isMatching && !(shared.isEmpty && youBring.isEmpty && theyBring.isEmpty) }
 }
 
 struct CommonGroundPeopleResponse<Entry: Decodable>: Decodable { let people: [Entry] }
@@ -463,4 +639,10 @@ func commonGroundParseDate(_ raw: String?) -> Date? {
     fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     if let date = fractional.date(from: raw) { return date }
     return ISO8601DateFormatter().date(from: raw)
+}
+
+/// Completion of this account's exact displayed code, including repeat pairings.
+struct CommonGroundPairStatus: Decodable {
+    let status: String
+    let person: CommonGroundPersonCard?
 }

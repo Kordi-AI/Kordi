@@ -1,8 +1,11 @@
 import { isChatNavigation } from '@/features/chat/chatNavigation';
+import { useRoomInvitations } from '@/features/commonGround/roomInvitations';
+import { inviteGroundingPeople, listGroupGroundingPeople } from '@/features/commonGround/groupPeople';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
 import { Archive, ChevronLeft } from 'lucide-react';
 
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import { cn } from '@/lib/utils';
 import { setSessionPanelSlot } from '@/app/sessionPanelSlot';
 import { ChatCreateDialog } from '@/pages/ChatCreateDialog';
@@ -13,18 +16,15 @@ import type {
 } from '@/pages/ChatCreateDialog';
 import { GroupDetailsDialog } from '@/pages/GroupDetailsDialog';
 import type { GroupManagementPopoverAnchor } from '@/pages/GroupDetailsDialog';
-import {
-  DeleteSessionDialog,
-  GroupContextMenu,
-  ProjectCreateDialog,
-  RenameSessionDialog,
-  SessionContextMenu,
-} from '@/pages/SessionActionOverlays';
+import { DissolveDialog } from '@/pages/DissolveDialog';
+import { ProjectCreateDialog } from '@/pages/ProjectCreateDialog';
+import { DeleteSessionDialog, GroupContextMenu, RenameSessionDialog, SessionContextMenu } from '@/pages/SessionActionOverlays';
 import type {
   SessionActionTarget,
   GroupContextMenuTarget,
   SessionContextMenuTarget,
 } from '@/pages/SessionActionOverlays';
+import { PersonalAgentSessionMenu } from '@/features/personalAgent/PersonalAgentSessionMenu';
 import { WorkspaceChatLists } from '@/pages/workspaceSidebar.chatLists';
 import { useWorkspaceChatSidebarModel } from '@/pages/workspaceSidebar.chatModel';
 import { ChatSidebarChrome } from '@/pages/workspaceSidebar.chrome';
@@ -90,6 +90,7 @@ export function WorkspaceSidebar({
     onRetryUpdate,
     onSubscribeToUpdate,
     onOpenUpdateUrl,
+    onRevealUpdateApp,
   } = layout;
   const {
     chatSearch,
@@ -113,6 +114,7 @@ export function WorkspaceSidebar({
     onSetChatGroupAdmin,
     onArchiveChatSession,
     onRestoreChatSession,
+    onExportChatSession,
     onSetChatSessionPinned,
     onSetChatSessionMuted,
     onSetChatSessionUnread,
@@ -121,6 +123,8 @@ export function WorkspaceSidebar({
     onSetChatGroupMuted,
     onSetChatGroupArchived,
     onDeleteChatSession,
+    onDissolveChatGroup,
+    onDissolveChatChannel,
   } = chats;
   const {
     onCreateProjectFromFolder,
@@ -136,7 +140,6 @@ export function WorkspaceSidebar({
     cloudAccount,
     onCreateGroupInvite,
     onListGroupInvites,
-    onRevokeGroupInvite,
   } = account;
   const isBrowserOnline = useBrowserOnlineStatus();
   const chatModel = useWorkspaceChatSidebarModel(chats, {
@@ -151,7 +154,10 @@ export function WorkspaceSidebar({
     collaborationSyncStatus,
     contactUnread,
   } = chatModel;
-  const pendingContactRequestCount = Math.max(0, contactRequestCount);
+  const roomInvitations = useRoomInvitations();
+  // Room group invitations wait in Contacts › Requests too.
+  const pendingContactRequestCount = Math.max(0, contactRequestCount) + roomInvitations.invitations.length;
+  const supportContact = displayedContacts.find((contact) => contact.systemContact && contact.supportTicketEnabled);
 
   const [sessionContextMenu, setSessionContextMenu] =
     useState<SessionContextMenuTarget | null>(null);
@@ -162,6 +168,8 @@ export function WorkspaceSidebar({
     useState<SessionActionTarget | null>(null);
   const [renameSessionTarget, setRenameSessionTarget] =
     useState<SessionActionTarget | null>(null);
+  const [dissolveChannelTarget, setDissolveChannelTarget] =
+    useState<(SessionActionTarget & { groupSpaceId: string }) | null>(null);
   const [isCreateProjectDialogOpen, setIsCreateProjectDialogOpen] =
     useState(false);
   const [isChatCreateDialogOpen, setIsChatCreateDialogOpen] = useState(false);
@@ -246,17 +254,27 @@ export function WorkspaceSidebar({
             contactUnread={contactUnread}
             pendingContactRequestCount={pendingContactRequestCount}
             account={account}
+            onOpenSession={(sessionId) => {
+              const conversation = chats.chatConversations.find((item) => item.id === sessionId || item.canonicalSessionId === sessionId);
+              setActiveNav(conversation?.type === 'person' ? 'chats' : 'agent-chats');
+              onSelectChatSession(conversation?.id ?? sessionId);
+            }}
+            onOpenSupport={supportContact ? () => onStartChatWithPerson(supportContact) : undefined}
             updater={{
               onCheckForUpdates,
               onInstallUpdate,
               onRetryUpdate,
               onSubscribeToUpdate,
               onOpenUpdateUrl,
+              onRevealUpdateApp,
             }}
           />
 
           {showSessionRail ? (
-            <div className="app-session-panel-clip min-w-0 flex-1 overflow-hidden">
+            <div
+              className="app-session-panel-clip min-w-0 flex-1 overflow-hidden"
+              style={{ '--app-session-surface-width': `${sessionRailWidth}px` } as CSSProperties}
+            >
             <div
               className={cn(
                 'app-session-panel min-h-0 min-w-0 shrink-0 overflow-hidden',
@@ -268,7 +286,7 @@ export function WorkspaceSidebar({
             >
               <div className="h-full overflow-hidden">
                 {isChatNavigation(activeNav) ? (
-                  <div className="flex h-full flex-col p-2.5">
+                  <div className="app-sidebar-list-content flex h-full flex-col p-2.5">
                     {chatSidebarChrome}
 
                     {chatModel.showArchived || chatModel.archivedSessionCount > 0 ? (
@@ -290,12 +308,11 @@ export function WorkspaceSidebar({
                     ) : null}
 
                     {desktopChatError ? (
-                      <div className="app-error-text mb-2 rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-100">
-                        {desktopChatError}
-                      </div>
+                      <ErrorLine role="status" className="mb-2 mt-0 px-2">{desktopChatError}</ErrorLine>
                     ) : null}
 
                     <WorkspaceChatLists
+                      onClearSearch={() => setChatSearch('')}
                       model={chatModel}
                       activeConvId={activeConvId}
                       contactActions={{
@@ -335,17 +352,27 @@ export function WorkspaceSidebar({
         </div>
       </aside>
 
-      {sessionContextMenu ? (
+      {sessionContextMenu?.personalAgent ? (
+        <PersonalAgentSessionMenu
+          target={{ ...sessionContextMenu, personalAgent: sessionContextMenu.personalAgent }}
+          onClose={() => setSessionContextMenu(null)}
+          onSetMuted={(sessionId, muted) => { void onSetChatSessionMuted(sessionId, muted); }}
+          onSetUnread={(sessionId, unread) => { void onSetChatSessionUnread(sessionId, unread); }}
+          onExport={(target) => { void onExportChatSession(target); }}
+        />
+      ) : sessionContextMenu ? (
         <SessionContextMenu
           target={sessionContextMenu}
           onClose={() => setSessionContextMenu(null)}
           onRename={setRenameSessionTarget}
           onArchive={(sessionId) => { void onArchiveChatSession(sessionId); }}
           onRestore={(sessionId) => { void onRestoreChatSession(sessionId); }}
+          onExport={(target) => { void onExportChatSession(target); }}
           onSetPinned={(sessionId, pinned) => { void onSetChatSessionPinned(sessionId, pinned); }}
           onSetMuted={(sessionId, muted) => { void onSetChatSessionMuted(sessionId, muted); }}
           onSetUnread={(sessionId, unread) => { void onSetChatSessionUnread(sessionId, unread); }}
           onDelete={setRemoveSessionTarget}
+          onDissolveChannel={onDissolveChatChannel ? setDissolveChannelTarget : undefined}
         />
       ) : null}
       {groupContextMenu ? (
@@ -363,6 +390,7 @@ export function WorkspaceSidebar({
           onRestore={(groupSpaceId, sessionIds) => {
             void onSetChatGroupArchived(groupSpaceId, sessionIds, false);
           }}
+          onDelete={setRemoveSessionTarget}
         />
       ) : null}
       {channelCreateSpace ? (
@@ -380,6 +408,15 @@ export function WorkspaceSidebar({
           target={renameSessionTarget}
           onCancel={closeSessionDialogs}
           onConfirm={onRenameChatSession}
+        />
+      ) : null}
+      {dissolveChannelTarget && onDissolveChatChannel ? (
+        <DissolveDialog
+          scope="channel"
+          name={dissolveChannelTarget.sessionName.trim().replace(/^#\s*/, '') || 'this channel'}
+          anchorRect={dissolveChannelTarget.anchorRect}
+          onCancel={() => setDissolveChannelTarget(null)}
+          onConfirm={() => onDissolveChatChannel(dissolveChannelTarget.groupSpaceId, dissolveChannelTarget.sessionId)}
         />
       ) : null}
       {removeSessionTarget ? (
@@ -401,6 +438,7 @@ export function WorkspaceSidebar({
         onStartPerson={onStartChatWithPerson}
         onStartAgent={onStartChatWithAgent}
         onCreateGroup={onCreateChatGroup}
+        onCreateGroupInvitation={cloudAccount ? onCreateGroupInvite : undefined}
         onAddContact={onAddContactByNodeId}
         onLookupContact={onLookupContact}
         addContactPlaceholder={addContactPlaceholder}
@@ -425,7 +463,13 @@ export function WorkspaceSidebar({
         onAddContact={onAddContactByNodeId}
         onCreateGroupInvitation={onCreateGroupInvite}
         onListGroupInvitations={onListGroupInvites}
-        onRevokeGroupInvitation={onRevokeGroupInvite}
+        onListGroundingPeople={cloudAccount ? listGroupGroundingPeople : undefined}
+        onInviteGroundingPeople={cloudAccount ? inviteGroundingPeople : undefined}
+        onDissolveGroup={onDissolveChatGroup ? async (groupSpaceId, sessionIds) => {
+          await onDissolveChatGroup(groupSpaceId, sessionIds);
+          setIsGroupDetailsDialogOpen(false);
+          setGroupDetailsAnchor(null);
+        } : undefined}
         onMessageContact={async (contact) => {
           setIsGroupDetailsDialogOpen(false);
           setGroupDetailsAnchor(null);

@@ -8,6 +8,7 @@ import type { AddContactLookupResult } from '@/pages/ChatCreateDialog';
 import { defaultCloudAuthClient } from '@/features/cloud/authClient';
 import { loadSession } from '@/features/cloud/session';
 import { hostedAccountsState } from '@/features/cloud/hostedAccounts';
+import { desktopUpdaterController } from '@/features/updates/desktopUpdater';
 import {
   checkDesktopForUpdates,
   installDesktopUpdate,
@@ -134,6 +135,7 @@ function SidebarSlot({ args, chatActions }: SidebarSlotProps) {
         onRetryUpdate: retryDesktopUpdate,
         onSubscribeToUpdate: subscribeDesktopUpdater,
         onOpenUpdateUrl: async (url) => { await openDesktopExternalUrl(url); },
+        onRevealUpdateApp: () => desktopUpdaterController.revealApp(),
       }}
       chats={{
         chatConversations: args.chatConversations,
@@ -180,11 +182,16 @@ function SidebarSlot({ args, chatActions }: SidebarSlotProps) {
         onDeleteChatSession: (sessionId) => {
           void args.handleDeleteChatSession(sessionId);
         },
+        onDissolveChatGroup: args.handleDissolveChatGroup,
+        onDissolveChatChannel: args.handleDissolveChatChannel,
         onArchiveChatSession: (sessionId) => {
           void args.handleArchiveChatSession(sessionId);
         },
         onRestoreChatSession: (sessionId) => {
           void args.handleRestoreChatSession(sessionId);
+        },
+        onExportChatSession: (target) => {
+          void args.handleExportChatSession(target);
         },
         onSetChatSessionPinned: (sessionId, pinned) => {
           void args.handleSetChatSessionPinned(sessionId, pinned);
@@ -281,11 +288,6 @@ function SidebarSlot({ args, chatActions }: SidebarSlotProps) {
           const session = await loadSession();
           if (!session?.token) throw new Error('Account is not ready yet.');
           return cloudAuthClient.listGroupInvitations(session.token, groupSpaceId);
-        },
-        onRevokeGroupInvite: async (invitationId) => {
-          const session = await loadSession();
-          if (!session?.token) throw new Error('Account is not ready yet.');
-          await cloudAuthClient.revokeGroupInvitation(session.token, invitationId);
         },
       }}
     />

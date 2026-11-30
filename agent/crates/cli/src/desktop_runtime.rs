@@ -6,15 +6,12 @@ use kordi_core::settings::Settings;
 use kordi_core::types::ContentBlock;
 use kordi_core::types::{EntryBase, EntryId, SessionEntry};
 use kordi_provider::registry::Model;
-use std::collections::HashSet;
-use std::path::PathBuf;
 
 use crate::login;
 use crate::session_bootstrap::{
     SessionAuthChoiceOverride, SessionBootstrapOptions, SessionRuntimeSetup,
     prepare_session_runtime_for_cwd,
 };
-use crate::tool_registry::ToolSelectionPreference;
 mod attachments;
 mod background_sessions;
 mod hosted_auth;
@@ -23,6 +20,8 @@ mod memory_updates;
 mod model_options;
 mod models;
 mod proactive_run;
+mod runtime_profile;
+pub use runtime_profile::{DesktopRuntimeProfile, DesktopRuntimeTurnRoute};
 mod prompt_context;
 mod shared_context;
 mod tool_runtimes;
@@ -47,8 +46,9 @@ use attachments::attachment_summary_from_metadata;
 pub use background_sessions::{
     BACKGROUND_FOLLOW_UP_ENTRY_PREFIX, BackgroundSessionMessage, BackgroundSessionSnapshot,
     activate_background_runtime_session, background_runtime_session_ids,
-    background_runtime_snapshot, background_session_for_parent_message, create_background_session,
-    is_background_runtime_session, session_exists,
+    background_runtime_snapshot, background_session_for_parent_message,
+    background_session_turn_route, create_background_session, is_background_runtime_session,
+    root_background_request_id, session_exists, set_background_session_turn_route, stop_reason,
 };
 pub use model_options::{
     authenticated_model_options, clear_desktop_model_options_cache,
@@ -96,28 +96,8 @@ pub struct DesktopRuntimeSession {
     setup: SessionRuntimeSetup,
     owner_persona_enabled: bool,
     configured_route: Option<turn_route::ConfiguredRoute>,
-}
-
-/// A constrained runtime profile for purpose-built desktop sessions.
-///
-/// Unlike the normal desktop chat runtime, profiled sessions may use a fixed
-/// system prompt, a small tool allowlist, and explicit skill roots. This keeps
-/// specialized workflows persistent without inheriting unrelated project
-/// tools or the display model configured on a cloud agent record.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct DesktopRuntimeProfile {
-    pub provider: Option<String>,
-    pub model: Option<String>,
-    pub thinking: Option<String>,
-    pub system_prompt: Option<String>,
-    pub tool_names: Option<Vec<String>>,
-    pub skill_names: Option<Vec<String>>,
-    pub skill_paths: Vec<PathBuf>,
-    #[serde(skip)]
-    pub execution_policy: Option<kordi_tools::ExecutionPolicy>,
-    /// A subsession of an approved proactive run follows the run's prompt rules.
-    #[serde(default)]
-    pub proactive_run: bool,
+    /// See `DesktopRuntimeProfile::skip_workspace_instructions`.
+    skip_workspace_instructions: bool,
 }
 
 impl DesktopRuntimeSession {
@@ -126,6 +106,7 @@ impl DesktopRuntimeSession {
             setup,
             owner_persona_enabled,
             configured_route: None,
+            skip_workspace_instructions: false,
         };
         session.refresh_saved_agent_persona();
         session
@@ -156,32 +137,6 @@ impl DesktopRuntimeSession {
             .await;
         }
         Self::resume_chat(cwd, session_id, false).await
-    }
-
-    pub async fn create_profiled_with_id(
-        cwd: PathBuf,
-        session_id: &str,
-        profile: DesktopRuntimeProfile,
-    ) -> Result<Self> {
-        let options = profile_bootstrap_options(&profile, None);
-        let (_runtime_host, _ui, mut setup) = prepare_session_runtime_for_cwd(cwd, options).await?;
-        retarget_runtime_setup_session(&mut setup, session_id)?;
-        apply_runtime_profile(&mut setup, &profile);
-        normalize_setup_thinking(&mut setup);
-        Ok(Self::from_setup(setup, false))
-    }
-
-    pub async fn resume_profiled(
-        cwd: PathBuf,
-        session_id: &str,
-        profile: DesktopRuntimeProfile,
-    ) -> Result<Self> {
-        let options = profile_bootstrap_options(&profile, Some(session_id.to_string()));
-        let (_runtime_host, _ui, mut setup) = prepare_session_runtime_for_cwd(cwd, options).await?;
-        apply_runtime_profile(&mut setup, &profile);
-        normalize_setup_thinking(&mut setup);
-        background_sessions::save_runtime_profile(&setup, &profile)?;
-        Ok(Self::from_setup(setup, false))
     }
 
     pub fn session_id(&self) -> &str {
@@ -559,57 +514,6 @@ impl DesktopRuntimeSession {
 
     pub fn materialize_session(&mut self) -> Result<()> {
         ensure_session_row_created(&mut self.setup)
-    }
-}
-
-fn profile_bootstrap_options(
-    profile: &DesktopRuntimeProfile,
-    session: Option<String>,
-) -> SessionBootstrapOptions {
-    SessionBootstrapOptions {
-        provider: profile.provider.clone(),
-        model: profile.model.clone(),
-        thinking: profile.thinking.clone(),
-        system_prompt: profile.system_prompt.clone(),
-        tool_selection: match &profile.tool_names {
-            Some(names) => ToolSelectionPreference::Only(names.clone()),
-            None => ToolSelectionPreference::UseSettings,
-        },
-        skill_names: profile.skill_names.clone(),
-        skill_paths: profile.skill_paths.clone(),
-        isolate_extensions: true,
-        proactive_run: profile.proactive_run,
-        session,
-        prompt_label: "desktop-profile".to_string(),
-        ..SessionBootstrapOptions::default()
-    }
-}
-
-fn apply_runtime_profile(setup: &mut SessionRuntimeSetup, profile: &DesktopRuntimeProfile) {
-    if let Some(execution_policy) = profile.execution_policy {
-        setup.tool_ctx.execution_policy = execution_policy;
-    }
-
-    if let Some(tool_names) = &profile.tool_names {
-        let enabled = tool_names
-            .iter()
-            .map(|name| name.trim().to_ascii_lowercase())
-            .collect::<HashSet<_>>();
-        if !enabled.contains("web_search") && !enabled.contains("web_fetch") {
-            setup.tool_ctx.web_search = None;
-        }
-        if !enabled.contains("reach_out") {
-            setup.tool_ctx.reach_out = None;
-        }
-        if !enabled.contains("search_sessions") && !enabled.contains("read_session") {
-            setup.tool_ctx.session_observation = None;
-        }
-        if !enabled.contains("task_operator") {
-            setup.tool_ctx.task_operator = None;
-        }
-        if !enabled.contains("schedule_task") {
-            setup.tool_ctx.schedule_task = None;
-        }
     }
 }
 

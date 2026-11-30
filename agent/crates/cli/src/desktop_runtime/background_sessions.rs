@@ -56,6 +56,12 @@ pub struct BackgroundSessionSnapshot {
     pub parent_request_id: Option<String>,
     pub title: String,
     pub status: String,
+    /// Why the latest request was stopped, when this Mac recorded it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stop_reason: Option<serde_json::Value>,
+    /// The latest request never reached an end in the stored transcript.
+    #[serde(skip)]
+    pub interrupted: bool,
     pub messages: Vec<BackgroundSessionMessage>,
 }
 
@@ -106,8 +112,18 @@ fn background_snapshot_from_store(
         bail!("Session is not a model-created subsession");
     }
     let messages = load_session_messages(conn, session_id)?;
-    let status =
-        crate::task_operator::inspect_persisted_background_session(conn, session_id)?.status;
+    let inspection = crate::task_operator::inspect_persisted_background_session(conn, session_id)?;
+    let interrupted = inspection.status == "failed"
+        && inspection
+            .summary
+            .as_deref()
+            .is_some_and(|summary| summary.starts_with(crate::task_operator::INTERRUPTED_SUMMARY));
+    let status = inspection.status;
+    let stop_reason = if status == "stopped" {
+        latest_stop_reason(conn, session_id)?
+    } else {
+        None
+    };
     Ok(BackgroundSessionSnapshot {
         can_resume: saved_runtime_profile_from_store(conn, session_id)?.is_some(),
         turn_id: None,
@@ -119,6 +135,8 @@ fn background_snapshot_from_store(
         parent_request_id: row.parent_session_message_id,
         title: row.name.unwrap_or_else(|| "Agent task".to_string()),
         status,
+        stop_reason,
+        interrupted,
         // Share visible conversation text, never system instructions, reasoning,
         // raw tool payloads, credentials, or machine-local artifact paths.
         messages: messages
@@ -171,7 +189,6 @@ pub(super) fn save_runtime_profile(
     setup: &super::SessionRuntimeSetup,
     profile: &super::DesktopRuntimeProfile,
 ) -> Result<()> {
-    use kordi_core::types::{EntryBase, EntryId, SessionEntry};
     let Some(row) = kordi_session::store::get_session(&setup.conn, &setup.session_id)? else {
         return Ok(());
     };
@@ -180,10 +197,20 @@ pub(super) fn save_runtime_profile(
     {
         return Ok(());
     }
+    append_runtime_profile(&setup.conn, &setup.session_id, row.leaf_id, profile)
+}
+
+fn append_runtime_profile(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    leaf_id: Option<String>,
+    profile: &super::DesktopRuntimeProfile,
+) -> Result<()> {
+    use kordi_core::types::{EntryBase, EntryId, SessionEntry};
     let entry = SessionEntry::Custom {
         base: EntryBase {
             id: EntryId::generate(),
-            parent_id: row.leaf_id.map(EntryId),
+            parent_id: leaf_id.map(EntryId),
             timestamp: chrono::Utc::now(),
         },
         custom_type: "subsession_runtime_profile".into(),
@@ -191,10 +218,141 @@ pub(super) fn save_runtime_profile(
             serde_json::json!({"profile":profile,"executionPolicy":profile.execution_policy.map(|policy|policy.as_str())}),
         ),
     };
-    kordi_session::store::append_entry(&setup.conn, &setup.session_id, &entry)?;
+    kordi_session::store::append_entry(conn, session_id, &entry)?;
     Ok(())
 }
 
+/// The route a background session runs a turn with when the turn names none:
+/// the parent turn's route by default, or the model the owner picked later.
+/// A session saved before routes were remembered falls back to its profile's
+/// model, which runs on this Mac's own sign-in for that provider.
+pub fn background_session_turn_route(
+    session_id: &str,
+) -> Result<Option<super::DesktopRuntimeTurnRoute>> {
+    let conn = open_sessions_db()?;
+    background_turn_route_from_store(&conn, session_id)
+}
+
+fn background_turn_route_from_store(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+) -> Result<Option<super::DesktopRuntimeTurnRoute>> {
+    let Some(row) = kordi_session::store::get_session(conn, session_id)? else {
+        return Ok(None);
+    };
+    if row.session_scope != "runtime" {
+        return Ok(None);
+    }
+    let Some(profile) = saved_runtime_profile_from_store(conn, session_id)? else {
+        return Ok(None);
+    };
+    if let Some(route) = profile.turn_route {
+        return Ok(Some(route));
+    }
+    Ok(profile.model.map(|model| super::DesktopRuntimeTurnRoute {
+        model: Some(match profile.provider.as_deref() {
+            Some(provider) if !model.contains('/') => format!("{provider}/{model}"),
+            _ => model,
+        }),
+        auth_provider: None,
+        auth_choice: None,
+        thinking: profile.thinking,
+    }))
+}
+
+/// Records the model the owner picked for a background session. The account
+/// the session was started with stays: a hosted account's credential is
+/// issued for the route the parent request ran with.
+pub fn set_background_session_turn_route(
+    session_id: &str,
+    route: super::DesktopRuntimeTurnRoute,
+) -> Result<super::DesktopRuntimeTurnRoute> {
+    let conn = open_sessions_db()?;
+    set_background_turn_route_in_store(&conn, session_id, route)
+}
+
+fn set_background_turn_route_in_store(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    route: super::DesktopRuntimeTurnRoute,
+) -> Result<super::DesktopRuntimeTurnRoute> {
+    let row = kordi_session::store::get_session(conn, session_id)?
+        .ok_or_else(|| anyhow!("Background session not found"))?;
+    if row.session_scope != "runtime" {
+        bail!("Session is not a background session");
+    }
+    let mut profile = saved_runtime_profile_from_store(conn, session_id)?.ok_or_else(|| {
+        anyhow!("The background session runtime profile is unavailable on this Mac")
+    })?;
+    let model = route
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .ok_or_else(|| anyhow!("Choose a model"))?
+        .to_string();
+    let current = background_turn_route_from_store(conn, session_id)?.unwrap_or_default();
+    let next = super::DesktopRuntimeTurnRoute {
+        model: Some(model),
+        auth_provider: current.auth_provider,
+        auth_choice: current.auth_choice,
+        thinking: route
+            .thinking
+            .map(|thinking| thinking.trim().to_string())
+            .filter(|thinking| !thinking.is_empty())
+            .or(current.thinking),
+    };
+    if let (Some(auth_provider), Some(next_model)) = (&next.auth_provider, &next.model) {
+        let model_provider = next_model.split_once('/').map(|(provider, _)| provider);
+        if !model_provider
+            .is_some_and(|provider| crate::login::provider_names_match(provider, auth_provider))
+        {
+            bail!("This background session can only switch between models of its account");
+        }
+    }
+    profile.turn_route = Some(next.clone());
+    append_runtime_profile(conn, session_id, row.leaf_id, &profile)?;
+    Ok(next)
+}
+
+/// The person's request that a background session started from `request_id`
+/// answers. A follow-up turn's request id names the finished background
+/// session it reports (`background-result:<session>:<status>`); that
+/// session's own parent request is followed until a person's request id is
+/// reached, so a task restarted from a follow-up registers with the cloud
+/// under the original request and its result lands with its follow-up reply.
+pub fn root_background_request_id(request_id: &str) -> Result<String> {
+    let conn = open_sessions_db()?;
+    root_request_from_store(&conn, request_id)
+}
+
+/// Longest chain of follow-up restarts followed back to the person's request.
+const MAX_FOLLOW_UP_CHAIN: usize = 16;
+
+fn root_request_from_store(conn: &rusqlite::Connection, request_id: &str) -> Result<String> {
+    let mut current = request_id.trim().to_string();
+    for _ in 0..MAX_FOLLOW_UP_CHAIN {
+        let Some((session_id, _status)) = current
+            .strip_prefix(BACKGROUND_FOLLOW_UP_ENTRY_PREFIX)
+            .and_then(|rest| rest.rsplit_once(':'))
+        else {
+            break;
+        };
+        let parent = kordi_session::store::get_session(conn, session_id)?
+            .and_then(|row| row.parent_session_message_id)
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty());
+        let Some(parent) = parent else { break };
+        current = parent;
+    }
+    Ok(current)
+}
+
+pub mod stop_reason;
+use stop_reason::latest_stop_reason;
+
+#[cfg(test)]
+mod root_request_tests;
 #[cfg(test)]
 mod runtime_snapshot_tests;
 

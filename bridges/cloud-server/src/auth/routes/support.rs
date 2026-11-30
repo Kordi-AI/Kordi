@@ -6,7 +6,7 @@ use uuid::Uuid;
 pub(super) const SIGNUP_DEFAULT_DEVICE_NAME: &str =
     crate::auth::devices::EMAIL_PASSWORD_PLACEHOLDER_DEVICE_NAME;
 
-pub(super) fn err(code: &'static str, message: impl Into<String>, status: StatusCode) -> Response {
+pub(crate) fn err(code: &'static str, message: impl Into<String>, status: StatusCode) -> Response {
     let body = ErrorBody {
         error_code: code,
         message: message.into(),
@@ -22,17 +22,19 @@ pub(super) fn boxed_err(
     Box::new(err(code, message, status))
 }
 
+/// A 429 with `Retry-After` and the wait in the body; see
+/// [`crate::auth::rate_limit::rate_limited_response`].
 pub(super) fn limited_response(retry_after: std::time::Duration) -> Response {
-    let secs = retry_after.as_secs().max(1);
-    let mut response = err(
-        "rate_limited",
-        "Too many attempts. Try again shortly.",
-        StatusCode::TOO_MANY_REQUESTS,
-    );
-    response
-        .headers_mut()
-        .insert("Retry-After", secs.to_string().parse().unwrap());
-    response
+    crate::auth::rate_limit::rate_limited_response(retry_after)
+}
+
+/// Every password hashing slot stayed busy for the whole wait. The same 429
+/// shape as a rate limit, with a short random wait so refused clients do
+/// not all retry together.
+pub(super) fn password_busy_response() -> Response {
+    use rand::Rng;
+    let wait = std::time::Duration::from_secs(rand::thread_rng().gen_range(2..=6));
+    crate::auth::rate_limit::rate_limited_response_with(wait, "The server is busy.")
 }
 
 pub(super) fn map_password_policy(err_value: PasswordPolicyError) -> Response {
@@ -112,6 +114,9 @@ pub(super) fn owner_account_response_from_rows(
         birthday: Some(row.birthday.map(|date| date.format("%Y-%m-%d").to_string())),
         account_number: Some(row.account_number),
         kordi_id_change_available_at: Some(change_available_at),
+        location_mode: Some(row.location_mode),
+        time_zone_mode: Some(row.time_zone_mode),
+        share_calendar_availability: Some(row.share_calendar_availability),
         ..account_response_from_rows(row.account, default_agent_row)
     }
 }
@@ -233,6 +238,10 @@ pub(super) fn account_response_from_rows(
         birthday: None,
         account_number: None,
         kordi_id_change_available_at: None,
+        location_mode: None,
+        time_zone_mode: None,
+        ai_consent: None,
+        share_calendar_availability: None,
     }
 }
 
@@ -286,7 +295,7 @@ pub(super) fn normalize_public_handle(value: &str) -> Result<Option<String>, Inv
     }
 }
 
-pub(super) async fn write_audit(
+pub(crate) async fn write_audit(
     pool: &PgPool,
     account_id: Option<&str>,
     device_id: Option<&str>,

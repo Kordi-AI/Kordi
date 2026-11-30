@@ -1,8 +1,11 @@
-import { Pause, Play, RotateCcw, Scissors, Send, X } from 'lucide-react';
+import { Pause, Play, RotateCcw, Scissors, ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import type { VoiceMessageRecorderState } from '@/features/chat/useVoiceMessageRecorder';
+import { mediaPermissionCopy, openCallPermissionSettings } from '@/features/cloud/callMediaPermission';
+import { MediaPermissionDialog } from '@/features/cloud/MediaPermissionDialog';
 import { cn } from '@/lib/utils';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { formatVoiceDuration, localVoiceSource } from './voiceAudioSource';
 import { VoiceWaveform } from './voiceWaveform';
 
@@ -22,6 +25,7 @@ export function VoiceRecordingRail({ state, onCancel, onSend, onRetry, onTrimRan
   const [trimming, setTrimming] = useState(false);
   const recording = state.phase === 'recording';
   const failed = !recording && Boolean(state.error);
+  const permissionIssue = state.phase === 'error' ? state.permissionIssue : null;
   const duration = recording ? state.durationMs : Math.max(0, state.trimEndMs - state.trimStartMs);
   const progress = duration ? Math.max(0, Math.min(1, (elapsedMs - state.trimStartMs) / duration)) : 0;
   const path = state.attachment?.localPath ?? state.attachment?.path;
@@ -32,7 +36,8 @@ export function VoiceRecordingRail({ state, onCancel, onSend, onRetry, onTrimRan
     : /Allow Kordi.*microphone/i.test(state.error ?? '') ? 'Allow microphone access in Settings'
     : failed ? state.attachment
       ? /trim/i.test(state.error ?? '') ? 'Trim failed · recording saved' : 'Send failed · recording saved'
-      : 'Could not start recording'
+      // Browser start errors are already one short line, such as a blocked permission.
+      : isBrowserAppRuntime() && state.error ? state.error : 'Could not start recording'
     : 'Ready to send';
 
   useEffect(() => {
@@ -56,7 +61,8 @@ export function VoiceRecordingRail({ state, onCancel, onSend, onRetry, onTrimRan
 
   return <div className="app-voice-recording-rail" data-phase={state.phase} data-failed={failed ? 'true' : undefined}
     onKeyDown={event => {
-      if (event.key === 'Escape') { if (trimming) setTrimming(false); else onCancel(); }
+      // The permission dialog handles its own Escape.
+      if (event.key === 'Escape' && !permissionIssue) { if (trimming) setTrimming(false); else onCancel(); }
     }}>
     <audio ref={audioRef} src={source ?? undefined} preload="metadata" onPlay={() => setPlaying(true)}
       onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} onTimeUpdate={event => {
@@ -107,8 +113,17 @@ export function VoiceRecordingRail({ state, onCancel, onSend, onRetry, onTrimRan
       <Button className="app-composer-send app-composer-send-compact h-8 w-8 shrink-0 rounded-full p-0" onClick={onSend}
         disabled={!canSend} data-composer-send={canSend ? 'true' : undefined}
         aria-label={recording ? 'Stop and send voice message' : 'Send voice message'} title={recording ? 'Stop and send' : 'Send voice message'}>
-        <Send className="h-[15px] w-[15px]" />
+        <ArrowUp className="h-[15px] w-[15px]" strokeWidth={2.5} aria-hidden="true" />
       </Button>
     </div>
+    {permissionIssue ? <MediaPermissionDialog
+      issue={permissionIssue}
+      copy={mediaPermissionCopy(permissionIssue, 'record again')}
+      onCancel={onCancel}
+      onOpenSettings={() => {
+        void openCallPermissionSettings(permissionIssue).catch(() => {});
+        onCancel();
+      }}
+    /> : null}
   </div>;
 }

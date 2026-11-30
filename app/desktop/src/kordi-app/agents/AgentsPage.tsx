@@ -1,3 +1,4 @@
+import { factoryDraftModelRouting, factoryDraftWithRouting } from './factoryAgentUtils';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import {
@@ -18,7 +19,7 @@ import { AgentStudioCompactBody } from './AgentStudioCompactBody';
 import { AgentStudioConversation } from './AgentStudioConversation';
 import { AgentStudioRail } from './AgentStudioRail';
 import { AgentStudioWorkspace } from './AgentStudioWorkspace';
-import { CapabilityLibraryView, type FactorySkillLibraryMode } from './CapabilityLibraryView';
+import { FactoryLibraryDetail } from './FactoryLibraryDetail';
 import {
   agentBuilderSkillSlug,
   factoryAgentCreateInput,
@@ -48,11 +49,13 @@ import { useAgentBuilderSession } from './useAgentBuilderSession';
 import { useAgentsPageModel } from './useAgentsPageModel';
 import { useFactoryBuildRouting } from './useFactoryBuildRouting';
 import { useSkillLibrary } from './useSkillLibrary';
+import { useFactoryLibraryFilter } from './useFactoryLibraryFilter';
 import { useFactoryCreationAvatar } from './useFactoryCreationAvatar';
 import { useFactoryAgentAvatarActions } from './useFactoryAgentAvatarActions';
 import { useFactoryBuildAgent } from './factoryBuildAgent';
-import { factoryProactiveControl, useCreationProactiveDraft, useDefaultAgentProactive, withDefaultAgentProactiveChange } from './factoryProactiveDraft';
+import { AGENT_SETTING_CHANGE_KEYS, cloudAgentSettingsUpdate, factoryProactiveControl, publishDefaultAgentSettings, useCreationProactiveDraft, useDefaultAgentProactive, withDefaultAgentSettingChanges } from './factoryProactiveDraft';
 import { cloudAgentDefinitionChanges, factoryAgentAvatarPresentation, factoryAgentIdentityChanges, factoryLocalAgentCapabilities, publishDefaultAgentIdentity } from './factoryAgentIdentity';
+import { builderAccessScope, builderAccessValue, useDefaultAgentAccess, withPublishedAccess } from './defaultAgentAccess';
 
 export function AgentsPage({
   agents,
@@ -77,7 +80,6 @@ export function AgentsPage({
 }: AgentsPageProps) {
   const [factorySection, setFactorySection] = useState<FactorySection>('agents');
   const [librarySection, setLibrarySection] = useState<FactoryLibrarySection>('skill');
-  const [librarySkillMode, setLibrarySkillMode] = useState<FactorySkillLibraryMode>('installed');
   const [selectedLibraryIds, setSelectedLibraryIds] = useState<Partial<Record<FactoryLibrarySection, string>>>({});
   const [buildRoute, setBuildRoute] = useState<FactoryBuildRoute | null>(null);
   const [buildSeed, setBuildSeed] = useState<DesktopAgentBuilderSeed>({});
@@ -93,20 +95,16 @@ export function AgentsPage({
   const buildingStandaloneArtifact = Boolean(buildRoute && routeKind !== 'agent');
   const creating = Boolean(buildRoute && (buildRoute.artifactId === null || buildingStandaloneArtifact));
   const creatingSkill = routeKind === 'skill' && creating;
-  const inspectedAgentSource = activeAgent ?? agents.find((agent) => agent.id === activeAgentId) ?? agents[0];
-  const inspectedAgent = inspectedAgentSource && publishedAccessByAgentId[inspectedAgentSource.id]
-    ? { ...inspectedAgentSource, cloudAgentAccessScope: publishedAccessByAgentId[inspectedAgentSource.id] }
-    : inspectedAgentSource;
-  const selectedAgentSource = useFactoryBuildAgent(buildRoute, agents);
-  const selectedAgent = selectedAgentSource && publishedAccessByAgentId[selectedAgentSource.id]
-    ? { ...selectedAgentSource, cloudAgentAccessScope: publishedAccessByAgentId[selectedAgentSource.id] }
-    : selectedAgentSource;
+  const defaultAccess = useDefaultAgentAccess(cloudAccountId);
+  const inspectedAgent = withPublishedAccess(activeAgent ?? agents.find((agent) => agent.id === activeAgentId) ?? agents[0], publishedAccessByAgentId, defaultAccess.published);
+  const selectedAgent = withPublishedAccess(useFactoryBuildAgent(buildRoute, agents), publishedAccessByAgentId, defaultAccess.published);
   const { avatarKey: selectedAvatarKey, avatarUrl: selectedAvatarUrl } = factoryAgentAvatarPresentation(selectedAgent);
   const creatorAgent = agents.find(usesDefaultLocalAgentSession)
     ?? agents.find((agent) => agent.name.trim().toLocaleLowerCase() === 'kordi' && !agent.cloudAgentId)
     ?? agents.find((agent) => agent.isOwned && !agent.cloudAgentId)
     ?? null;
   const skillLibrary = useSkillLibrary();
+  const { libraryScope, setLibraryScope, communityCatalog, libraryFilter, changeLibraryFilter } = useFactoryLibraryFilter(factorySection === 'library', librarySection, setLibrarySection);
   const {
     activeAgentConfig: modelActiveAgentConfig,
     activePersistedConfig,
@@ -121,7 +119,7 @@ export function AgentsPage({
     availableTools,
     availablePlugins,
     activeDraftChanges: modelActiveDraftChanges,
-    resetAgentDraft, setProactiveDraft,
+    resetAgentDraft, setProactiveDraft, setPersonalProactiveDraft,
     saveAgentConfig,
     markAgentDraftPublished,
     saveActiveFile,
@@ -181,11 +179,14 @@ export function AgentsPage({
       plugin: entriesFor('plugin', availablePlugins),
     };
   }, [agents, availablePlugins, availableTools, builds]);
-  const selectedLibraryId = selectedLibraryIds[librarySection] ?? (
-    librarySection === 'skill'
-      ? skillLibrary.skills[0]?.id
-      : libraryArtifacts[librarySection][0]?.id
-  ) ?? null;
+  // A remembered selection can disappear (a removed skill); fall back to the first item.
+  const libraryIdsInSection = librarySection === 'skill'
+    ? skillLibrary.skills.map((skill) => skill.id)
+    : libraryArtifacts[librarySection].map((artifact) => artifact.id);
+  const rememberedLibraryId = selectedLibraryIds[librarySection];
+  const selectedLibraryId = (rememberedLibraryId && libraryIdsInSection.includes(rememberedLibraryId)
+    ? rememberedLibraryId
+    : libraryIdsInSection[0]) ?? null;
   const selectedSkill = librarySection === 'skill'
     ? skillLibrary.skills.find((skill) => skill.id === selectedLibraryId) ?? null
     : null;
@@ -271,6 +272,7 @@ export function AgentsPage({
     sessionId: buildRoute?.sessionId,
     seed: builderSeed,
     seedKey: builderSeedKey,
+    providerOptions: composerProviderOptions,
     onSessionResolved: handleBuilderSessionResolved,
     enabled: factorySection === 'build' && Boolean(buildRoute),
   });
@@ -280,14 +282,14 @@ export function AgentsPage({
   const creationDraftId = builder.status?.draftId ?? null;
   const factoryAvatar = useFactoryCreationAvatar(creationDraftId, creating ? undefined : selectedAvatarUrl);
   const avatarActions = useFactoryAgentAvatarActions({ creating, agent: selectedAgent, factoryAvatar, onUpdateCloudAgent, onUpdateLocalAgentAvatar, setPublishFeedback });
-  const creationAccessScope: CloudAgentAccessScope = builder.status?.draft?.access === 'participant-conversations' ? 'participant_conversations' : 'private';
+  const creationAccessScope = builderAccessScope(builder.status?.draft?.access);
   const creationProactive = useCreationProactiveDraft(creating ? creationDraftId : null);
   const defaultProactive = useDefaultAgentProactive(creating ? undefined : selectedAgent, cloudAccountId);
   const activeAgentConfig = selectedAgent && builder.status?.draft ? {
     systemPrompt: builder.status.draft.systemPrompt,
     loadedSkills: builder.status.draft.skills.map((skill) => skill.name),
     loadedTools: builder.status.draft.tools,
-    loadedPlugins: builder.status.draft.plugins, proactive: modelActiveAgentConfig?.proactive,
+    loadedPlugins: builder.status.draft.plugins, proactive: modelActiveAgentConfig?.proactive, personalProactive: modelActiveAgentConfig?.personalProactive,
   } : modelActiveAgentConfig;
   const rawActiveDraftChanges = activeAgentConfig && activePersistedConfig
     ? agentStudioConfigChanges(activeAgentConfig, activePersistedConfig)
@@ -303,7 +305,7 @@ export function AgentsPage({
   );
   const activeDraftChanges = selectedAgent?.cloudAgentId
     ? rawActiveDraftChanges
-    : withDefaultAgentProactiveChange(publishableLocalAgentConfigChanges(rawActiveDraftChanges, hasLocalConfig, canToggleRuntimeSkills), activeAgentConfig, defaultProactive.published);
+    : withDefaultAgentSettingChanges(publishableLocalAgentConfigChanges(rawActiveDraftChanges, hasLocalConfig, canToggleRuntimeSkills), activeAgentConfig, defaultProactive);
   const editableCapabilityKinds = useMemo(() => {
     const kinds = new Set<AgentStudioCapabilityKind>();
     if (buildingStandaloneArtifact) {
@@ -319,15 +321,11 @@ export function AgentsPage({
     } else if (canToggleRuntimeSkills) kinds.add('skill');
     return kinds;
   }, [buildingStandaloneArtifact, canToggleRuntimeSkills, creating, hasLocalConfig, routeKind, selectedAgent?.cloudAgentId]);
-  const builderAccessScope: CloudAgentAccessScope = builder.status?.draft?.access === 'participant-conversations' ? 'participant_conversations' : 'private';
+  const draftAccessScope = builderAccessScope(builder.status?.draft?.access);
   const publishedAccessScope: CloudAgentAccessScope = selectedAgent
-    ? publishedAccessByAgentId[selectedAgent.id]
-      ?? selectedAgent.cloudAgentAccessScope
-      ?? (builder.status?.lifecycle === 'published' ? builderAccessScope : 'private')
-    : 'private';
-  const selectedAccessScope = selectedAgent
-    ? accessDraftByAgentId[selectedAgent.id] ?? builderAccessScope
-    : 'private';
+    ? selectedAgent.cloudAgentAccessScope ?? (builder.status?.lifecycle === 'published' ? draftAccessScope : 'participant_conversations')
+    : 'participant_conversations';
+  const selectedAccessScope = selectedAgent ? accessDraftByAgentId[selectedAgent.id] ?? draftAccessScope : 'participant_conversations';
   const accessChanged = Boolean(
     selectedAgent && selectedAccessScope !== publishedAccessScope,
   );
@@ -337,9 +335,7 @@ export function AgentsPage({
   const publishedRouting = modelRoutingForAgent(selectedAgent);
   const builderRouting = builder.status?.draft ? {
     ...publishedRouting,
-    defaultModel: builder.status.draft.model,
-    defaultAuthProvider: builder.status.draft.provider,
-    thinking: builder.status.draft.thinking,
+    ...factoryDraftModelRouting(builder.status.draft),
   } : publishedRouting;
   const selectedRouting = selectedAgent ? routingDraftByAgentId[selectedAgent.id] ?? builderRouting : publishedRouting;
   const routingChanged = Boolean(selectedAgent && !sameModelRouting(selectedRouting, publishedRouting));
@@ -448,6 +444,7 @@ export function AgentsPage({
     setPublishFeedback({ tone: 'info', text: skipModelTest || builder.status?.publishReady ? publishingText : 'Testing the draft before publishing…' });
     try {
       const status = await factoryPublishStatus(skipModelTest, builder.status, builder.testDraft);
+      const testedRouting = status.draft ? { ...selectedRouting, ...factoryDraftModelRouting(status.draft) } : selectedRouting;
       setPublishFeedback({ tone: 'info', text: publishingText });
       if (creating) {
         if (creatingSkill) {
@@ -484,7 +481,7 @@ export function AgentsPage({
         if (!creationDraft || !onCreateCloudAgent) return;
         const created = await onCreateCloudAgent(factoryAgentCreateInput({
           draft: creationDraft, runtime: status.draft, accessScope: creationAccessScope,
-          creatorAgent, avatarMutation: factoryAvatar.mutation, proactive: creationProactive.input,
+          creatorAgent, avatarMutation: factoryAvatar.mutation, proactive: creationProactive.input, personalAgent: creationProactive.personalInput,
         }));
         factoryAvatar.clearAvatar();
         const targetKey = factoryArtifactTargetKey(cloudAccountId, 'agent', created.id);
@@ -513,7 +510,7 @@ export function AgentsPage({
             content: builderSkills.get(name)?.content ?? null,
           })),
           modelRouting: {
-            ...selectedRouting,
+            ...testedRouting,
             tools: status.draft?.tools ?? activeAgentConfig.loadedTools,
             plugins: status.draft?.plugins ?? activeAgentConfig.loadedPlugins,
           },
@@ -523,7 +520,7 @@ export function AgentsPage({
               expectedVersion: selectedAgent.cloudAgentAvatarVersion,
             },
           } : {}),
-          ...(accessChanged ? { accessScope: selectedAccessScope } : {}), ...(activeDraftChanges.some((change) => change.key === 'proactive') && activeAgentConfig.proactive ? { proactive: activeAgentConfig.proactive } : {}),
+          ...(accessChanged ? { accessScope: selectedAccessScope } : {}), ...cloudAgentSettingsUpdate(activeDraftChanges, activeAgentConfig),
         });
         markAgentDraftPublished(selectedAgent, activeAgentConfig);
         setAccessDraftByAgentId((current) => {
@@ -543,15 +540,16 @@ export function AgentsPage({
           for (const skill of removedSkills) await onSetAgentSkillEnabled?.(selectedAgent, skill, false);
           for (const skill of addedSkills) await onSetAgentSkillEnabled?.(selectedAgent, skill, true);
         }
-        if (routingChanged) {
+        if (!sameModelRouting(testedRouting, publishedRouting)) {
           if (!onUpdateAgentModelRouting) throw new Error('Model routing updates are unavailable for this runtime.');
-          await onUpdateAgentModelRouting(selectedAgent, selectedRouting);
+          await onUpdateAgentModelRouting(selectedAgent, testedRouting);
         }
         await publishDefaultAgentIdentity({ agent: selectedAgent, draft: builderDraft, mutation: factoryAvatar.mutation, avatarKey: selectedAvatarKey, onRenameLocalAgent, onUpdateLocalAgentAvatar });
-        if (activeDraftChanges.some((change) => change.key === 'proactive') && activeAgentConfig.proactive) await defaultProactive.publish(activeAgentConfig.proactive.enabled);
-        const hasFileBackedChange = activeDraftChanges.some((change) => change.key !== 'proactive' && (change.key !== 'skills' || !canToggleRuntimeSkills));
+        await publishDefaultAgentSettings(defaultProactive, activeDraftChanges, activeAgentConfig);
+        const hasFileBackedChange = activeDraftChanges.some((change) => !AGENT_SETTING_CHANGE_KEYS.has(change.key) && (change.key !== 'skills' || !canToggleRuntimeSkills));
         if (hasFileBackedChange) await saveAgentConfig(selectedAgent, 'all', activeAgentConfig);
         if (accessChanged) {
+          if (usesDefaultLocalAgentSession(selectedAgent)) await defaultAccess.publish(selectedAccessScope);
           setPublishedAccessByAgentId((current) => ({ ...current, [selectedAgent.id]: selectedAccessScope }));
           setAccessDraftByAgentId((current) => {
             const next = { ...current };
@@ -605,29 +603,19 @@ export function AgentsPage({
   const updateAgentAccess = (scope: CloudAgentAccessScope) => {
     if (!selectedAgent) return;
     setAccessDraftByAgentId((current) => ({ ...current, [selectedAgent.id]: scope }));
-    void persistBuilderDraft((draft) => ({ ...draft, access: scope === 'participant_conversations' ? 'participant-conversations' : 'only-me' }));
+    void persistBuilderDraft((draft) => ({ ...draft, access: builderAccessValue(scope) }));
     setPublishFeedback({ tone: 'info', text: 'Access change added to the reviewable draft.' });
   };
 
   const stageModelRouting = (_agent: Agent, values: AgentModelRoutingDraft) => {
     if (!selectedAgent) return;
     setRoutingDraftByAgentId((current) => ({ ...current, [selectedAgent.id]: values }));
-    void persistBuilderDraft((draft) => ({
-      ...draft,
-      provider: values.defaultAuthProvider ?? null,
-      model: values.defaultModel ?? null,
-      thinking: values.thinking ?? null,
-    }));
+    void persistBuilderDraft((draft) => factoryDraftWithRouting(draft, values));
     setPublishFeedback({ tone: 'info', text: 'Model routing change added to the reviewable draft.' });
   };
 
   const stageCreationModelRouting = async (values: AgentModelRoutingDraft) => {
-    await persistBuilderDraft((draft) => ({
-      ...draft,
-      provider: values.defaultAuthProvider ?? null,
-      model: values.defaultModel ?? null,
-      thinking: values.thinking ?? null,
-    }));
+    await persistBuilderDraft((draft) => factoryDraftWithRouting(draft, values));
   };
 
   const openFactorySection = (section: FactorySection) => {
@@ -674,6 +662,7 @@ export function AgentsPage({
     setFactorySection(context?.section ?? 'agents');
     if (context?.section === 'agents' && context.selectedId) onOpenAgent(context.selectedId);
     if (context?.section === 'library' && context.librarySection) {
+      setLibraryScope('mine');
       setLibrarySection(context.librarySection);
       if (context.selectedId) setSelectedLibraryIds((current) => ({ ...current, [context.librarySection!]: context.selectedId! }));
     }
@@ -691,14 +680,15 @@ export function AgentsPage({
           libraryArtifacts={libraryArtifacts}
           selectedLibraryId={selectedLibraryId}
           section={factorySection}
-          librarySection={librarySection}
-          libraryCommunity={librarySection === 'skill' && librarySkillMode === 'community'}
+          libraryFilter={libraryFilter}
+          community={communityCatalog}
           canCreateAgent={Boolean(onCreateCloudAgent)}
           onSectionChange={openFactorySection}
-          onLibrarySectionChange={setLibrarySection}
+          onLibraryFilterChange={changeLibraryFilter}
           onOpenBuild={(summary) => { void openBuildSummary(summary); }}
           onOpenAgent={(agentId) => { setFactorySection('agents'); onOpenAgent(agentId); }}
           onOpenLibraryArtifact={(kind, artifactId) => {
+            setLibraryScope('mine');
             setLibrarySection(kind);
             setSelectedLibraryIds((current) => ({ ...current, [kind]: artifactId }));
             setFactorySection('library');
@@ -707,17 +697,8 @@ export function AgentsPage({
         />
         {factorySection === 'agents' ? <AgentInspectionView agent={inspectedAgent} onEditInBuild={(agent) => void editAgentInBuild(agent)} onUpdateCloudAgent={onUpdateCloudAgent} onUpdateLocalAgentAvatar={onUpdateLocalAgentAvatar} /> : null}
         {factorySection === 'library' ? (
-          <CapabilityLibraryView
-            key={`${librarySection}:${selectedLibraryId ?? 'none'}`}
-            kind={librarySection}
-            artifact={selectedLibraryArtifact}
-            skill={selectedSkill}
-            skillMode={librarySkillMode}
-            installedSkills={skillLibrary.skills}
-            onSkillModeChange={setLibrarySkillMode}
-            onCommunityInstalled={async () => { await skillLibrary.refresh(); }}
-            onEditInBuild={(artifact) => void editLibraryArtifactInBuild(artifact)}
-          />
+          <FactoryLibraryDetail scope={libraryScope} kind={librarySection} selectedId={selectedLibraryId} artifact={selectedLibraryArtifact} skill={selectedSkill}
+            skillLibrary={skillLibrary} community={communityCatalog} onEditInBuild={(artifact) => void editLibraryArtifactInBuild(artifact)} />
         ) : null}
         {factorySection === 'build' ? <main className="app-agent-studio-main app-factory-build-main">
           {buildRoute ? (
@@ -762,9 +743,9 @@ export function AgentsPage({
               creationDraft={creationDraft}
               creationAccessScope={creationAccessScope}
               agentAccessScope={selectedAccessScope}
-              proactive={factoryProactiveControl({ creating, creation: creationProactive, agent: selectedAgent, config: activeAgentConfig, setProactiveDraft, defaultAgent: defaultProactive })}
+              proactive={factoryProactiveControl({ creating, creation: creationProactive, agent: selectedAgent, config: activeAgentConfig, setProactiveDraft, setPersonalProactiveDraft, defaultAgent: defaultProactive })}
               onCreationAccessScopeChange={(scope) => {
-                void persistBuilderDraft((draft) => ({ ...draft, access: scope === 'participant_conversations' ? 'participant-conversations' : 'only-me' }));
+                void persistBuilderDraft((draft) => ({ ...draft, access: builderAccessValue(scope) }));
               }}
               config={activeAgentConfig}
               persisted={activePersistedConfig}

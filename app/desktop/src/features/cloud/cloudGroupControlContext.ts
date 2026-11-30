@@ -1,3 +1,4 @@
+import type { CloudGroupCanonicalPersistence } from './cloudGroupCanonicalPersistence';
 import type { Dispatch, SetStateAction } from 'react';
 import type {
   CanonicalSessionState,
@@ -24,6 +25,7 @@ export type CanonicalSessionStateUpdate = (current: CanonicalSessionState | null
 export type CanonicalSessionStateSetter = (update: CanonicalSessionStateUpdate) => void;
 
 export type CloudGroupControlContext = {
+  persistence?: CloudGroupCanonicalPersistence;
   account: CloudAccount;
   cloudMessage: CloudMessage;
   envelope: CloudGroupControlEnvelope;
@@ -70,6 +72,11 @@ export type CloudGroupCanonicalRuntime = {
 
 export type CloudGroupAgentRuntime = {
   ready?: boolean;
+  /**
+   * Keeps a mention for this Mac's agent that arrived while the runtime was
+   * not ready; `retry` applies it again once it is ready.
+   */
+  deferMention?(requestId: string, retry: (runtime: CloudGroupAgentRuntime) => void): void;
   client: CloudAuthClient;
   turnCoordinator: CloudAgentTurnCoordinator;
   messageIndex(): CloudMessageIndex;

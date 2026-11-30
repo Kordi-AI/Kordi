@@ -14,11 +14,10 @@ use chrono::Utc;
 use sqlx_core::{query::query, query_as::query_as};
 use sqlx_postgres::PgPool;
 
-use super::claims::runtime_route_for_claim;
+use super::claims::runtime_route_for_desktop_claim;
 use super::{ClaimRunRequest, CloudAgentRunResponse, RunResult};
 
-/// Seconds a desktop claim holds the run before it must renew.
-const DESKTOP_LEASE_SECONDS: i64 = 45;
+use crate::cloud_agent_runtime::DESKTOP_LEASE_SECONDS;
 
 /// Marks a run a Mac handed back; [`take`] never moves it to a Mac again.
 /// A completed run clears it, a failed one replaces it with its own code.
@@ -69,14 +68,14 @@ pub(super) async fn take(
     input: &ClaimRunRequest,
     executor: &str,
 ) -> RunResult<()> {
-    let route = runtime_route_for_claim(pool, input).await?;
+    let route = runtime_route_for_desktop_claim(pool, input).await?;
     let route =
         serde_json::to_value(route).map_err(|error| sqlx_core::Error::Encode(Box::new(error)))?;
     let now = Utc::now();
     query(
         "UPDATE cloud_agent_fallback_runs \
          SET status = 'leased', execution_backend = 'desktop', claimed_by = $2, \
-             lease_expires_at = $3, desktop_preferred_until = NULL, runtime_route_json = $4, \
+             lease_expires_at = $3, desktop_preferred_until = NULL, runtime_route_json = CASE WHEN starts_with(request_message_id, 'agent-exchange:') THEN runtime_route_json ELSE $4 END, \
              updated_at = $5 \
          WHERE run_id = $1 AND status = 'queued' AND cancel_requested_at IS NULL \
            AND subsession_id IS NULL AND document_comment_id IS NULL AND NOT legacy_duplicate \
@@ -111,7 +110,7 @@ pub(super) async fn release_to_cloud(pool: &PgPool, run_id: &str) -> RunResult<(
 /// it is, when this executor no longer holds it, a stop was requested, or the
 /// cloud cannot run it: a project session needs its project folder (except
 /// for proactive runs, which need none), and follow-up, comment, digest,
-/// import and scheduled runs end through their own paths.
+/// import, Factory and scheduled runs end through their own paths.
 pub(crate) async fn hand_back_to_cloud(
     pool: &PgPool,
     run_id: &str,
@@ -126,7 +125,7 @@ pub(crate) async fn hand_back_to_cloud(
            AND document_comment_id IS NULL AND NOT legacy_duplicate \
            AND NOT starts_with(run_id, $4) AND NOT starts_with(request_message_id, $4) \
            AND NOT starts_with(request_message_id, 'scheduled_run_') \
-           AND NOT starts_with(run_id, 'import_')",
+           AND NOT starts_with(run_id, 'import_') AND NOT starts_with(run_id, 'factory_')",
     )
     .bind(run_id)
     .bind(owner_account_id)

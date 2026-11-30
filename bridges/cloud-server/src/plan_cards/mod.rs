@@ -12,10 +12,10 @@
 //! digest-style background sweep in a future slice.
 
 /// SQL condition for a card still in play, on a table aliased `card`: not
-/// canceled, and not over (two hours past its end, or its start when it has
-/// no end). A card with no time yet stays in play for 30 days after its last
-/// change. PiP's sweep, PiP's run input, and the digest's guard all use it, so
-/// they agree on which card is open.
+/// canceled, and not over (two hours past its end, or its start when it has no
+/// end). A card with no time yet stays in play for 30 days after its last
+/// change. The System agent's sweep and run input and the digest's guard all
+/// use it, so they agree on which card is open.
 macro_rules! live_plan_card_sql {
     () => {
         "(card.state <> 'canceled' AND (
@@ -25,6 +25,8 @@ macro_rules! live_plan_card_sql {
 }
 pub(crate) use live_plan_card_sql;
 
+pub(crate) mod agent;
+mod agent_proposal;
 pub mod calendar;
 pub mod models;
 pub(crate) mod projection;
@@ -40,6 +42,8 @@ pub use runner::runner_action;
 pub use routes::routes;
 
 #[cfg(test)]
+mod agent_tests;
+#[cfg(test)]
 mod confirmation_tests;
 #[cfg(test)]
 mod http_tests;
@@ -50,6 +54,13 @@ mod projection_tests;
 #[cfg(test)]
 mod revise_tests;
 #[cfg(test)]
+mod runner_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]
 mod vote_tests;
+
+#[cfg(test)]
+mod reschedule_tests;
+#[cfg(test)]
+mod stale_context_tests;

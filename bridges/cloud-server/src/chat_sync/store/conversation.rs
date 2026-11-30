@@ -72,7 +72,7 @@ pub async fn create_conversation_with_trusted_peer(
     )
     .await?;
     transaction.commit().await?;
-    Ok(outcome)
+    super::group_events::after_create(pool, account_id, outcome).await
 }
 
 pub(crate) async fn create_conversation_in_transaction(
@@ -105,7 +105,38 @@ pub(crate) async fn create_room_group_in_transaction(
         request,
         None,
         1,
-        Some(&group_title),
+        Some(super::channels::GroupCreation {
+            title: Some(group_title),
+            space_id: None,
+            roles: None,
+            organization_id: None,
+        }),
+        None,
+    )
+    .await
+}
+
+/// Creates, or returns, the personal session of the owner's agent `agent_id`
+/// (docs/development/personal-agent.md) and binds it to the agent before its
+/// `conversation.created` event is written. Only the server creates these:
+/// a client cannot create a new conversation with a personal session id.
+pub(crate) async fn create_personal_session_in_transaction(
+    transaction: &mut Transaction<'_, Postgres>,
+    account_id: &str,
+    request: CreateConversationRequest,
+    agent_id: &str,
+) -> Result<InsertOutcome<ConversationSnapshot>, StoreError> {
+    if request.kind != ConversationKind::Ai {
+        return Err(StoreError::InvalidInput("a personal session is an AI chat"));
+    }
+    create_conversation_with_options(
+        transaction,
+        account_id,
+        request,
+        None,
+        2,
+        None,
+        Some(agent_id),
     )
     .await
 }
@@ -121,20 +152,24 @@ async fn create_conversation_in_transaction_with_trusted_peer(
         account_id,
         request,
         trusted_peer_account_id,
-        2,
+        1, // A group may start with only its creator; others join later.
+        None,
         None,
     )
     .await
 }
 
-async fn create_conversation_with_options(
+pub(super) async fn create_conversation_with_options(
     transaction: &mut Transaction<'_, Postgres>,
     account_id: &str,
     request: CreateConversationRequest,
     trusted_peer_account_id: Option<&str>,
     min_group_members: usize,
-    group_title: Option<&str>,
+    group: Option<super::channels::GroupCreation>,
+    personal_agent_id: Option<&str>,
 ) -> Result<InsertOutcome<ConversationSnapshot>, StoreError> {
+    let group_title = group.as_ref().and_then(|group| group.title.as_deref());
+    let source_space = group.as_ref().and_then(|group| group.space_id.as_deref());
     let shared_title = normalize_title(request.shared_title.as_deref())?;
     let members = normalized_members(account_id, &request.member_account_ids);
     let client_session_id = normalize_client_session_id(Some(&request.client_session_id))?
@@ -169,7 +204,12 @@ async fn create_conversation_with_options(
         kind: request.kind,
         shared_title: &shared_title,
         client_session_id: &client_session_id,
-        member_account_ids: &members,
+        member_account_ids: if source_space.is_some() {
+            &[]
+        } else {
+            &members
+        },
+        source_group_space_id: source_space,
     })?;
 
     advisory_operation_lock(transaction, account_id, request.client_operation_id).await?;
@@ -208,14 +248,17 @@ async fn create_conversation_with_options(
     // group chat. Resolve that identity before inserting so two devices (or
     // two members racing to open the same chat) converge on one server row.
     {
-        let existing: Option<(Uuid, String)> = query_as(
-            "SELECT conversation_id, kind FROM cloud_chat_conversations \
+        let existing: Option<(Uuid, String, Option<String>)> = query_as(
+            "SELECT conversation_id, kind, group_space_id FROM cloud_chat_conversations \
              WHERE legacy_session_id = $1 FOR UPDATE",
         )
         .bind(&client_session_id)
         .fetch_optional(&mut **transaction)
         .await?;
-        if let Some((conversation_id, stored_kind)) = existing {
+        if let Some((conversation_id, stored_kind, stored_space)) = existing {
+            if source_space.is_some() && source_space != stored_space.as_deref() {
+                return Err(StoreError::IdempotencyKeyReused);
+            }
             if stored_kind != request.kind.as_str() {
                 return Err(StoreError::IdempotencyKeyReused);
             }
@@ -223,7 +266,10 @@ async fn create_conversation_with_options(
             let stored_members = super::service_members::without_service_members(
                 active_member_ids(transaction, conversation_id).await?,
             );
-            if stored_members != members {
+            // A member opening a group they are already in gets it as it is: their list
+            // may not yet show people who joined or left on the server, and only the
+            // members route changes who is in a group.
+            if stored_kind != "group" && stored_members != members {
                 return Err(StoreError::IdempotencyKeyReused);
             }
             let conversation = load_conversation(transaction, conversation_id, account_id).await?;
@@ -234,6 +280,13 @@ async fn create_conversation_with_options(
         }
     }
 
+    if personal_agent_id.is_none()
+        && super::personal_session::is_personal_session_id(&client_session_id)
+    {
+        return Err(StoreError::InvalidInput(
+            "personal sessions are created by the server",
+        ));
+    }
     let existing_accounts: (i64,) =
         query_as("SELECT COUNT(*) FROM cloud_accounts WHERE account_id = ANY($1)")
             .bind(&members)
@@ -249,7 +302,7 @@ async fn create_conversation_with_options(
         .filter(|member| member.as_str() != account_id)
         .cloned()
         .collect::<Vec<_>>();
-    if !peers.is_empty() {
+    if !peers.is_empty() && group.as_ref().is_none_or(|group| group.roles.is_none()) {
         let authorized_count: (i64,) = query_as(
             "SELECT COUNT(*) FROM unnest($2::TEXT[]) AS peer(account_id) \
              WHERE peer.account_id = $3 OR EXISTS ( \
@@ -266,13 +319,28 @@ async fn create_conversation_with_options(
             return Err(StoreError::Forbidden);
         }
     }
+    crate::safety::blocks::refuse_blocked_peers(transaction, account_id, &peers).await?;
 
+    let requested_organization = match request.kind {
+        ConversationKind::Direct => None,
+        _ => request.organization_id.as_deref(),
+    };
+    let inherited = group
+        .as_ref()
+        .and_then(|group| group.organization_id.clone());
+    let organization_id = match inherited {
+        Some(inherited) => Some(inherited),
+        None => {
+            super::organization::for_creator(transaction, account_id, requested_organization)
+                .await?
+        }
+    };
     let conversation_id = Uuid::now_v7();
     query(
         "INSERT INTO cloud_chat_conversations \
          (conversation_id, kind, shared_title, created_by_account_id, client_operation_id, \
-          creation_fingerprint, legacy_session_id, group_space_id, group_title) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+          creation_fingerprint, legacy_session_id, group_space_id, group_title, organization_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
     )
     .bind(conversation_id)
     .bind(request.kind.as_str())
@@ -281,8 +349,9 @@ async fn create_conversation_with_options(
     .bind(request.client_operation_id)
     .bind(&request_fingerprint)
     .bind(&client_session_id)
-    .bind(group_title.map(|_| client_session_id.as_str()))
+    .bind(source_space.or_else(|| group_title.map(|_| client_session_id.as_str())))
     .bind(group_title)
+    .bind(organization_id)
     .execute(&mut **transaction)
     .await?;
     for member in &members {
@@ -292,13 +361,23 @@ async fn create_conversation_with_options(
         )
         .bind(conversation_id)
         .bind(member)
-        .bind(if member == account_id {
-            "owner"
-        } else {
-            "member"
-        })
+        .bind(
+            group
+                .as_ref()
+                .and_then(|group| group.roles.as_ref())
+                .and_then(|roles| roles.get(member))
+                .map(String::as_str)
+                .unwrap_or(if member == account_id {
+                    "owner"
+                } else {
+                    "member"
+                }),
+        )
         .execute(&mut **transaction)
         .await?;
+    }
+    if let Some(agent_id) = personal_agent_id {
+        super::personal_session::bind(transaction, agent_id, account_id, conversation_id).await?;
     }
     let conversation = load_conversation(transaction, conversation_id, account_id).await?;
     for member in &members {

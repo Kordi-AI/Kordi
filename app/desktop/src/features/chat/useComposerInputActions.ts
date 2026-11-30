@@ -1,8 +1,10 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from './composerConfigTarget';
 export { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from './composerConfigTarget';
 import { importLivePhotos } from '@/features/chat/importLivePhotos';
 import { useCallback, useRef } from 'react';
 
+import { isOfferedChatGptModel } from '@/features/cloud/chatgptModelCatalog';
 import { isHostedOnlyAccountChoice } from '@/features/cloud/routeAccountChoice';
 import { registeredAccountChoices } from '@/features/cloud/hostedAccountRegistry';
 import { useHostedComposerRouting } from './useHostedComposerRouting';
@@ -98,7 +100,7 @@ export function useComposerInputActions({
   const configRequestsRef = useRef(new Map<string, symbol>());
   // Hosted accounts run on Kordi Cloud: their choices apply a session route instead of this Mac's runtime.
   const routeComposerChange = useHostedComposerRouting({
-    isNativeShell, setComposerSelections, setDesktopChatError, publishCloudAgentRuntimeRouteChange, resolveChatRuntimeRoute,
+    isNativeShell, setComposerSelections, setDesktopChatError, publishCloudAgentRuntimeRouteChange, resolveChatRuntimeRoute, chatModelOptions,
   });
   const desktopActiveSessionId = desktopChatState?.activeSessionId;
   const routeTargetSessionId = useCallback((scope: ComposerScope, override?: ComposerConfigTargetOverride) => (
@@ -314,10 +316,10 @@ export function useComposerInputActions({
       setOpenComposerSelector(null);
       return;
     }
-    const currentModelValue = currentSelection.model.toLowerCase();
+    const currentModelId = currentSelection.model.slice(currentSelection.model.indexOf('/') + 1);
     const shouldSwitchModelForAuth = normalizedProviderId !== currentProviderId
       || providerId === 'openai-codex'
-      || (providerId === 'openai' && currentProviderId === 'openai' && currentModelValue.includes('gpt-5.5'));
+      || (providerId === 'openai' && currentProviderId === 'openai' && !isOfferedChatGptModel(currentModelId));
     if (shouldSwitchModelForAuth && nextModelValue && nextModelValue !== currentSelection.model) {
       await selectComposerValue(scope, 'model', nextModelValue, configTargetOverride);
       return;
@@ -389,7 +391,7 @@ export function useComposerInputActions({
   ), [chatComposerAttachments]);
 
   const saveDesktopAttachments = useCallback(async (files: File[]) => {
-    if (!isNativeShell || files.length === 0) {
+    if ((!isNativeShell && !isBrowserAppRuntime()) || files.length === 0) {
       return [] as AttachmentItem[];
     }
 

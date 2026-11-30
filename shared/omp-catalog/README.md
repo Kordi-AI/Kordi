@@ -1,7 +1,11 @@
 # OMP provider catalog
 
 `omp-provider-catalog.json` is a pinned, checked-in snapshot of the oh-my-pi (OMP) provider
-catalog from `@oh-my-pi/pi-catalog@18.12.6`. It lists every provider OMP bundles, each with
+catalog from `@oh-my-pi/pi-catalog@18.22.2`. Three ChatGPT subscription models
+(GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra) use upstream 19.4.0 descriptors.
+The worker retains the 18.x transports for saved Gemini CLI and Google Antigravity accounts.
+
+The snapshot lists every provider bundled with the worker, each with
 its id, display name, default model, endpoint, auth method, login policy, text-model IDs, and
 per-model thinking efforts, so the desktop app, iOS app, and offline previews can load the full
 provider list without a backend or network call. It also lists login-only providers that OMP omits from its bundled

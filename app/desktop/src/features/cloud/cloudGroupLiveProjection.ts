@@ -1,3 +1,5 @@
+import { cloudAgentTurnReplyText } from './cloudAgentReplyText';
+import { agentExchangeTurnIsWaiting, agentExchangeTurnIsYielding } from './agentExchangeOutcome';
 import type { CanonicalSessionState, DesktopChatTurnSnapshot } from '@/kordi-app/types';
 import { isTerminalCloudAgentTurn } from '@/features/canonical/cloudAgentTurnLifecycle';
 import { cloudGroupAgentRuntimeSessionId } from './cloudAgentRuntime';
@@ -29,6 +31,10 @@ export function projectCloudGroupLiveTurns(
     if (!turn.sessionId.endsWith(suffix)) return message;
     const scope = turn.sessionId.slice(0, -suffix.length);
     if (scope !== base && !scope.startsWith(`${base}:cloud_agent_`)) return message;
+    // Once the turn has yielded, the server's slot says whom it waits for and
+    // when it resumes; the finished local turn no longer speaks for it.
+    if (turn.completed && agentExchangeTurnIsWaiting(turn)
+      && typeof record(message.content).agentExchangeStatus === 'string') return message;
     changed = true;
     return withLiveTurn(message, turn);
   });
@@ -81,15 +87,19 @@ export function withLiveTurn(
   message: CanonicalSessionState['messages'][number],
   turn: DesktopChatTurnSnapshot,
 ): CanonicalSessionState['messages'][number] {
-  const { hostedRunStatus: _hostedRunStatus, ...content } = record(message.content);
+  const { hostedRunStatus: _hostedRunStatus, synchronizationOnly: _synchronizationOnly, ...content } = record(message.content);
   const localExecutionStatus = turn.completed || !ADMISSION_STATUSES.has(turn.status) ? turn.status : undefined;
+  // A turn that yields to wait for another agent or person keeps its slot
+  // visible as waiting (#2416), never emptied; its control text never shows.
+  const yielding = agentExchangeTurnIsYielding(turn);
   return {
     ...message,
-    contentText: turn.assistantText,
+    contentText: yielding ? '' : turn.completed && turn.succeeded ? cloudAgentTurnReplyText(turn) : turn.assistantText,
     contentHash: null,
     status: turn.completed ? turn.status === 'cancelled' ? 'cancelled' : turn.succeeded ? 'complete' : 'failed' : 'processing',
     content: {
       ...content,
+      ...(yielding ? { agentExchangeStatus: 'waiting' } : {}),
       deliveryState: turn.completed ? turn.status === 'cancelled' ? 'cancelled' : turn.succeeded ? 'complete' : 'failed' : 'processing',
       localExecutionStatus, localExecutionMessage: turn.message,
       thinkingText: turn.thinkingText, tools: turn.tools,

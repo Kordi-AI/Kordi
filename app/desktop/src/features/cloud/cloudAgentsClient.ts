@@ -13,10 +13,15 @@ import {
 import type { CanonicalAvatarMutation } from './canonicalAvatar';
 import { avatarDataUrlBlob } from './canonicalAvatar';
 import { cloudFetchImpl } from './cloudTransport';
+import { organizationIdField } from '@/features/organizations/organizationStore';
+import { refreshAfterOrganizationForbidden } from '@/features/organizations/organizationForbidden';
 
 export type CloudAgentAccessScope = 'private' | 'participant_conversations';
 export type CloudAgentStatus = 'active' | 'archived';
+/** Cooperative in the UI: whether the agent watches its owner's groups. The server also names it `cooperative`. */
 export type CloudAgentProactive = { enabled: boolean };
+/** Proactive in the UI: whether the agent may message its owner first in its personal session. */
+export type CloudAgentPersonalAgent = { proactive: boolean };
 
 export type CloudAgentResource = {
   kind: 'url' | 'file' | 'text' | string;
@@ -44,12 +49,20 @@ export type CreateCloudAgentInput = {
   skills?: CloudAgentSkill[];
   modelRouting?: Record<string, unknown>;
   proactive?: CloudAgentProactive;
+  personalAgent?: CloudAgentPersonalAgent;
 };
 
 export type UpdateCloudAgentInput = Partial<CreateCloudAgentInput>;
 
 type CloudAgentEnvelope = { agent?: unknown };
-type CloudAgentListResponse = { agents?: unknown[] };
+type CloudAgentListResponse = { agents?: unknown[]; unavailableDefaultAgentOwnerIds?: unknown };
+
+/** The shared agents of some owners, and those owners whose default agent the viewer may not use. */
+export type SharedCloudAgentDirectory = {
+  agents: SharedCloudAgentSummary[];
+  /** Null when the server does not report it; then nothing is left out. */
+  unavailableDefaultAgentOwnerIds: string[] | null;
+};
 type ServerErrorBody = { errorCode?: string; message?: string };
 
 async function readJsonSafe(response: Response): Promise<unknown> {
@@ -60,6 +73,16 @@ async function readJsonSafe(response: Response): Promise<unknown> {
   } catch {
     return null;
   }
+}
+
+/**
+ * The request body: the group-watching setting goes out under both names with
+ * the same value. Servers before #2091 read only `proactive`; newer servers
+ * accept both while they agree.
+ */
+function cloudAgentRequestBody(input: UpdateCloudAgentInput) {
+  const { proactive, ...rest } = input;
+  return { ...rest, ...(proactive ? { proactive, cooperative: proactive } : {}) };
 }
 
 function cloudAgentError(status: number, body: unknown, fallbackMessage: string): CloudAuthError {
@@ -119,28 +142,48 @@ export class CloudAgentsClient {
       .filter((agent): agent is CloudAgentDefinition => Boolean(agent));
   }
 
+  /** Factory agents shared in conversations, plus the default agents of group co-members. */
   async listSharedCloudAgents(token: string, ownerAccountIds: string[]): Promise<SharedCloudAgentSummary[]> {
+    return (await this.listSharedCloudAgentDirectory(token, ownerAccountIds)).agents;
+  }
+
+  async listSharedCloudAgentDirectory(token: string, ownerAccountIds: string[]): Promise<SharedCloudAgentDirectory> {
     const owners = [...new Set(ownerAccountIds.map((value) => value.trim()).filter(Boolean))];
-    if (owners.length === 0) return [];
-    const body = await this.send<CloudAgentListResponse>(`/v1/cloud/agents/shared?ownerAccountIds=${encodeURIComponent(owners.join(','))}`, {
+    if (owners.length === 0) return { agents: [], unavailableDefaultAgentOwnerIds: [] };
+    const body = await this.send<CloudAgentListResponse>(`/v1/cloud/agents/shared?ownerAccountIds=${encodeURIComponent(owners.join(','))}&includeDefaultAgents=true`, {
       method: 'GET',
       headers: this.authHeaders(token),
     }, 'Could not list shared Agents.');
-    return (Array.isArray(body.agents) ? body.agents : [])
-      .map(normalizeSharedCloudAgentSummary)
-      .filter((agent): agent is SharedCloudAgentSummary => Boolean(agent));
+    const unavailable = body.unavailableDefaultAgentOwnerIds;
+    return {
+      agents: (Array.isArray(body.agents) ? body.agents : [])
+        .map(normalizeSharedCloudAgentSummary)
+        .filter((agent): agent is SharedCloudAgentSummary => Boolean(agent)),
+      unavailableDefaultAgentOwnerIds: Array.isArray(unavailable)
+        ? unavailable.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map((id) => id.trim())
+        : null,
+    };
   }
 
-  async createCloudAgent(token: string, input: CreateCloudAgentInput): Promise<CloudAgentDefinition> {
+  /** `accountId` is the signed-in account; without it the Agent is created in the personal organization. */
+  async createCloudAgent(token: string, input: CreateCloudAgentInput, accountId?: string | null): Promise<CloudAgentDefinition> {
     const pendingAvatar = input.avatarMutation?.action === 'upload'
       && input.avatarMutation.uploadedAsset?.startsWith('data:image/')
       ? input.avatarMutation
       : null;
+    const organization = organizationIdField(accountId);
     const body = await this.send<CloudAgentEnvelope>('/v1/cloud/agents', {
       method: 'POST',
       headers: this.authHeaders(token),
-      body: JSON.stringify({ ...input, ...(pendingAvatar ? { avatarMutation: undefined } : {}) }),
-    }, 'Could not create Agent.');
+      body: JSON.stringify({
+        ...cloudAgentRequestBody(input),
+        ...organization,
+        ...(pendingAvatar ? { avatarMutation: undefined } : {}),
+      }),
+    }, 'Could not create Agent.').catch((error: unknown) => {
+      refreshAfterOrganizationForbidden(accountId, organization.organizationId, (error as { status?: number })?.status);
+      throw error;
+    });
     const agent = normalizeCloudAgentDefinition(body.agent);
     if (!agent) throw new CloudAuthError('unknown', 'Agent response was invalid.', 0);
     if (pendingAvatar?.uploadedAsset) {
@@ -177,7 +220,7 @@ export class CloudAgentsClient {
     const body = await this.send<CloudAgentEnvelope>(`/v1/cloud/agents/${encodeURIComponent(agentId)}`, {
       method: 'PUT',
       headers: this.authHeaders(token),
-      body: JSON.stringify({ ...input, ...(avatarMutation ? { avatarMutation } : {}) }),
+      body: JSON.stringify({ ...cloudAgentRequestBody(input), ...(avatarMutation ? { avatarMutation } : {}) }),
     }, 'Could not update Agent.');
     const agent = normalizeCloudAgentDefinition(body.agent);
     if (!agent) throw new CloudAuthError('unknown', 'Agent response was invalid.', 0);

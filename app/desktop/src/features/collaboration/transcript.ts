@@ -1,5 +1,6 @@
+import { collaborationReplyIdentity } from './collaborationReplyIdentity';
 import { convertFileSrc } from '@tauri-apps/api/core';
-import { withLocalExecutionProgress } from '@/features/chat/localExecutionProgress';
+import { withLocalExecutionProgress } from '@/features/chat/localExecutionProgress'; import { cloudAgentViewerFailureText } from '@/features/cloud/cloudAgentFailureNotices';
 import { collaborationMessageActionSourceReference,collaborationMessageActionWithRealSourceLabel } from "./messageActionPresentation";
 import { getLocalAgentAvatar } from '@/features/canonical/localAgentAvatar'; import { withSystemNoticeIdentity } from '@/features/canonical/readModel/systemNotice';
 import { isProcessingPlaceholderText,stripOutreachContextEnvelope } from '@/features/collaboration/agentPlaceholderText';
@@ -212,15 +213,7 @@ export function mapCollaborationConversationToViewModel(
     [remoteAgentLabel]: remoteAgentProfileImageUrl,
   };
   const collaborationViewMessageId = (message: DesktopCollaborationConversationMessage) => `collaboration-message:${conversation.id}:${message.id}`;
-  const requestMessageIdByRequestId = new Map<string, string>();
-  for (const message of conversation.messages) {
-    const requestId = message.requestId?.trim();
-    if (!requestId) continue;
-    if (message.direction !== COLLABORATION_MESSAGE_DIRECTION_OUTBOUND && message.direction !== COLLABORATION_MESSAGE_DIRECTION_INBOUND) continue;
-    if (!requestMessageIdByRequestId.has(requestId)) {
-      requestMessageIdByRequestId.set(requestId, collaborationViewMessageId(message));
-    }
-  }
+  const { requestMessageIdByRequestId, replyRenderKey } = collaborationReplyIdentity(conversation);
 
   const awaitingAgentOutreach = conversation.outreach?.targetKind === 'agent'
     && isActiveOutreachStatus(conversation.outreach.status)
@@ -319,6 +312,7 @@ export function mapCollaborationConversationToViewModel(
       return [{
         id: messageId,
         role: isRemoteAgentResponse ? 'external-agent' as const : 'owned-agent' as const,
+        agentReplyRenderKey: replyRenderKey(requestId, isLocalAgentResponse),
         sender: responseSender,
         senderOwnerName: isRemoteAgentResponse && !isSupportContact ? remoteHumanSourceLabel : null,
         sourceSenderLabel: isRemoteAgentResponse ? remoteAgentSourceLabel : localAgentSourceLabel,
@@ -327,7 +321,7 @@ export function mapCollaborationConversationToViewModel(
         showSenderMeta: true,
         senderAvatarSeed: isRemoteAgentResponse ? remoteAgentAvatarSeed : localAgentAvatarSeed,
         senderProfileImageUrl: isRemoteAgentResponse ? remoteAgentProfileImageUrl : null,
-        text: '',
+        text: '', mentions,
         time: message.timeLabel,
         timestampMs: message.timestampMs,
         conversationSequence: message.conversationSequence,
@@ -343,7 +337,7 @@ export function mapCollaborationConversationToViewModel(
           tools: localTurn?.tools ?? [],
           completed: responseCancelled || responseFailed || !isLiveAgentReply,
           succeeded: responseCancelled || responseFailed ? false : !isLiveAgentReply ? (localTurn?.succeeded ?? true) : false,
-          error: responseFailed ? (displayText || localTurn?.error || 'Message failed') : localTurn?.error ?? null,
+          error: responseFailed ? cloudAgentViewerFailureText({ error: localTurn?.error || displayText || 'Message failed', failureCode: message.failureCode, viewerOwnsAgent: isLocalAgentResponse || isSupportContact, agentName: responseSender, ownerName: remoteHumanSourceLabel }) : localTurn?.error ?? null,
           replyToMessageId,
           pendingCollaborationAgentRequest: isLiveAgentReply && requestId ? {
             conversationId: conversation.id,
@@ -376,7 +370,7 @@ export function mapCollaborationConversationToViewModel(
       showSenderMeta: isAgent,
       senderAvatarSeed,
       senderProfileImageUrl,
-      text: displayText, ...('messageKind' in message ? { messageKind: message.messageKind ?? null } : {}), ...('voiceMessage' in message ? { voiceMessage: message.voiceMessage ?? null } : {}), ...('planCard' in message ? { planCard: message.planCard ?? null } : {}),
+      text: displayText, ...('messageKind' in message ? { messageKind: message.messageKind ?? null } : {}), ...('voiceMessage' in message ? { voiceMessage: message.voiceMessage ?? null } : {}), ...('facilitatorCard' in message ? { facilitatorCard: message.facilitatorCard ?? null } : {}), ...('groupJoinRequest' in message ? { groupJoinRequest: message.groupJoinRequest ?? null } : {}), ...('planCard' in message ? { planCard: message.planCard ?? null } : {}),
       time: message.timeLabel,
       timestampMs: message.timestampMs,
       conversationSequence: message.conversationSequence,
@@ -437,6 +431,7 @@ export function mapCollaborationConversationToViewModel(
     messages.push({
       id: `collaboration-live-turn:${conversation.id}:processing`,
       role: pendingAgentIsLocal ? 'owned-agent' : 'external-agent',
+      agentReplyRenderKey: replyRenderKey(outreachRequestId || pendingRequestId || [...requestMessageIdByRequestId.keys()].pop(), pendingAgentIsLocal),
       sender: awaitingAgentOutreach ? outreachAgentLabel : pendingAgentLabel,
       senderOwnerName: !pendingAgentIsLocal && !isSupportContact
         ? conversation.outreach?.targetOwnerName?.trim() || remoteHumanSourceLabel

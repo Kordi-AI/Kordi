@@ -4,6 +4,59 @@ import SwiftUI
 /// by pairing codes (one to one) or by entering the same four-digit room code.
 /// Backed by `/v1/cloud/common-ground`; see CommonGroundModel.swift.
 
+/// Keep Grounding discoverable while the service is being configured, without
+/// starting card, pairing, or Nearby requests before the server supports them.
+struct CommonGroundDestinationView: View {
+    @ObservedObject var appModel: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+    var onClose: (() -> Void)? = nil
+    let onOpenConversation: (ConversationSummary) -> Void
+    @State private var isRefreshing = false
+
+    var body: some View {
+        Group {
+            if appModel.isCommonGroundAvailable {
+                CommonGroundView(appModel: appModel, onClose: onClose, onOpenConversation: onOpenConversation)
+            } else {
+                NavigationStack {
+                    ContentUnavailableView {
+                        Label("Grounding", systemImage: "person.2")
+                    } description: {
+                        Text("Grounding is not available on this server yet.")
+                    } actions: {
+                        Button(isRefreshing ? "Checking…" : "Try again") {
+                            Task { await refreshAvailability() }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(isRefreshing)
+                    }
+                    .toolbar {
+                        if let onClose {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Back", systemImage: "chevron.left", action: onClose)
+                                    .labelStyle(.iconOnly)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task { if !appModel.isCommonGroundAvailable { await refreshAvailability() } }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && !appModel.isCommonGroundAvailable {
+                Task { await refreshAvailability() }
+            }
+        }
+    }
+
+    private func refreshAvailability() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        await appModel.refreshMemoryCapabilities()
+    }
+}
+
 // MARK: - Routes
 
 enum CommonGroundRoute: Hashable {
@@ -13,6 +66,11 @@ enum CommonGroundRoute: Hashable {
     case results(String)
     case match(String)
     case person(String, paired: Bool)
+    /// Nearby people, and one person seen through Nearby.
+    case nearby
+    case nearbyPerson(String)
+    /// An artifact in a room's gallery: room code and item id.
+    case galleryItem(String, String)
 }
 
 private struct CommonGroundOpenConversationKey: EnvironmentKey {
@@ -60,12 +118,17 @@ struct CommonGroundView: View {
                     case .results(let code): CommonGroundResultsView(code: code, path: $path)
                     case .match(let id): CommonGroundMatchView(personID: id)
                     case .person(let id, let paired): CommonGroundPersonView(personID: id, paired: paired, path: $path)
+                    case .nearby: CommonGroundNearbyView(path: $path)
+                    case .nearbyPerson(let id): CommonGroundNearbyPersonView(personID: id)
+                    case .galleryItem(let code, let itemId): CommonGroundGalleryItemScreen(code: code, itemId: itemId)
                     }
                 }
         }
+        .modifier(CommonGroundNearbyAlertOpening(path: $path, enabled: model.nearbyEnabled))
         .overlay(alignment: .top) { CommonGroundToast(text: $model.notice) }
         .environmentObject(model)
         .environment(\.commonGroundOpenConversation, onOpenConversation)
+        .environment(\.commonGroundSignedIn, model.me)
         .tint(chatTheme.accent)
     }
 
@@ -88,12 +151,16 @@ struct CommonGroundPage<Content: View>: View {
             VStack(spacing: 16) {
                 content
             }
+            .frame(maxWidth: .infinity)
             .padding(.top, 56)
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
         .background {
-            SessionDetailBackground(tint: chatTheme.accent).ignoresSafeArea()
+            Group {
+                if chatTheme == .classic { chatTheme.canvas }
+                else { SessionDetailBackground(tint: chatTheme.accent) }
+            }.ignoresSafeArea()
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -119,7 +186,12 @@ struct CommonGroundWaitPage: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
-        .background { SessionDetailBackground(tint: chatTheme.accent).ignoresSafeArea() }
+        .background {
+            Group {
+                if chatTheme == .classic { chatTheme.canvas }
+                else { SessionDetailBackground(tint: chatTheme.accent) }
+            }.ignoresSafeArea()
+        }
         .toolbar(.hidden, for: .navigationBar)
         .overlay(alignment: .topLeading) {
             SessionDetailBackButton { if let onBack { onBack() } else { dismiss() } }

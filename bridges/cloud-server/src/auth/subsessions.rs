@@ -1,7 +1,9 @@
 //! Owner-published model execution records, authorized by the parent conversation.
 mod catalog;
 pub(crate) mod conversation;
+mod put;
 mod stop;
+mod stop_reason;
 use crate::{
     auth::routes::CloudSession, chat_sync::store::conversation_id_for_session, server::ServerState,
 };
@@ -33,6 +35,9 @@ type PublishedSubsessionRow = (
 );
 
 type ApiError = (StatusCode, Json<Value>);
+/// Request id prefix of a background task's follow-up turn on the Mac.
+const FOLLOW_UP_REQUEST_PREFIX: &str =
+    crate::document_shares::agents::create::reply::FOLLOW_UP_PREFIX;
 fn error(status: StatusCode, code: &str) -> ApiError {
     (status, Json(json!({"error":{"code":code,"message":code}})))
 }
@@ -43,7 +48,7 @@ fn db_error(_: impl std::fmt::Display) -> ApiError {
 pub fn routes() -> Router<Arc<ServerState>> {
     Router::new()
         .route("/v1/cloud/agent-subsessions", get(catalog::list))
-        .route("/v1/cloud/agent-subsessions/:id", get(read).put(write))
+        .route("/v1/cloud/agent-subsessions/:id", get(read).put(put::write))
         .route(
             "/v1/cloud/agent-subsessions/:id/stop",
             axum::routing::post(stop::stop),
@@ -74,6 +79,9 @@ struct WriteRequest {
     status: String,
     messages: Vec<Message>,
     expected_version: i64,
+    /// Why a stopped execution ended, as the publishing Mac saw it.
+    #[serde(default)]
+    stop_reason: Option<Value>,
 }
 
 #[derive(Deserialize, Default)]
@@ -102,6 +110,9 @@ struct Snapshot {
     agent_avatar_url: Option<String>,
     title: String,
     status: String,
+    /// Why a stopped execution ended; absent for other statuses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop_reason: Option<Value>,
     version: i64,
     messages: Vec<Value>,
     updated_at: String,
@@ -151,6 +162,36 @@ fn payload(body: &str) -> Option<Value> {
     } else {
         Some(value)
     }
+}
+
+/// The person's request a background session answers. A task started from a
+/// follow-up turn names that turn's request, `background-result:<session>:
+/// <status>`; it answers the request of the background session it reports
+/// on, in the same conversation and by the same owner.
+async fn root_request(
+    pool: &PgPool,
+    conversation_id: Uuid,
+    owner: &str,
+    request_id: &str,
+) -> Result<String, ApiError> {
+    let reported = request_id
+        .strip_prefix(FOLLOW_UP_REQUEST_PREFIX)
+        .and_then(|rest| rest.rsplit_once(':'))
+        .and_then(|(session, _status)| Uuid::parse_str(session).ok());
+    let Some(reported) = reported else {
+        return Ok(request_id.to_string());
+    };
+    let root: Option<(String,)> = query_as(
+        "SELECT parent_request_id FROM cloud_agent_subsessions \
+         WHERE subsession_id=$1 AND parent_conversation_id=$2 AND owner_account_id=$3",
+    )
+    .bind(reported)
+    .bind(conversation_id)
+    .bind(owner)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_error)?;
+    Ok(root.map_or_else(|| request_id.to_string(), |(root,)| root))
 }
 
 async fn request_agent(
@@ -247,12 +288,14 @@ async fn snapshot(
         String,
         String,
         Option<String>,
+        Option<Value>,
     );
     let row: Option<Row> = query_as(
         "SELECT sub.parent_session_id, sub.parent_request_id, sub.owner_account_id, sub.agent_id, sub.title, sub.status, sub.version, \
          CASE WHEN $3 THEN sub.messages ELSE '[]'::jsonb END, sub.updated_at::text, account.display_name, \
          COALESCE(definition.name, profile.display_name, 'Kordi'), \
-         CASE WHEN sub.agent_id='cloud-agent:'||sub.owner_account_id THEN profile.avatar_url ELSE definition.avatar_url END FROM cloud_agent_subsessions sub \
+         CASE WHEN sub.agent_id='cloud-agent:'||sub.owner_account_id THEN profile.avatar_url ELSE definition.avatar_url END, \
+         CASE WHEN sub.status='stopped' THEN sub.stop_reason || jsonb_strip_nulls(jsonb_build_object('byDisplayName',(SELECT stopper.display_name FROM cloud_accounts stopper WHERE stopper.account_id=sub.stop_reason->>'accountId'))) END FROM cloud_agent_subsessions sub \
          JOIN cloud_chat_conversation_members member ON member.conversation_id=sub.parent_conversation_id AND member.account_id=$2 AND member.membership_state='active' \
          JOIN cloud_accounts account ON account.account_id=sub.owner_account_id \
          LEFT JOIN cloud_default_agent_profiles profile ON profile.owner_account_id=sub.owner_account_id \
@@ -271,6 +314,7 @@ async fn snapshot(
         owner_display_name,
         name,
         agent_avatar_url,
+        stop_reason,
     )) = row
     else {
         return Err(error(StatusCode::NOT_FOUND, "subsession_not_found"));
@@ -324,6 +368,7 @@ async fn snapshot(
         agent_avatar_url,
         title,
         status,
+        stop_reason,
         version,
         messages,
         updated_at,
@@ -346,11 +391,11 @@ async fn read(
     .map(Json)
 }
 
-async fn write(
-    State(state): State<Arc<ServerState>>,
-    Extension(session): Extension<CloudSession>,
-    Path(id): Path<Uuid>,
-    Json(request): Json<WriteRequest>,
+async fn write_snapshot(
+    state: &ServerState,
+    session: &CloudSession,
+    id: Uuid,
+    request: WriteRequest,
 ) -> Result<Json<Snapshot>, ApiError> {
     if !validate(&request) {
         return Err(error(
@@ -383,15 +428,23 @@ async fn write(
         .await
         .map_err(db_error)?
         .ok_or_else(|| error(StatusCode::FORBIDDEN, "subsession_parent_forbidden"))?;
+    let parent_request = root_request(
+        pool,
+        parent,
+        &session.account_id,
+        &request.parent_request_id,
+    )
+    .await?;
     let existing: Option<PublishedSubsessionRow> = query_as(
         "SELECT owner_account_id, publisher_device_id, parent_conversation_id, parent_request_id, agent_id, version, title, status, messages FROM cloud_agent_subsessions WHERE subsession_id=$1 FOR UPDATE"
     ).bind(id).fetch_optional(&mut *transaction).await.map_err(db_error)?;
     let messages = serde_json::to_value(&request.messages).map_err(db_error)?;
+    let stop_reason = stop_reason::for_write(&request, session);
     if let Some((
         owner,
         _creator_device,
         conversation,
-        parent_request,
+        stored_request,
         _agent,
         version,
         title,
@@ -402,7 +455,7 @@ async fn write(
         if _creator_device != session.device_id
             || owner != session.account_id
             || conversation != parent
-            || parent_request != request.parent_request_id
+            || stored_request != parent_request
         {
             return Err(error(
                 StatusCode::FORBIDDEN,
@@ -419,22 +472,16 @@ async fn write(
             if version != request.expected_version {
                 return Err(error(StatusCode::CONFLICT, "subsession_version_conflict"));
             }
-            query("UPDATE cloud_agent_subsessions SET title=$2, status=$3, messages=$4, execution_finished_at=CASE WHEN status='running' AND $3<>'running' THEN COALESCE((SELECT to_timestamp(max((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($4::jsonb) m WHERE m->>'role'='assistant' AND (m->>'timestampMs')::bigint>0),now()) ELSE execution_finished_at END, version=version+1, updated_at=now() WHERE subsession_id=$1")
-                .bind(id).bind(&request.title).bind(&request.status).bind(messages).execute(&mut *transaction).await.map_err(db_error)?;
+            query("UPDATE cloud_agent_subsessions SET title=$2, status=$3, messages=$4, stop_reason=CASE WHEN $3='stopped' THEN COALESCE(stop_reason,$5) END, execution_finished_at=CASE WHEN status='running' AND $3<>'running' THEN COALESCE((SELECT to_timestamp(max((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($4::jsonb) m WHERE m->>'role'='assistant' AND (m->>'timestampMs')::bigint>0),now()) ELSE execution_finished_at END, version=version+1, updated_at=now() WHERE subsession_id=$1")
+                .bind(id).bind(&request.title).bind(&request.status).bind(messages).bind(&stop_reason).execute(&mut *transaction).await.map_err(db_error)?;
         }
     } else {
         if request.expected_version != 0 {
             return Err(error(StatusCode::CONFLICT, "subsession_version_conflict"));
         }
-        let agent_id = request_agent(
-            pool,
-            parent,
-            &request.parent_request_id,
-            &session.account_id,
-        )
-        .await?;
-        let changed = query("INSERT INTO cloud_agent_subsessions(subsession_id,parent_conversation_id,parent_session_id,parent_request_id,owner_account_id,publisher_device_id,agent_id,title,status,messages,execution_started_at,execution_finished_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,COALESCE((SELECT to_timestamp(min((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($10::jsonb) m WHERE (m->>'timestampMs')::bigint>0),now()),CASE WHEN $9<>'running' THEN COALESCE((SELECT to_timestamp(max((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($10::jsonb) m WHERE m->>'role'='assistant' AND (m->>'timestampMs')::bigint>0),now()) END) ON CONFLICT DO NOTHING")
-            .bind(id).bind(parent).bind(&request.parent_session_id).bind(&request.parent_request_id).bind(&session.account_id).bind(&session.device_id).bind(agent_id).bind(&request.title).bind(&request.status).bind(messages)
+        let agent_id = request_agent(pool, parent, &parent_request, &session.account_id).await?;
+        let changed = query("INSERT INTO cloud_agent_subsessions(subsession_id,parent_conversation_id,parent_session_id,parent_request_id,owner_account_id,publisher_device_id,agent_id,title,status,messages,stop_reason,execution_started_at,execution_finished_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE((SELECT to_timestamp(min((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($10::jsonb) m WHERE (m->>'timestampMs')::bigint>0),now()),CASE WHEN $9<>'running' THEN COALESCE((SELECT to_timestamp(max((m->>'timestampMs')::double precision)/1000) FROM jsonb_array_elements($10::jsonb) m WHERE m->>'role'='assistant' AND (m->>'timestampMs')::bigint>0),now()) END) ON CONFLICT DO NOTHING")
+            .bind(id).bind(parent).bind(&request.parent_session_id).bind(&parent_request).bind(&session.account_id).bind(&session.device_id).bind(agent_id).bind(&request.title).bind(&request.status).bind(messages).bind(&stop_reason)
             .execute(&mut *transaction).await.map_err(db_error)?;
         if changed.rows_affected() != 1 {
             return Err(error(StatusCode::CONFLICT, "subsession_version_conflict"));

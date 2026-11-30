@@ -1,12 +1,10 @@
-import {
-  beginChatPerformanceSpan,
-  chatPerformancePayloadBytes,
-  finishChatPerformanceSpan,
-} from '@/features/performance/chatPerformance';
-import {
-  desktopUpdaterController,
-  type DesktopUpdaterState,
-} from '@/features/updates/desktopUpdater';
+import { invokeDesktop } from './desktopInvoke';
+export { invokeDesktop } from './desktopInvoke';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { beginChatPerformanceSpan, chatPerformancePayloadBytes, finishChatPerformanceSpan } from '@/features/performance/chatPerformance';
+import { observeStartedTurn, observeTurnModelAvailability, routeWithAvailableModel } from '@/features/chat/modelAvailabilityRoutes';
+import { desktopUpdaterController, type DesktopUpdaterState } from '@/features/updates/desktopUpdater';
+import { rememberSessionOrganization } from '@/features/organizations/sessionOrganization';
 import type {
 AddCanonicalGroupMembersRequest,
 AddCanonicalSessionParticipantsRequest,
@@ -46,40 +44,6 @@ import { type DesktopChatContextMessage, type DesktopVisibleTaskRecord } from ".
 export function isNativeDesktopShell() {
   if (typeof window === 'undefined') return false;
   return typeof window.__TAURI_INTERNALS__ !== 'undefined';
-}
-
-function extractDesktopErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  if (typeof error === 'string' && error.trim().length > 0) {
-    return error;
-  }
-  if (error && typeof error === 'object') {
-    const record = error as Record<string, unknown>;
-    const candidates = [record.message, record.error, record.cause]
-      .filter((value): value is string => typeof value === 'string')
-      .map((value) => value.trim())
-      .filter(Boolean);
-    if (candidates.length > 0) {
-      return candidates[0];
-    }
-    try {
-      return JSON.stringify(error);
-    } catch {
-      // fall through
-    }
-  }
-  return 'Desktop command failed';
-}
-
-export async function invokeDesktop<T>(command: string, args?: Record<string, unknown>) {
-  const { invoke } = await import('@tauri-apps/api/core');
-  try {
-    return await invoke<T>(command, args);
-  } catch (error) {
-    throw new Error(extractDesktopErrorMessage(error));
-  }
 }
 
 export async function openDesktopExternalUrl(url: string) {
@@ -447,6 +411,7 @@ export type DesktopAgentBuilderSeed = {
   boundaries?: string[];
   access?: string;
   provider?: string | null;
+  authChoice?: string | null;
   model?: string | null;
   thinking?: string | null;
   tools?: string[];
@@ -470,6 +435,7 @@ export type DesktopAgentBuilderDraft = {
   boundaries: string[];
   access: string;
   provider?: string | null;
+  authChoice?: string | null;
   model?: string | null;
   thinking?: string | null;
   tools: string[];
@@ -554,9 +520,7 @@ export async function updateDesktopAgentBuilderDraft(
   });
 }
 
-export async function testDesktopAgentBuilderDraft(draftId: string, expectedFingerprint: string) {
-  return invokeDesktop<DesktopAgentBuilderStatus>('desktop_agent_builder_test', { draftId, expectedFingerprint });
-}
+export { testDesktopAgentBuilderDraft } from './desktopAgentBuilderTest';
 
 export async function markDesktopAgentBuilderPublished(draftId: string, expectedFingerprint: string) {
   return invokeDesktop<DesktopAgentBuilderStatus>('desktop_agent_builder_mark_published', {
@@ -594,39 +558,6 @@ export type DesktopSkillLibraryDetail = {
   skill: DesktopSkillLibraryEntry;
   files: DesktopSkillLibraryFile[];
   skillMd: string;
-};
-
-export type DesktopCommunitySkillSummary = {
-  id: string;
-  provider: 'clawhub' | 'skills-sh' | string;
-  owner?: string | null;
-  slug: string;
-  name: string;
-  description: string;
-  version?: string | null;
-  downloads: number;
-  stars: number;
-  updatedAtMs?: number | null;
-  sourceUrl: string;
-  installed: boolean;
-};
-
-export type DesktopCommunitySkillFile = {
-  path: string;
-  size: number;
-  sha256?: string | null;
-  contentType?: string | null;
-  text?: string | null;
-};
-
-export type DesktopCommunitySkillDetail = {
-  skill: DesktopCommunitySkillSummary;
-  files: DesktopCommunitySkillFile[];
-  skillMd: string;
-  securityStatus: string;
-  securitySummary: string;
-  digest?: string | null;
-  reviewDigest: string;
 };
 
 export async function installDesktopAgentBuilderSkill(
@@ -668,50 +599,17 @@ export async function removeDesktopSkillLibraryEntry(skillId: string) {
   return invokeDesktop<DesktopSkillLibraryEntry[]>('desktop_skill_library_remove', { skillId });
 }
 
-export async function searchDesktopCommunitySkills(
-  provider: 'clawhub' | 'skills-sh',
-  query: string,
-) {
-  if (!isNativeDesktopShell()) return [] as DesktopCommunitySkillSummary[];
-  return invokeDesktop<DesktopCommunitySkillSummary[]>('desktop_skill_community_search', { provider, query });
-}
-
-export async function fetchDesktopCommunitySkillProviders() {
-  if (!isNativeDesktopShell()) return ['clawhub'] as Array<'clawhub' | 'skills-sh'>;
-  return invokeDesktop<Array<'clawhub' | 'skills-sh'>>('desktop_skill_community_providers');
-}
-
-export async function fetchDesktopCommunitySkillDetail(input: {
-  provider: 'clawhub' | 'skills-sh';
-  owner?: string | null;
-  slug: string;
-  version?: string | null;
-}) {
-  return invokeDesktop<DesktopCommunitySkillDetail>('desktop_skill_community_detail', input);
-}
-
-export async function installDesktopCommunitySkill(input: {
-  provider: 'clawhub' | 'skills-sh';
-  owner?: string | null;
-  slug: string;
-  version?: string | null;
-  scope: 'global' | 'project';
-  reviewedDigest: string;
-}) {
-  return invokeDesktop<DesktopSkillLibraryEntry>('desktop_skill_community_install', input);
-}
-
 export async function discardDesktopAgentBuilderDraft(draftId: string, expectedFingerprint: string) {
   return invokeDesktop<void>('desktop_agent_builder_discard', { draftId, expectedFingerprint });
 }
 
 export async function fetchCanonicalSessionState() {
-  if (!isNativeDesktopShell()) return null;
+  if (!isNativeDesktopShell() && !isBrowserAppRuntime()) return null;
   return invokeDesktop<CanonicalSessionState>('desktop_canonical_session_state');
 }
 
 export async function fetchCanonicalSessionCatalog() {
-  if (!isNativeDesktopShell()) return null;
+  if (!isNativeDesktopShell() && !isBrowserAppRuntime()) return null;
   const performanceSpan = beginChatPerformanceSpan('canonical-catalog-ipc');
   try {
     const catalog = await invokeDesktop<CanonicalSessionCatalog>('desktop_canonical_session_catalog');
@@ -805,7 +703,6 @@ export async function markCanonicalSessionRead(request: MarkCanonicalSessionRead
   return invokeDesktop<CanonicalReadCursorDelta | null>('desktop_canonical_mark_session_read', { request });
 }
 
-
 export async function fetchDesktopProjectSettings(projectRoot?: string) {
   if (!isNativeDesktopShell()) return null;
   return invokeDesktop<DesktopProjectSettings>('desktop_project_settings', { projectRoot });
@@ -836,7 +733,9 @@ export async function createDesktopProject(name: string, parentDir?: string) {
 }
 
 export async function createDesktopChatSession(options?: { independent?: boolean; sourceSessionId?: string }) {
-  return invokeDesktop<DesktopChatState>('desktop_chat_new_session', options);
+  const state = await invokeDesktop<DesktopChatState>('desktop_chat_new_session', options);
+  if (state?.activeSessionId) rememberSessionOrganization(state.activeSessionId);
+  return state;
 }
 
 export async function createDesktopProjectSession(projectRoot: string, title?: string, workspace?: import('@/features/projects/gitWorkspace').ChatWorkspaceSelection) {
@@ -912,7 +811,7 @@ export type DesktopChatMessageRoute = {
 };
 
 export async function fetchDesktopChatSessionActiveTurn(sessionId: string) {
-  return invokeDesktop<DesktopChatTurnSnapshot | null>('desktop_chat_session_active_turn', { sessionId });
+  return isBrowserAppRuntime() ? null : invokeDesktop<DesktopChatTurnSnapshot | null>('desktop_chat_session_active_turn', { sessionId });
 }
 
 export async function startDesktopChatMessage(
@@ -926,21 +825,19 @@ export async function startDesktopChatMessage(
   requestMessageId: string | null = null,
   executionLeaseDeadlineMs: number | null = null,
 ) {
-  return invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_start_message', {
-    sessionId,
-    text,
-    attachmentPaths,
-    route: route ?? null,
-    contextMessages,
+  // A model the provider refused for the sign-in gives way to its best available model.
+  const runRoute = routeWithAvailableModel(route ?? null);
+  return observeStartedTurn(runRoute, await invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_start_message', {
+    sessionId, text, attachmentPaths, route: runRoute, contextMessages,
     visibleTaskRecords,
     scheduledTaskSessionId,
     requestMessageId,
     executionLeaseDeadlineMs,
-  });
+  }));
 }
 
-export function renewDesktopChatExecutionLease(turnId: string, deadlineMs: number) {
-  return invokeDesktop<void>('desktop_chat_renew_execution_lease', { turnId, deadlineMs });
+export function renewDesktopChatExecutionLease(turnId: string, deadlineMs: number, refusal: import('@/features/chat/backgroundStopReason').SubsessionSyncRefusal | null = null) {
+  return invokeDesktop<void>('desktop_chat_renew_execution_lease', { turnId, deadlineMs, refusal });
 }
 
 export type DesktopShapeAgentRoute = {
@@ -962,12 +859,12 @@ export async function runDesktopChatSkillCommand(sessionId: string, text: string
   return invokeDesktop<string>('desktop_chat_run_skill_command', { sessionId, text });
 }
 
-export async function cancelDesktopChatTurn(turnId: string) {
-  return invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_cancel_turn', { turnId });
+export async function cancelDesktopChatTurn(turnId: string, reason: import('@/features/chat/backgroundStopReason').TurnStopReason | null = null) {
+  return invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_cancel_turn', { turnId, reason });
 }
 
 export async function fetchDesktopChatTurnState(turnId: string) {
-  return invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_turn_state', { turnId });
+  return observeTurnModelAvailability(await invokeDesktop<DesktopChatTurnSnapshot>('desktop_chat_turn_state', { turnId }));
 }
 
 export async function fetchDesktopChatArtifactPreview(path: string, baseRoot?: string | null) {

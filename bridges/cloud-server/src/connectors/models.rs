@@ -111,10 +111,10 @@ pub enum ConnectorAudience {
     /// The owner started the run in a conversation only they and their own
     /// agent can read, or it is an owner-only background job.
     OwnerPrivate,
-    /// Other accounts can read the output: group conversations, runs a
-    /// contact or shared-agent member started, PiP posts, and subsessions
-    /// of shared runs. The default, so an unlabeled run gets no connector
-    /// tools at all.
+    /// Other accounts can read the output: group conversations, runs a contact
+    /// or shared-agent member started, the System agent posts, and subsessions
+    /// of shared runs. The default, so an unlabeled run gets no connector tools
+    /// at all.
     #[default]
     Shared,
 }
@@ -275,10 +275,18 @@ impl ConnectorSummary {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectorListResponse {
+    pub providers: Vec<ConnectorProviderReadiness>,
     pub connectors: Vec<ConnectorSummary>,
     /// Agents the person can grant connectors to: the built-in agent first,
     /// then active agents from `cloud_agent_definitions`.
     pub agents: Vec<ConnectorAgent>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectorProviderReadiness {
+    pub provider: &'static str,
+    pub oauth_ready: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -298,9 +306,29 @@ pub struct ConnectorResponse {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthStartRequest {
-    pub grant: ConnectorToolGroup,
+    pub grant: OAuthGrantRequest,
     #[serde(default)]
     pub redirect_after: Option<String>,
+}
+
+/// Explicit read-only consent fails closed on servers predating that policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuthGrantRequest {
+    Read,
+    Act,
+    ReadOnly,
+}
+
+impl OAuthGrantRequest {
+    pub fn tool_group(self, provider: &str) -> Option<ConnectorToolGroup> {
+        match self {
+            Self::Read => Some(ConnectorToolGroup::Read),
+            Self::Act => Some(ConnectorToolGroup::Act),
+            Self::ReadOnly if provider == "google_calendar" => Some(ConnectorToolGroup::Read),
+            Self::ReadOnly => None,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

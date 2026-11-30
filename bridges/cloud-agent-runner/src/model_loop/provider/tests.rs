@@ -69,6 +69,30 @@ fn openai_config_accepts_codex_oauth_material_and_preserves_model() {
 }
 
 #[test]
+fn chat_runs_keep_short_retries_and_background_runs_wait_out_rate_limits() {
+    let mut config = fixture_auth();
+    assert_eq!(config.retry, super::ProviderRetryPolicy::INTERACTIVE);
+    let options = config.request_options();
+    assert_eq!(
+        (options.max_retries, options.max_retry_delay_ms),
+        (2, 2_000)
+    );
+
+    assert!(options.retry_callback.is_none());
+
+    config.retry = super::ProviderRetryPolicy::BACKGROUND;
+    let options = config.request_options();
+    assert_eq!(
+        (options.max_retries, options.max_retry_delay_ms),
+        (4, 60_000)
+    );
+    assert!(
+        options.retry_callback.is_some(),
+        "background retries report rate limits to the Grounding limit"
+    );
+}
+
+#[test]
 fn provider_config_uses_native_anthropic_and_google_defaults() {
     let anthropic = OpenAiProviderConfig::from_material(&ProviderAuthMaterial {
         snapshot_id: "snap-anthropic".to_string(),
@@ -188,6 +212,10 @@ fn completion_request_uses_shared_provider_shape_without_rewriting_model() {
         thinking: "default".to_string(),
         api_mode: OpenAiApiMode::CodexOAuth,
         account_id: Some("acct".to_string()),
+        verbatim_model: false,
+        max_output_tokens: None,
+        headers: Default::default(),
+        retry: Default::default(),
     };
     let request = completion_request_from_cloud_messages(
         &auth,
@@ -224,6 +252,10 @@ fn fixture_auth() -> OpenAiProviderConfig {
         thinking: "default".into(),
         api_mode: OpenAiApiMode::ChatCompletions,
         account_id: None,
+        verbatim_model: false,
+        max_output_tokens: None,
+        headers: Default::default(),
+        retry: Default::default(),
     }
 }
 
@@ -437,6 +469,10 @@ fn native_search_retains_the_run_scoped_route() {
         thinking: "medium".into(),
         api_mode: OpenAiApiMode::CodexOAuth,
         account_id: Some("synthetic-account".into()),
+        verbatim_model: false,
+        max_output_tokens: None,
+        headers: Default::default(),
+        retry: Default::default(),
     };
     let search = config.web_search_runtime();
     assert_eq!(search.model.id, config.model);

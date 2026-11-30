@@ -122,8 +122,10 @@ async fn start_call(
                         let pool = state.db_pool().clone();
                         let call = started.call.clone();
                         let caller_name = started.display_name.clone();
+                        let actor = session.account_id.clone();
                         tokio::spawn(async move {
-                            push.send_incoming_call(&pool, &call, &caller_name).await;
+                            push.send_incoming_call(&pool, &call, &caller_name, &actor)
+                                .await;
                         });
                     }
                 }
@@ -224,8 +226,10 @@ async fn invite_call(
                 let pool = state.db_pool().clone();
                 let call = invitable.call.clone();
                 let inviter_name = invitable.display_name;
+                let actor = session.account_id.clone();
                 tokio::spawn(async move {
-                    push.send_incoming_call(&pool, &call, &inviter_name).await;
+                    push.send_incoming_call(&pool, &call, &inviter_name, &actor)
+                        .await;
                 });
             }
             Json(CallResponse {
@@ -296,6 +300,11 @@ fn store_error(context: &str, error: CallStoreError) -> Response {
             StatusCode::CONFLICT,
             "CALL_STATE_CONFLICT",
             "The call has already changed state.",
+        ),
+        CallStoreError::GroupClosed => error_response(
+            StatusCode::CONFLICT,
+            crate::chat_sync::store::GROUP_CLOSED_CODE,
+            "This group was closed.",
         ),
         CallStoreError::Database(error) => {
             eprintln!("[calls] {context}: {error}");

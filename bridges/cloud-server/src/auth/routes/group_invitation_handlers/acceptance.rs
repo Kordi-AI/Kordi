@@ -4,12 +4,10 @@ pub(crate) async fn accept_group_invitation(
     State(state): State<Arc<ServerState>>,
     Extension(rate_limiter): Extension<Arc<CloudRateLimiter>>,
     Extension(session): Extension<CloudSession>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
-    headers: HeaderMap,
     axum::extract::Path(token): axum::extract::Path<String>,
 ) -> Response {
     if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_ip(client_ip(&headers, connect_info.as_ref()))
+        .observe_account_limit(INVITATION_ACCEPT_LIMIT, &session.account_id)
         .await
     {
         return limited_response(retry_after);
@@ -66,7 +64,7 @@ pub(crate) async fn accept_group_invitation(
     .await
     {
         Redemption::Done(response) => response,
-        Redemption::Failed(response) => return response,
+        Redemption::Failed(_, response) => return response,
     };
     if response.status == "already_joined" {
         return Json(response).into_response();
@@ -103,14 +101,15 @@ pub(crate) async fn audit_join(
 }
 
 /// What redeeming an invitation did: joined or already joined, or the error
-/// response to send. Nothing is committed; the caller owns the transaction.
+/// code and response to send. Nothing is committed; the caller owns the
+/// transaction.
 pub(crate) enum Redemption {
     Done(GroupInvitationAcceptanceResponse),
-    Failed(Response),
+    Failed(&'static str, Response),
 }
 
 fn failed(code: &'static str, message: &str, status: StatusCode) -> Redemption {
-    Redemption::Failed(err(code, message, status))
+    Redemption::Failed(code, err(code, message, status))
 }
 
 /// Redeems the invitation with this id for `account_id` without its token,
@@ -231,6 +230,32 @@ async fn redeem_in_transaction(
         );
     }
 
+    // Someone the inviter blocked, or who blocked the inviter, cannot join
+    // through the inviter's link. Links other admins created still work.
+    match crate::safety::blocks::blocked_either_way(
+        &mut **tx,
+        &record.inviter_account_id,
+        account_id,
+    )
+    .await
+    {
+        Ok(false) => {}
+        Ok(true) => {
+            return failed(
+                "group_invitation_unavailable",
+                "This invitation isn't available.",
+                StatusCode::FORBIDDEN,
+            );
+        }
+        Err(_) => {
+            return failed(
+                "server_error",
+                "Could not check the invitation.",
+                StatusCode::INTERNAL_SERVER_ERROR,
+            );
+        }
+    }
+
     let accepted_at = Utc::now();
     if let Err(error) = crate::chat_sync::store::accept_invited_conversation_member(
         tx,
@@ -240,24 +265,24 @@ async fn redeem_in_transaction(
     )
     .await
     {
-        return Redemption::Failed(match error {
+        return match error {
             crate::chat_sync::store::StoreError::Forbidden
-            | crate::chat_sync::store::StoreError::NotFound => err(
+            | crate::chat_sync::store::StoreError::NotFound => failed(
                 "invalid_group_invitation",
                 "This invitation no longer matches an active group.",
                 StatusCode::CONFLICT,
             ),
-            crate::chat_sync::store::StoreError::InvalidInput(_) => err(
+            crate::chat_sync::store::StoreError::InvalidInput(_) => failed(
                 "group_invitation_full",
                 "This group cannot accept another member.",
                 StatusCode::CONFLICT,
             ),
-            _ => err(
+            _ => failed(
                 "server_error",
                 "Could not join the group. No changes were saved; try again.",
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
-        });
+        };
     }
 
     if query(
@@ -274,6 +299,16 @@ async fn redeem_in_transaction(
         return failed(
             "server_error",
             "Could not save the invitation acceptance. No changes were saved; try again.",
+            StatusCode::INTERNAL_SERVER_ERROR,
+        );
+    }
+    if renew_group_invitation(tx, &record.invitation_id)
+        .await
+        .is_err()
+    {
+        return failed(
+            "server_error",
+            "Could not join the group. No changes were saved; try again.",
             StatusCode::INTERNAL_SERVER_ERROR,
         );
     }

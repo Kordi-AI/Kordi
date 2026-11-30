@@ -1,4 +1,7 @@
-import { StrictMode, useLayoutEffect, useMemo } from 'react';
+import './previewChatTheme';
+import HelpTour from '../../src/features/onboarding/HelpTour';
+import { requestHelpGrounding } from '../../src/features/onboarding/helpNavigation';
+import { StrictMode, useLayoutEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { createCommonGroundClient } from '../../src/features/commonGround/client';
@@ -7,35 +10,86 @@ import { CommonGroundPage } from '../../src/features/commonGround/CommonGroundPa
 import type { CgHost } from '../../src/features/commonGround/host';
 import { localProfileMemory, profileStorageKey } from '../../src/features/commonGround/profiles';
 import { CommonGroundStore, type CgScreen } from '../../src/features/commonGround/store';
+import { setRoomTab } from '../../src/features/commonGround/storeGallery';
 import { saveSession } from '../../src/features/cloud/session';
 import { ContactsPage } from '../../src/kordi-app/pages';
 import type { Contact, ContactClass } from '../../src/kordi-app/types';
-import { commonGroundFixtures, initialsAvatar } from './commonGroundFixtures';
+import { commonGroundFixtures, generatedPersonAvatar } from './commonGroundFixtures';
+import { commonGroundGalleryFixtures } from './commonGroundGalleryFixtures';
 import '../../src/index.css';
 
 // Login-free preview of Common ground in the real Contacts page. A fetch stub answers the
 // `/v1/cloud/common-ground` routes from fixtures, with three profiles (`commonGroundVersion` 3).
-// Query: ?screen=home|build|card|look|lobby|results|match|meet|pair|pair-off, ?theme=light|dark.
+// Query: ?screen=home|unbuilt|build|card|look|results|match|meet|pair|pair-off, ?theme=light|dark, ?status=matching|matching-empty (results).
+// "unbuilt" is Home with the Health card selected, which has no card yet, so Build opens in place.
 // "look" is the card page with the background and icon popover open; "pair" is Home with the
 // Pair popover open, and "pair-off" the same with sharing off.
+// ?noPrompt makes Allow end without a macOS prompt; ?buildEmpty makes Build find nothing in the sources.
+// ?auto=off|on|updating gives the Work card "Rebuild automatically" (off or on); "updating" shows an
+// automatic update running, which lands one new topic about eight seconds after the page opens.
+// ?screen=gallery|gallery-share|gallery-item opens the Poster session room on its Gallery tab, with the
+// Share dialog open, or on an item with comments; only these screens answer the Gallery routes, so the
+// other screens show the room as a server without the Gallery does.
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme') === 'light' ? 'light' : 'dark';
 const screen = params.get('screen') ?? 'home';
 localStorage.setItem('kordi.themeMode.v1', theme);
 const fx = commonGroundFixtures(theme);
+if (params.has('emptyCard')) {
+  fx.profiles = fx.profiles.map((profile) => ({ ...profile, hasCard: false }));
+}
+
+const autoParam = params.get('auto');
+const auto = autoParam === 'off' || autoParam === 'on' || autoParam === 'updating' ? autoParam : null;
+const autoSetting = { on: auto === 'on' || auto === 'updating', landsAt: Date.now() + 8_000 };
+/** The Work card's owner view, with the setting and the quiet update when `?auto` asks for them. */
+function workOwner() {
+  if (!auto) return fx.owner;
+  const updating = auto === 'updating' && Date.now() < autoSetting.landsAt;
+  const landed = auto === 'updating' && !updating;
+  const card = landed ? { ...fx.owner.card, workingOn: [...fx.owner.card.workingOn, 'Memory benchmarks'] } : fx.owner.card;
+  return { ...fx.owner, card, autoRebuild: autoSetting.on, autoUpdating: updating, ...(landed ? { memoriesSinceBuild: 0 } : {}) };
+}
+
+// Workshops reuses the Work topics so clicking it in the rail opens a filled card page.
+const workshopsOwner = { ...fx.owner, memoriesSinceBuild: 0, profile: { profileId: 'cgp_ws', kind: 'custom', name: 'Workshops', design: 'workshop', icon: null, focus: 'Poster on memory benchmarks' } };
+const joinedRoom = { ...fx.room, roomId: 'room_5160', code: '5160', name: 'Poster session 2026' };
+const [maya, hana, ines, rafa] = fx.room.members;
+const gallery = screen.startsWith('gallery') ? commonGroundGalleryFixtures({ self: fx.self, maya, hana, ines, rafa }) : null;
 
 const ROUTES: Record<string, (query: string, body: Record<string, unknown>) => unknown> = {
   'GET profiles': () => ({ profiles: fx.profiles }),
-  'GET card': (query) => (screen === 'build' || query.includes('cgp_health') ? fx.healthOwner : fx.owner),
+  'GET card': (query) => params.has('emptyCard') ? { ...fx.owner, card: null }
+    : screen === 'build' || query.includes('cgp_health') ? fx.healthOwner
+      : query.includes('cgp_ws') ? workshopsOwner : workOwner(),
+  // Share my card and Rebuild automatically on the Work card.
+  'PUT settings': (_query, body) => {
+    if (typeof body.sharing === 'boolean') fx.owner.sharing = body.sharing;
+    if (typeof body.autoRebuild === 'boolean') autoSetting.on = body.autoRebuild;
+    return workOwner();
+  },
   'GET recent': () => fx.recent,
   'GET profiles/cgp_work/memories': () => ({ memories: fx.memories }),
   'GET documents': () => ({ documents: fx.documents }),
   'GET rooms': () => fx.rooms,
   'GET rooms/4821': () => fx.room,
   'GET rooms/5160/preview': () => fx.preview,
-  'POST rooms/5160/join': () => ({ ...fx.room, roomId: 'room_5160', code: '5160', name: 'Poster session 2026' }),
-  'POST rooms': () => ({ ...fx.room, roomId: 'room_7319', code: '7319', name: 'Agents meetup', members: [] }),
-  'POST rooms/4821/results': () => fx.results,
+  'GET rooms/5160': () => joinedRoom,
+  'POST rooms/5160/join': () => {
+    if (!fx.rooms.rooms.some((room) => room.code === joinedRoom.code)) {
+      fx.rooms.rooms.unshift({ ...fx.rooms.rooms[0], code: joinedRoom.code, name: joinedRoom.name });
+    }
+    return joinedRoom;
+  },
+  // The room just joined lists its members while their matches run.
+  'POST rooms/5160/results': () => ({ ...fx.results, status: 'matching', people: [], topics: [], suggestion: null, groups: [] }),
+  'POST rooms': () =>({ ...fx.room, roomId: 'room_7319', code: '7319', name: 'Agents meetup', members: [] }),
+  // ?status=matching|matching-empty shows results still being matched.
+  'POST rooms/4821/results': () => {
+    const status = params.get('status');
+    if (status === 'matching-empty') return { ...fx.results, status: 'matching', people: [], topics: [], suggestion: null };
+    return status === 'matching' ? { ...fx.results, status: 'matching' } : fx.results;
+  },
   'POST pairings/code': () => fx.pairCode(),
   'POST pairings/redeem': () => fx.paired,
   'PUT profiles/cgp_work': (_query, body) => (fx.profiles[0] = { ...fx.profiles[0], ...body }),
@@ -43,16 +97,24 @@ const ROUTES: Record<string, (query: string, body: Record<string, unknown>) => u
   'GET people/acct_hana/match': () => (screen === 'meet' ? { ...fx.match, relationship: { ...fx.match.relationship, contact: true } } : fx.match),
 };
 
+const featureTourActions: string[] = [];
+Object.assign(window, { featureTourActions });
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   const marker = '/v1/cloud/common-ground/';
   // Move to… and Remove call the account memory routes; the preview accepts them.
   if (url.includes('/v1/cloud/memory/')) return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+  if (url.includes(marker) && init?.method && init.method !== 'GET') featureTourActions.push(init.method);
   const at = url.indexOf(marker);
   if (at < 0) return realFetch(input, init);
   const [path, query = ''] = url.slice(at + marker.length).split('?');
+  const galleryReply = gallery?.reply(init?.method ?? 'GET', path, typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {});
+  if (galleryReply) return galleryReply;
   const reply = ROUTES[`${init?.method ?? 'GET'} ${path}`];
+  if (params.has('buildEmpty') && path === 'card/build') {
+    return new Response(JSON.stringify({ errorCode: 'common_ground_no_sources', message: 'Choose at least one source.' }), { status: 400, headers: { 'Content-Type': 'application/json' } });
+  }
   if (screen === 'pair-off' && path === 'pairings/code') {
     return new Response(JSON.stringify({ errorCode: 'common_ground_sharing_off', message: 'Turn on sharing to meet people.' }), { status: 409, headers: { 'Content-Type': 'application/json' } });
   }
@@ -69,8 +131,10 @@ const STACKS: Record<string, CgScreen[]> = {
   build: [{ name: 'build' }],
   card: [{ name: 'card' }],
   look: [{ name: 'card' }],
-  lobby: [{ name: 'lobby', code: '4821' }],
   results: [{ name: 'results', code: '4821' }],
+  gallery: [{ name: 'results', code: '4821' }],
+  'gallery-share': [{ name: 'results', code: '4821' }],
+  'gallery-item': [{ name: 'results', code: '4821' }, { name: 'galleryItem', code: '4821', itemId: 'gi_1' }],
   match: [{ name: 'match', accountId: 'acct_hana' }],
   meet: [{ name: 'match', accountId: 'acct_hana' }],
 };
@@ -96,7 +160,7 @@ const host: CgHost = {
   agentFiles: async () => fx.agentFiles,
   device: {
     status: async () => ({ calendar: 'granted', reminders: 'not_determined' }),
-    request: async () => ({ calendar: 'granted', reminders: 'granted' }),
+    request: async () => (params.has('noPrompt') ? { calendar: 'granted', reminders: 'not_determined' } : { calendar: 'granted', reminders: 'granted' }),
     titles: async () => Array.from({ length: 24 }, (_, index) => ({ title: `Event ${index + 1}`, date: '2026-10-01' })),
   },
   openUrl: () => undefined,
@@ -107,11 +171,13 @@ const CONTACTS: Contact[] = ['Maya Chen', 'Hana Sato', 'Ines Wolf', 'Rafa Mendes
   return {
     id: `cloud:${id}`, name, initials: name.split(' ').map((part) => part[0]).join(''), classType: 'other-users', entityType: 'user',
     subtitle: 'Kordi account', collaborationSources: ['Cloud'], status: 'Available', discoverableOn: [], detail: '', owner: name,
-    sourceHostId: 'cloud', sourceParticipantId: id, avatarSeed: id, profileImageUrl: initialsAvatar(name, theme),
+    sourceHostId: 'cloud', sourceParticipantId: id, avatarSeed: id, profileImageUrl: generatedPersonAvatar(id),
   };
 });
 
 function Preview({ store }: { store: CommonGroundStore }) {
+  const [tourOpen, setTourOpen] = useState(params.has('tour'));
+  const tourId = params.get('tour') === 'grounding' ? 'grounding' : 'cards';
   useLayoutEffect(() => {
     document.body.classList.toggle('theme-light', theme === 'light');
     document.body.classList.toggle('theme-dark', theme === 'dark');
@@ -139,14 +205,18 @@ function Preview({ store }: { store: CommonGroundStore }) {
         leadingListItems={<CommonGroundContactsRow selected onSelect={() => undefined} />}
         leadingDetail={<CommonGroundPage store={store} host={host} />}
       />
+      {tourOpen ? <HelpTour tourId={tourId} progressKey={`feature-tour-test:${tourId}`} settingsAvailable onExit={() => setTourOpen(false)} onPrepare={(step) => {
+        if (step.groundingScreen) requestHelpGrounding(fx.self.accountId, step.groundingScreen);
+      }} /> : null}
     </div>
   );
 }
 
 void saveSession({ token: 'preview', accountId: fx.self.accountId, expiresAt: '2099-01-01T00:00:00Z' }).then(() => {
   // The build screen previews the Health profile, which has no card yet.
-  if (screen === 'build') localStorage.setItem(profileStorageKey(fx.self.accountId), 'cgp_health');
+  if (screen === 'build' || screen === 'unbuilt') localStorage.setItem(profileStorageKey(fx.self.accountId), 'cgp_health');
   const store = new CommonGroundStore(createCommonGroundClient(), { profiles: true, memory: localProfileMemory(fx.self.accountId) });
+  if (gallery) setRoomTab(store, '4821', 'gallery');
   for (const next of STACKS[screen] ?? []) store.open(next);
   createRoot(document.getElementById('root')!).render(<StrictMode><Preview store={store} /></StrictMode>);
   // Opens a popover once its button has rendered.
@@ -157,4 +227,5 @@ void saveSession({ token: 'preview', accountId: fx.self.accountId, expiresAt: '2
   };
   if (screen === 'look') clickWhenReady('.cg-cardpage-glyph.is-look');
   if (screen === 'pair' || screen === 'pair-off') clickWhenReady('[data-cg-pair]');
+  if (screen === 'gallery-share') clickWhenReady('[data-cg-gallery-share]');
 });

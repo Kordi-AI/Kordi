@@ -10,8 +10,9 @@ export function ProjectSidebarHeading({
   onCreateProject?: () => void;
 }) {
   const label = section === 'pinned' ? 'Pinned' : section === 'projects' ? 'Projects' : 'Recents';
+  const collapsible = section !== 'pinned';
   return <div className="chat-project-section-heading" data-first-section={first || undefined}>
-    {section !== 'pinned' ? <button type="button" className="chat-project-section-toggle"
+    {collapsible ? <button type="button" className="chat-project-section-toggle"
       aria-expanded={expanded} onClick={onToggle}>
       <span>{label}</span><ChevronRight size={13} className="chat-project-collapse-indicator" aria-hidden="true" />
     </button> : <h3>{label}</h3>}

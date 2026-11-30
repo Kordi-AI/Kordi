@@ -39,6 +39,25 @@ struct ContactProfileSubject: Identifiable, Hashable {
     }
 }
 
+/// A sheet keeps its original subject, so observe saved directory changes separately.
+struct ContactProfileRefreshID: Equatable {
+    let accountId: String
+    let viewerAccountId: String?
+    let avatarUrl: String?
+
+    init(subject: ContactProfileSubject, viewer: CloudAccount?, contacts: [CloudContact]) {
+        accountId = subject.accountId
+        viewerAccountId = viewer?.accountId
+        if let viewer, viewer.accountId == subject.accountId {
+            avatarUrl = viewer.avatarUrl
+        } else if let contact = contacts.first(where: { $0.accountId == subject.accountId }) {
+            avatarUrl = contact.avatarUrl
+        } else {
+            avatarUrl = subject.avatarUrl
+        }
+    }
+}
+
 enum ContactProfileTile: String, Identifiable, Hashable {
     case message, call, video, mute, share, settings, more
 
@@ -101,6 +120,8 @@ struct ContactProfilePresentation: Equatable {
     var memoryAvailable: Bool = false
     /// Counts from the chat's whole history on this device; nil until it is loaded.
     var localShared: ContactProfileSharedItems.Counts? = nil
+    /// The server serves per-person permissions (`contactPermissionsVersion`).
+    var permissionsAvailable: Bool = false
 
     var kind: CloudContactProfile.Kind { profile?.kind ?? subject.kind }
     var name: String { profile?.displayName?.nonEmpty ?? subject.name }
@@ -230,8 +251,8 @@ struct ContactProfilePresentation: Equatable {
     }
 }
 
-/// Loads the profile once the sheet appears. `loader` is nil when the server
-/// does not report `contactProfileVersion`, which shows the fallback at once.
+/// Loads profile details on appearance and when the saved avatar changes.
+/// A server without `contactProfileVersion` uses a nil loader and the fallback.
 @MainActor
 final class ContactProfileModel: ObservableObject {
     typealias Loader = () async throws -> CloudContactProfile
@@ -243,8 +264,16 @@ final class ContactProfileModel: ObservableObject {
     @Published private(set) var isDeleting = false
     private let loader: Loader?
     private let remover: Remover?
+    private var refreshID: ContactProfileRefreshID?
+    private var loadID: UUID?
+    private var needsRefresh = false
 
     var canDelete: Bool { remover != nil }
+
+    /// Keeps the loaded profile in step with switches saved on the Permissions page.
+    func applyPermissions(_ permissions: CloudContactPermissions) {
+        profile?.permissions = permissions
+    }
 
     init(loader: Loader?, profile: CloudContactProfile? = nil, remover: Remover? = nil) {
         self.loader = loader
@@ -254,15 +283,31 @@ final class ContactProfileModel: ObservableObject {
         isLoading = loader != nil && profile == nil
     }
 
-    func load() async {
-        guard let loader, profile == nil else { return }
+    func load(refreshID nextRefreshID: ContactProfileRefreshID? = nil) async {
+        guard let loader, profile == nil || nextRefreshID != refreshID || needsRefresh else { return }
+        if let refreshID, let nextRefreshID,
+           refreshID.viewerAccountId != nextRefreshID.viewerAccountId
+            || refreshID.accountId != nextRefreshID.accountId {
+            profile = nil
+            isFallback = false
+        }
+        refreshID = nextRefreshID
+        needsRefresh = true
+        let requestID = UUID()
+        loadID = requestID
         isLoading = true
-        defer { isLoading = false }
+        defer { if loadID == requestID { isLoading = false } }
         do {
-            profile = try await loader()
+            let loaded = try await loader()
+            try Task.checkCancellation()
+            guard loadID == requestID else { return }
+            profile = loaded
+            needsRefresh = false
             isFallback = false
         } catch {
-            if !(error is CancellationError) { isFallback = true }
+            guard loadID == requestID else { return }
+            needsRefresh = true
+            if !(error is CancellationError) { isFallback = profile == nil }
         }
     }
 
@@ -283,6 +328,8 @@ enum ContactProfileAvailability {
 
 extension AppModel {
     func makeContactProfileModel(for subject: ContactProfileSubject) -> ContactProfileModel {
+        // A deleted account and its stand-in have no profile to request.
+        if isDeletedAccount(subject.accountId) { return ContactProfileModel(loader: nil) }
         if isPreviewMode {
             let profile = ContactProfilePreviewData.profile(for: subject)
             return ContactProfileModel { profile }
@@ -291,19 +338,56 @@ extension AppModel {
             return ContactProfileModel(loader: nil)
         }
         let accountId = subject.accountId
+        if profilesAnsweredMissing.contains(accountId) { return ContactProfileModel(loader: nil) }
         return ContactProfileModel(
             loader: { [weak self] in
                 guard let self else { throw CancellationError() }
-                let (api, token, _) = try self.digestContext()
-                return try await api.fetchContactProfile(token: token, accountId: accountId)
+                // A sheet that stays open reloads; a 404 is not asked again.
+                guard !self.profilesAnsweredMissing.contains(accountId) else {
+                    throw CloudAPIError(code: "contact_not_found", message: "", statusCode: 404)
+                }
+                let (api, token, viewerAccountId) = try self.digestContext()
+                let profile: CloudContactProfile
+                do {
+                    profile = try await api.fetchContactProfile(token: token, accountId: accountId)
+                } catch {
+                    if AppModel.profileAnsweredMissing(error), self.account?.accountId == viewerAccountId {
+                        self.profilesAnsweredMissing.insert(accountId)
+                    }
+                    throw error
+                }
+                let (_, currentToken, currentViewerAccountId) = try self.digestContext()
+                guard currentToken == token, currentViewerAccountId == viewerAccountId else {
+                    throw CancellationError()
+                }
+                return profile
             },
             remover: { [weak self] in
                 guard let self else { throw CancellationError() }
                 let (api, token, _) = try self.digestContext()
-                try await api.removeContact(token: token, accountId: accountId)
+                let removed = self.removeContactLocally(accountId: accountId)
+                do {
+                    try await api.removeContact(token: token, accountId: accountId)
+                } catch {
+                    if let removed { self.restoreContactLocally(removed) }
+                    throw error
+                }
                 await self.refreshWorkspace(showSyncActivity: false)
             }
         )
+    }
+
+    /// The server's own 404 or `account_missing`, never a made-up or network error.
+    nonisolated static func profileAnsweredMissing(_ error: Error) -> Bool {
+        guard let error = error as? CloudAPIError, error.fromServer else { return false }
+        return error.statusCode == 404 || error.code == "account_missing"
+    }
+
+    /// The Deleted account stand-in, or an account deleted while this one kept its chat.
+    func isDeletedAccount(_ accountId: String) -> Bool {
+        KordiDeletedAccount.isStandIn(accountId) || (conversations + archivedConversations).contains {
+            $0.peerAccountDeleted && $0.peerAccountId == accountId
+        }
     }
 
     /// The direct chat with an account, existing or new.

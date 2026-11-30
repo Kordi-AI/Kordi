@@ -1,16 +1,16 @@
-import { getCurrentWindow } from '@tauri-apps/api/window';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEventHandler } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { CloudStartingScreen } from '@/features/cloud/CloudStartingScreen';
-import { reopenCloudOAuthBrowser } from '@/features/cloud/cloudOAuthSignIn';
 
 import { AppShellFrame } from '@/app/AppShellFrame';
 import { useNativeViewport } from '@/app/useNativeViewport';
-import { syncNativeWindowTheme } from '@/app/nativeWindowTheme';
-import { readStoredThemeMode, resolveThemeMode } from '@/app/themePreference';
 import { useKordiAppModel } from '@/app/useKordiAppModel';
+import { browserWorkspaceScope as workspaceScopeKey, useBrowserWorkspaceScope } from '@web/app/browserWorkspaceScope';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { signOutToSite, useBrowserSiteSignInRedirect } from '@web/auth/browserSiteSignIn';
 import { CloudCallHost } from '@/features/cloud/CloudCallHost';
 import { CloudCallProvider } from '@/features/cloud/CloudCallProvider';
+import { CloudSafetyActionsProvider } from '@/features/safety/SafetyActionsProvider';
 import {
   CALL_WINDOW_THUMBNAIL_EVENT,
   CALL_WINDOW_RESULT_EVENT,
@@ -23,147 +23,34 @@ import {
   type CloudCallsChangedDetail,
 } from '@/features/cloud/cloudCalls';
 import type { CloudCallsController } from '@/features/cloud/cloudCallController';
-import { shouldStartNativeWindowDrag } from '@/app/windowDrag';
 import {
   clearNativeTextSelection,
   installCopySurfaceSelectionTracking,
   isEditableSelectionTarget,
   isSelectAllShortcut,
 } from '@/features/contentSelection';
-import { cloudAuthCapabilityDiscoveryEnabled } from '@/features/cloud/cloudAuthReleasePolicy';
-import {
-  dispatchCloudGroupInvitationAccepted,
-  usePendingGroupInvitation,
-} from '@/features/cloud/groupInvitationDeepLink';
+import { usePendingGroupInvitation } from '@/features/cloud/groupInvitationDeepLink';
 import { shouldShowCloudLoginGate, type CloudSessionStatus } from '@/features/cloud/sessionGate';
-import { isTauriRuntime, readAuthWindowCropOffset, type CloudLoginMode } from '@/features/cloud/loginWindow';
-import { readLoginModePreference } from '@/features/cloud/loginModePreference';
+import { isTauriRuntime, supportsFrostedGate } from '@/features/cloud/loginWindow';
+import { CloudGateShell } from '@/features/cloud/CloudGateShell';
 import { useCloudWindowSurface } from '@/features/cloud/useCloudWindowSurface';
 import { useCloudSyncPresentation } from '@/features/cloud/useCloudSyncPresentation';
 import { useCloudAuthTransition } from '@/features/cloud/useCloudAuthTransition';
+import { cachedSessionSnapshot } from '@/features/cloud/session';
 import { useCloudSession, type UseCloudSessionResult } from '@/features/cloud/useCloudSession';
 import { WhatsNewLaunchWindow } from '@/features/updates/useWhatsNewWindow';
-import { CloudLoginPage } from '@/kordi-app/cloud/CloudLoginPage';
-import type { ResolvedThemeMode, ThemeMode } from '@/kordi-app/types';
+import { CloudSignInGate } from '@/kordi-app/cloud/CloudSignInGate';
 import type { Conversation } from '@/kordi-app/types';
-import { GroupInvitationDialog } from '@/pages/GroupInvitationDialog';
+import { GroupInvitationPromptHost } from '@/pages/GroupInvitationPromptHost';
+import { AiConsentHost } from '@/features/aiConsent/AiConsentHost';
 import { DocumentShareLinkHost } from '@/features/documents/DocumentShareLinkDialog';
 
 export { CloudStartingScreen } from '@/features/cloud/CloudStartingScreen';
 
-const SHOW_DEBUG_AUTH_DIAGNOSTICS = cloudAuthCapabilityDiscoveryEnabled();
+// A build-time constant, so the web build leaves out the sign-in screens.
+const WEB_APP_BUILD = import.meta.env?.VITE_KORDI_WEB_APP === '1';
 
-type CloudSessionGateResult = Pick<
-  UseCloudSessionResult,
-  'status' | 'account' | 'signIn' | 'signUp' | 'signInWithProvider'
->;
-
-function readSystemTheme(): ResolvedThemeMode {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'dark';
-  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-}
-
-function nativeWindowThemeIsResolvedTheme(theme: unknown): theme is ResolvedThemeMode {
-  return theme === 'light' || theme === 'dark';
-}
-
-const GATE_WINDOW_BACKGROUND: Record<ResolvedThemeMode, string> = {
-  light: '#f8fafc',
-  dark: '#0f1115',
-};
-
-const APP_WINDOW_BACKGROUND: Record<ResolvedThemeMode, string> = {
-  light: '#f4f1e7',
-  dark: '#22231d',
-};
-
-// The shell's useKordiUiEffects also writes `theme-*` to <body>, but it only
-// runs after KordiAppShell mounts. Before that — on the cloud login gate and
-// the restoring-session splash — nothing else applies a theme class, so the
-// dark/light tokens never reach those screens. This hook syncs the body class
-// to the persisted theme preference; `auto` follows system while the
-// gate/splash is up. Once the shell mounts, its effect takes over.
-function useGateThemeClass(active: boolean) {
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredThemeMode());
-  const [theme, setTheme] = useState<ResolvedThemeMode>(() => {
-    return resolveThemeMode(themeMode, readSystemTheme());
-  });
-
-  const [previousActive, setPreviousActive] = useState(active);
-  if (active !== previousActive) {
-    setPreviousActive(active);
-    if (active) {
-      const nextMode = readStoredThemeMode();
-      setThemeMode(nextMode);
-      setTheme(resolveThemeMode(nextMode, readSystemTheme()));
-    }
-  }
-
-  useEffect(() => {
-    if (!active) return;
-    let disposed = false;
-    let unlistenNativeTheme: (() => void) | undefined;
-    const mediaQuery = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      ? window.matchMedia('(prefers-color-scheme: light)')
-      : null;
-    const applySystemTheme = (systemTheme: ResolvedThemeMode) => {
-      setTheme(resolveThemeMode(themeMode, systemTheme));
-    };
-    const handleMediaTheme = () => {
-      if (!mediaQuery) return;
-      applySystemTheme(mediaQuery.matches ? 'light' : 'dark');
-    };
-
-    if (themeMode === 'auto' && isTauriRuntime()) {
-      void getCurrentWindow().theme()
-        .then((nativeTheme) => {
-          if (!disposed && nativeWindowThemeIsResolvedTheme(nativeTheme)) setTheme(nativeTheme);
-        })
-        .catch(() => {
-          handleMediaTheme();
-        });
-      void getCurrentWindow().onThemeChanged(({ payload }) => {
-        if (!disposed && nativeWindowThemeIsResolvedTheme(payload)) setTheme(payload);
-      })
-        .then((unlisten) => {
-          if (disposed) unlisten();
-          else unlistenNativeTheme = unlisten;
-        })
-        .catch(() => undefined);
-    } else {
-      handleMediaTheme();
-    }
-
-    mediaQuery?.addEventListener('change', handleMediaTheme);
-    return () => {
-      disposed = true;
-      mediaQuery?.removeEventListener('change', handleMediaTheme);
-      unlistenNativeTheme?.();
-    };
-  }, [active, themeMode]);
-
-  useLayoutEffect(() => {
-    if (!active) return;
-    document.body.classList.toggle('theme-light', theme === 'light');
-    document.body.classList.toggle('theme-dark', theme === 'dark');
-    document.documentElement.style.colorScheme = theme;
-    void syncNativeWindowTheme(themeMode).catch(() => undefined);
-  }, [active, theme, themeMode]);
-
-  useLayoutEffect(() => {
-    document.body.classList.toggle('app-cloud-gate-active', active);
-    if (isTauriRuntime()) {
-      const background = active ? GATE_WINDOW_BACKGROUND[theme] : APP_WINDOW_BACKGROUND[theme];
-      void getCurrentWindow().setBackgroundColor(background).catch(() => undefined);
-    }
-
-    return () => {
-      document.body.classList.remove('app-cloud-gate-active');
-    };
-  }, [active, theme]);
-
-  return theme;
-}
+type CloudSessionGateResult = Pick<UseCloudSessionResult, 'status' | 'account' | 'browserSignIn'>;
 
 export type KordiAppRootProps = {
   /**
@@ -207,41 +94,6 @@ export function KordiAppRoot({
   );
 }
 
-// Hosts whatever gate-time screen is showing (login form or restoring-session
-// splash) inside the same `kordi-app` root the main shell uses, so the
-// theme-tokens.css palette resolves. The wrapping hook installs the system
-// theme class on <body> until the shell takes over.
-function CloudGateShell({ children, active = true }: { children: React.ReactNode; active?: boolean }) {
-  const theme = useGateThemeClass(active);
-  const handleGateWindowDragMouseDown: MouseEventHandler<HTMLDivElement> = (event) => {
-    if (!shouldStartNativeWindowDrag({
-      isNativeShell: isTauriRuntime(),
-      button: event.button,
-      clientY: event.clientY,
-      shellTop: event.currentTarget.getBoundingClientRect().top + readAuthWindowCropOffset().y,
-      target: event.target,
-    })) {
-      return;
-    }
-
-    event.preventDefault();
-    event.stopPropagation();
-    void getCurrentWindow().startDragging().catch(() => undefined);
-  };
-
-  return (
-    <div
-      className={`kordi-app app-cloud-login-shell theme-${theme}`}
-      data-active={active}
-      inert={!active}
-      aria-hidden={!active}
-      onMouseDownCapture={handleGateWindowDragMouseDown}
-    >
-      {children}
-    </div>
-  );
-}
-
 function CloudEditionRoot({
   cloudSessionStatusOverride,
   cloudSessionOverride,
@@ -249,18 +101,24 @@ function CloudEditionRoot({
   cloudSessionStatusOverride?: CloudSessionStatus;
   cloudSessionOverride?: CloudSessionGateResult;
 }) {
+  const publishedWorkspaceScope = useBrowserWorkspaceScope();
+  const restoredBrowserSession = WEB_APP_BUILD ? cachedSessionSnapshot() : null;
+  const browserWorkspaceScope = publishedWorkspaceScope === 'browser' && restoredBrowserSession?.organizationId
+    ? workspaceScopeKey(restoredBrowserSession.accountId, restoredBrowserSession.organizationId)
+    : publishedWorkspaceScope;
   const pendingGroupInvitation = usePendingGroupInvitation();
   // Tests can hand us a stubbed session result; in production we use the hook.
   const liveSession = useCloudSession({
     enabled: cloudSessionOverride === undefined,
   });
   const session = cloudSessionOverride ?? liveSession;
-  const { activity, socialProvider, signIn, signUp, socialSignIn, cancelSocialSignIn, signOut } = useCloudAuthTransition({
-    ...session, signOut: liveSession.signOut,
-  });
+  // The browser app signs in on the site's own pages, never on a screen here.
+  const [siteSignIn] = useState(() => WEB_APP_BUILD && isBrowserAppRuntime());
+  const liveSignOut = liveSession.signOut;
+  const sessionSignOut = useMemo(() => (siteSignIn ? signOutToSite(liveSignOut) : liveSignOut), [liveSignOut, siteSignIn]);
+  const { activity, signOut } = useCloudAuthTransition({ signOut: sessionSignOut });
   const presentedSession = useMemo(() => ({ ...liveSession, signOut }), [liveSession, signOut]);
   const status: CloudSessionStatus = cloudSessionStatusOverride ?? session.status;
-  const [loginMode, setLoginMode] = useState<CloudLoginMode>(() => readLoginModePreference() ?? 'login');
   const [sync, setSync] = useState<{ status: 'syncing' | 'error' | 'ready'; onRetry?: () => void }>({ status: 'syncing' });
   const [previousStatus, setPreviousStatus] = useState(status);
   const [loginPresented, setLoginPresented] = useState(false);
@@ -270,7 +128,13 @@ function CloudEditionRoot({
     setLoginPresented(false);
   }
   const signedOut = shouldShowCloudLoginGate({ cloudSessionStatus: status });
-  const windowReady = useCloudWindowSurface(signedOut ? loginMode : status === 'authenticated' ? 'main' : null);
+  // A session the browser could not reach stays here with Retry; the site
+  // page could not load either.
+  const siteRestoreFailed = siteSignIn && signedOut && liveSession.error?.code === 'network_error';
+  useBrowserSiteSignInRedirect(siteSignIn && signedOut && !siteRestoreFailed);
+  // Signed out, the window is always the compact welcome window.
+  const frosted = signedOut && supportsFrostedGate();
+  const windowReady = useCloudWindowSurface(signedOut ? 'welcome' : status === 'authenticated' ? 'main' : null);
   if (signedOut && windowReady && !loginPresented) setLoginPresented(true);
   const loginReady = (windowReady || loginPresented) && !activity;
   const gateActive = Boolean(activity) || status !== 'authenticated' || sync.status !== 'ready' || !windowReady;
@@ -278,36 +142,31 @@ function CloudEditionRoot({
     <>
       {status === 'authenticated' ? (
         <KordiAppShell
+          key={browserWorkspaceScope}
           cloudSession={cloudSessionOverride === undefined ? presentedSession : undefined}
           pendingGroupInvitation={pendingGroupInvitation}
           onSyncChange={setSync}
           windowReady={windowReady && !activity}
         />
       ) : null}
-      <CloudGateShell active={gateActive}>
+      <CloudGateShell active={gateActive} frosted={frosted}>
         <CloudStartingScreen
-          visible={!(signedOut && loginReady)}
-          status={status === 'authenticated' && sync.status === 'error' ? 'error' : 'syncing'}
-          onRetry={sync.onRetry}
-          onCancelSignIn={signedOut && activity === 'social-signing-in' ? cancelSocialSignIn : undefined}
-          onReopenSignIn={reopenCloudOAuthBrowser} signInProvider={socialProvider ?? undefined}
+          visible={siteSignIn || !(signedOut && loginReady)}
+          status={siteRestoreFailed || (status === 'authenticated' && sync.status === 'error') ? 'error' : 'syncing'}
+          onRetry={siteRestoreFailed ? reloadPage : sync.onRetry}
         />
-        {signedOut ? (
+        {signedOut && !WEB_APP_BUILD && !siteSignIn ? (
           <div className="app-cloud-login-surface" data-ready={loginReady} inert={!loginReady}>
-            <CloudLoginPage
-              initialMode={loginMode}
-              onModeChange={setLoginMode}
-              onSignIn={signIn}
-              onSignUp={signUp}
-              onRequestSignupCode={liveSession.requestSignupCode}
-              onSocialSignIn={socialSignIn}
-              showDebugAuthDiagnostics={SHOW_DEBUG_AUTH_DIAGNOSTICS}
-            />
+            <CloudSignInGate browserSignIn={session.browserSignIn} />
           </div>
         ) : null}
       </CloudGateShell>
     </>
   );
+}
+
+function reloadPage() {
+  window.location.reload();
 }
 
 function KordiAppShell({
@@ -335,35 +194,32 @@ function KordiAppShell({
   }
   return (
     <div className="app-cloud-workspace-surface" data-ready={windowReady} inert={!windowReady} aria-hidden={!windowReady}>
-      <CloudCallProvider controller={cloudCalls}>
-        <DetachedCallWindowLauncher
-          controller={cloudCalls}
-          conversations={callConversations}
-          enabled={detachedCallWindowEnabled}
-        />
-        <AppShellFrame
-          {...frameProps}
-          callOverlay={(
-            <CloudCallHost
-              controller={cloudCalls}
-              suppressCurrentSurface={detachedCallWindowEnabled}
-            />
-          )}
-        />
-      </CloudCallProvider>
+      <CloudSafetyActionsProvider account={cloudSession?.account ?? null}>
+        <CloudCallProvider controller={cloudCalls}>
+          <DetachedCallWindowLauncher
+            controller={cloudCalls}
+            conversations={callConversations}
+            enabled={detachedCallWindowEnabled}
+          />
+          <AppShellFrame
+            {...frameProps}
+            callOverlay={(
+              <CloudCallHost
+                controller={cloudCalls}
+                suppressCurrentSurface={detachedCallWindowEnabled}
+              />
+            )}
+          />
+        </CloudCallProvider>
+      </CloudSafetyActionsProvider>
       {windowReady ? <WhatsNewLaunchWindow /> : null}
       {windowReady ? <DocumentShareLinkHost account={cloudSession?.account ?? null} /> : null}
-      {windowReady && pendingGroupInvitation.token ? (
-        <GroupInvitationDialog
-          key={pendingGroupInvitation.token}
-          invitationToken={pendingGroupInvitation.token}
-          onDismiss={pendingGroupInvitation.dismiss}
-          onJoined={(result) => {
-            dispatchCloudGroupInvitationAccepted(result);
-            pendingGroupInvitation.dismiss();
-          }}
-        />
-      ) : null}
+      {windowReady ? <AiConsentHost account={cloudSession?.account ?? null} /> : null}
+      <GroupInvitationPromptHost
+        key={cloudSession?.account?.accountId ?? 'signed-in'}
+        deepLink={pendingGroupInvitation}
+        visible={windowReady}
+      />
     </div>
   );
 }

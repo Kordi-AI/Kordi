@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react';
+import { ErrorLine } from '@/components/ui/ErrorLine';
+import { ChevronLeft, ChevronRight, Plus, X } from 'lucide-react';
 import DigestPage, { type DigestPanelActions } from '@/features/digest/DigestPage';
 import { DigestRelatedLinks } from '@/features/digest/DigestRelatedLinks';
 import { digestEventLinks, digestSourceLinks } from '@/features/digest/links';
@@ -14,16 +15,16 @@ import type { CompanionView } from './chatsPage.companionToolbar';
 import { CompanionTitlebar } from './CompanionTitlebar';
 
 type OverviewView = Exclude<CompanionView, 'chat' | 'document'>;
-type Props = { accountId?: string; view: OverviewView; onClose: () => void };
+type Props = { accountId?: string; view: OverviewView; onClose: () => void; showHeader?: boolean };
 
-export default function CompanionOverview({ accountId, view, onClose }: Props) {
+export default function CompanionOverview({ accountId, view, onClose, showHeader = true }: Props) {
   return <aside className="app-companion-overview" aria-label={`${view === 'digest' ? 'Digest' : 'Calendar'} panel`}>
-    <CompanionTitlebar>
+    {showHeader ? <CompanionTitlebar>
       <header className="app-page-header app-chat-pane-header app-companion-overview-header">
         <div><h2>{view === 'digest' ? 'Digest' : 'Calendar'}</h2><p>{view === 'digest' ? 'Across your chats' : 'Your Kordi calendar'}</p></div>
         <button type="button" aria-label="Hide panel" title="Hide panel" onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
-    </CompanionTitlebar>
+    </CompanionTitlebar> : null}
     {accountId ? <ConnectedOverview key={accountId} accountId={accountId} view={view} />
       : <p className="app-companion-status">Sign in to see your {view === 'digest' ? 'digest' : 'calendar'}.</p>}
   </aside>;
@@ -41,7 +42,7 @@ export function CompanionOverviewContent({ accountId, view, state, onRetry, acti
   const proposals = state.digest?.snapshot?.calendarCandidates.filter(item => calendarProposalAvailable(item, state.events)) ?? [];
   return <CompanionCalendar
     events={state.events} loaded={state.calendarLoaded} error={state.calendarError}
-    onRetry={onRetry} onEvent={actions?.onEvent} sources={sources}
+    onRetry={onRetry} onEvent={actions?.onEvent} onNewEvent={actions?.onNewEvent} sources={sources}
     footer={<>
       {proposals.length > 0 ? <section className="app-companion-proposals" aria-label="Calendar proposals">
         <h3>From your chats</h3>
@@ -60,6 +61,7 @@ export function CompanionOverviewContent({ accountId, view, state, onRetry, acti
 function CompanionDigest({ accountId, state, onRetry, actions }: { accountId: string; state: DigestState; onRetry: () => void; actions?: DigestPanelActions }) {
   const { digest, digestError } = state;
   const snapshot = digest?.snapshot;
+  const invalidOutput = digest?.errorCode === 'invalid_output';
   const dismissed = new Set(digest?.feedback.filter(item => item.status === 'dismissed').map(item => item.id));
   const sections: [string, DigestItem[]][] = [
     ['Brief', snapshot?.claims ?? []],
@@ -68,16 +70,17 @@ function CompanionDigest({ accountId, state, onRetry, actions }: { accountId: st
   ];
   const unavailable = digest?.errorCode === 'missing_provider_auth' ? 'Connect a model provider in Settings to prepare your digest.'
     : digest?.errorCode === 'provider_auth_rejected' ? 'Your model provider sign-in needs attention in Settings.'
+    : invalidOutput ? 'The generated digest could not be verified.'
     : digest?.status === 'error' ? 'Your digest is unavailable right now.'
     : digest?.status === 'loading' || digest?.status === 'updating' ? 'Preparing your digest…'
     : !digest ? 'Loading digest…' : 'No conversations to summarize yet.';
   return <div className="app-companion-overview-scroll" tabIndex={0} aria-label="Digest content">
-    {actions ? <button type="button" className="app-companion-refresh" disabled={actions.busy || digest?.status === 'updating'} onClick={actions.onRefresh}>Refresh digest</button> : null}
+    {actions ? <button type="button" className="app-companion-refresh" disabled={actions.busy || digest?.status === 'updating'} onClick={actions.onRefresh}>{invalidOutput ? 'Rebuild digest' : 'Refresh digest'}</button> : null}
     {digestError ? <ReadError label="Digest" onRetry={onRetry} /> : null}
     {!snapshot ? <p className="app-companion-status" role="status">{digestError ? 'The digest could not be loaded.' : unavailable}</p>
       : <>
         <p className="app-companion-freshness" role="status">{digest?.status === 'updating' ? 'Updating…' : digest?.updatedAt ? digestUpdatedLabel(digest.updatedAt) : 'Latest digest'}</p>
-        {digest?.status === 'error' ? <p className="app-companion-status">The latest update failed. Showing the last available digest.</p> : null}
+        {digest?.status === 'error' ? <p className="app-companion-status">{invalidOutput ? 'The generated digest could not be verified.' : 'The latest update failed.'} Showing the last available digest.</p> : null}
         {sections.map(([label, items]) => <section className="app-companion-digest-section" key={label}>
           <h3>{label}</h3>
           {items.filter(item => !dismissed.has(item.id)).map(item => <article key={item.id}>
@@ -95,7 +98,7 @@ function CompanionDigest({ accountId, state, onRetry, actions }: { accountId: st
 }
 
 function ReadError({ label, onRetry }: { label: string; onRetry: () => void }) {
-  return <p className="app-companion-status" role="alert">{label} could not refresh. <button type="button" onClick={onRetry}>Try again</button></p>;
+  return <ErrorLine className="my-2" action={{ label: 'Try again', onClick: onRetry }}>{label} could not refresh.</ErrorLine>;
 }
 
 
@@ -107,9 +110,9 @@ function eventDuration(event: CalendarEvent) {
   return hours ? `${hours}h${minutes % 60 ? ` ${minutes % 60}m` : ''}` : `${minutes}m`;
 }
 
-export function CompanionCalendar({ events, loaded, error, onRetry, onEvent, sources = [], footer }: {
+export function CompanionCalendar({ events, loaded, error, onRetry, onEvent, onNewEvent, sources = [], footer }: {
   events: CalendarEvent[]; loaded: boolean; error: string | null; onRetry: () => void;
-  onEvent?: (event: CalendarEvent) => void; sources?: DigestSource[]; footer?: ReactNode;
+  onEvent?: (event: CalendarEvent) => void; onNewEvent?: (day: string) => void; sources?: DigestSource[]; footer?: ReactNode;
 }) {
   const today = dateKey(new Date());
   const [selectedDay, setSelectedDay] = useState(today);
@@ -140,6 +143,7 @@ export function CompanionCalendar({ events, loaded, error, onRetry, onEvent, sou
         <button type="button" aria-label="Previous month" title="Previous month" onClick={() => stepMonth(-1)}><ChevronLeft size={16} aria-hidden="true" /></button>
         <button type="button" onClick={() => selectDay(today)}>Today</button>
         <button type="button" aria-label="Next month" title="Next month" onClick={() => stepMonth(1)}><ChevronRight size={16} aria-hidden="true" /></button>
+        {onNewEvent ? <button type="button" aria-label="New event" title="New event" onClick={() => onNewEvent(selectedDay)}><Plus size={16} aria-hidden="true" /></button> : null}
       </div>
       <div className="app-companion-date-grid" aria-hidden="true">{['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((day, i) => <span key={i}>{day}</span>)}</div>
       <div className="app-companion-date-grid" ref={grid}>
@@ -147,7 +151,7 @@ export function CompanionCalendar({ events, loaded, error, onRetry, onEvent, sou
           aria-label={new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'full' })}
           aria-pressed={selectedDay === day} aria-current={day === today ? 'date' : undefined}
           tabIndex={selectedDay === day ? 0 : -1} data-outside={!day.startsWith(month)}
-          onClick={() => selectDay(day)} onKeyDown={event => {
+          onClick={() => selectDay(day)} onDoubleClick={() => onNewEvent?.(day)} onKeyDown={event => {
             const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key];
             if (offset === undefined) return;
             event.preventDefault();

@@ -12,7 +12,6 @@ import {
 } from './cloudAgentTriggerPolicy';
 import {
   CLOUD_GROUP_AGENT_MENTION_MAX_DEPTH,
-  cloudGroupAgentHandoffTargetsAccount,
   cloudGroupAgentPersonaInstruction,
   cloudGroupAgentMentionDepth,
   cloudGroupMentionInstruction,
@@ -24,6 +23,7 @@ import type {
 } from './cloudGroupMessages';
 import type { IndexedCloudGroupRow } from './cloudMessageIndex';
 import { cloudGroupHumanAgentTarget } from './cloudGroupAgentTarget';
+import { isSystemAgentAccountId } from '@/features/systemAgent/systemAgentIdentity';
 import type { MessageActionMetadata } from '@/kordi-app/types/message';
 
 export function cloudGroupAgentReplyThreadAction(
@@ -46,11 +46,12 @@ export function cloudGroupMessageTargetsLocalAgent(
   participants: readonly CloudGroupParticipant[] = [],
 ): boolean {
   if (!cloudMessageActionAllowsAgentTrigger(message.messageAction)) return false;
+  // Only a person's message starts an agent: an agent reaches another agent
+  // through reach_out, never by mentioning it in its reply. The System agent
+  // may name an agent by structured mention to push a stalled chat forward.
   if (message.senderKind === 'agent') {
-    return cloudGroupAgentHandoffTargetsAccount(
-      { message, participants: [...participants] },
-      account.accountId,
-    );
+    return isSystemAgentAccountId(message.senderAccountId)
+      && cloudGroupHumanAgentTarget({ ...message, senderKind: 'human' }, participants)?.ownerAccountId === account.accountId;
   }
   return cloudGroupHumanAgentTarget(message, participants)?.ownerAccountId === account.accountId;
 }
@@ -70,6 +71,7 @@ export function cloudGroupNativeContextMessages({
   requestCreatedAtMs,
   respondingAccountId,
   respondingAgentId,
+  excludedSenderAccountIds,
 }: {
   groupRows: readonly IndexedCloudGroupRow[];
   groupId: string;
@@ -77,6 +79,8 @@ export function cloudGroupNativeContextMessages({
   requestCreatedAtMs: number;
   respondingAccountId: string;
   respondingAgentId?: string | null;
+  /** People the owner stopped from using their agents: their messages stay unread. */
+  excludedSenderAccountIds?: ReadonlySet<string>;
 }): DesktopChatContextMessage[] {
   const contextIds = cloudGroupAgentContextMessageIds(groupRows, groupId, requestMessageId, respondingAccountId);
   const history = compactCloudAgentNativeContextMessages(
@@ -89,6 +93,7 @@ export function cloudGroupNativeContextMessages({
       const message = envelope.message;
       if (!contextIds.has(message.id)) return [];
       if (message.id === requestMessageId) return [];
+      if (excludedSenderAccountIds?.has(message.senderAccountId)) return [];
       if (message.createdAtMs > requestCreatedAtMs) return [];
       if (
         !cloudMessageActionAllowsAgentContext(message.messageAction)

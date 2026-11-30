@@ -8,17 +8,25 @@ mod cloud_account_paths;
 mod cloud_api_endpoint;
 use canonical_sessions::desktop_canonical_reconcile_message_mirror;
 use cloud_api_endpoint::cloud_api_base_url_from_env;
+mod cloud_app_sign_in_loopback;
 mod cloud_host_activity;
 mod cloud_oauth_loopback;
 mod cloud_presence;
 mod cloud_session;
+mod cloud_session_organization;
+mod cloud_session_refresh;
+mod desktop_update;
 mod digest_calendar;
 mod digest_calendar_sync;
+mod external_open;
 mod link_preview;
 mod mac_local;
+mod media_permissions;
 mod media_preview_window;
 mod menu_bar;
 mod message_notification;
+mod nearby_location;
+mod profile_device;
 mod project;
 mod remote_image;
 mod skill_library;
@@ -26,11 +34,12 @@ mod system_proxy;
 #[cfg(test)]
 mod test_support;
 mod transcript_trace;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+mod update_relaunch;
 mod voice_message;
 mod window_backdrop;
 mod window_lifecycle;
 mod workspace;
-use std::process::Command;
 
 fn is_cloud_edition_context(
     kordi_edition: Option<&str>,
@@ -94,13 +103,16 @@ fn activate_stored_cloud_account_data_dir(is_cloud_edition: bool) {
 use auth::DesktopAuthManager;
 use chat::DesktopChatManager;
 use cloud_presence::{publish_stored_offline_on_exit, should_publish_offline_on_exit};
+pub(crate) use external_open::run_external_command;
+use external_open::{desktop_open_external_url, desktop_reveal_in_finder};
 use media_preview_window::{
     desktop_open_media_preview_window, desktop_reveal_media_preview_window,
 };
 use tauri::{Emitter, Manager};
 use window_lifecycle::{
-    desktop_relaunch_after_update, should_hide_window_instead_of_close,
-    should_show_main_window_on_reopen, show_and_focus_main_window, update_relaunch_requested,
+    desktop_relaunch_after_update, desktop_reveal_main_window, should_hide_window_instead_of_close,
+    should_show_main_window_on_reopen, show_and_focus_main_window, show_main_window_after_fallback,
+    update_relaunch_requested,
 };
 use workspace::DesktopWorkspaceStatus;
 
@@ -117,56 +129,21 @@ fn desktop_read_workspace_text_file(path: String) -> Result<String, String> {
     workspace::desktop_read_workspace_text_file(path)
 }
 
-#[tauri::command]
-fn desktop_write_workspace_text_file(path: String, contents: String) -> Result<String, String> {
-    workspace::desktop_write_workspace_text_file(path, contents)
-}
-
-fn run_external_command(command: &mut Command) -> Result<(), String> {
-    let status = command.status().map_err(|err| err.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("External open command failed with status {status}"))
-    }
-}
-#[tauri::command]
-fn desktop_open_external_url(url: String) -> Result<String, String> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err("URL is required".to_string());
-    }
-    if cfg!(target_os = "macos") {
-        run_external_command(Command::new("open").arg(trimmed))?;
-    } else if cfg!(target_os = "windows") {
-        run_external_command(Command::new("explorer").arg(trimmed))?;
-    } else {
-        run_external_command(Command::new("xdg-open").arg(trimmed))?;
-    }
-    Ok(trimmed.to_string())
-}
-
-#[tauri::command]
-fn desktop_reveal_in_finder(path: String) -> Result<String, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("Path is required".to_string());
-    }
-    if cfg!(target_os = "macos") {
-        run_external_command(Command::new("open").arg("-R").arg(trimmed))?;
-    } else if cfg!(target_os = "windows") {
-        run_external_command(Command::new("explorer").arg(format!("/select,{trimmed}")))?;
-    } else {
-        let target = std::path::Path::new(trimmed)
-            .parent()
-            .map(std::path::Path::to_path_buf)
-            .unwrap_or_else(|| std::path::PathBuf::from(trimmed));
-        run_external_command(Command::new("xdg-open").arg(target))?;
-    }
-    Ok(trimmed.to_string())
-}
-
 pub fn run() {
+    let context = tauri::generate_context!();
+    let cloud_edition = is_cloud_edition_context(
+        std::env::var("KORDI_EDITION").ok().as_deref(),
+        std::env::var("VITE_KORDI_EDITION").ok().as_deref(),
+        &context.config().identifier,
+    );
+    if cloud_edition {
+        if let Err(error) = cloud_api_base_url_from_env() {
+            // Returning before AppKit's launch callback avoids a non-unwinding
+            // panic and macOS's recurring crash-recovery dialog.
+            eprintln!("[kordi] Cannot start this preview: {error}");
+            return;
+        }
+    }
     chat::interrupted_requests::record_process_start();
     system_proxy::install_native_proxy_environment();
     let app = tauri::Builder::default()
@@ -176,12 +153,12 @@ pub fn run() {
         .manage(cloud_oauth_loopback::CloudOAuthLoopbackState::default())
         .manage(DesktopAuthManager::default())
         .manage(DesktopChatManager::default())
+        .manage(desktop_update::DesktopUpdateState::default())
         .setup(|app| {
+            window_lifecycle::focus_main_window_on_deep_link(app.handle());
             let is_cloud_edition = is_cloud_edition_app(app);
-            if is_cloud_edition {
-                cloud_api_base_url_from_env().map_err(std::io::Error::other)?;
-            }
             configure_cloud_app_data_dir(app, is_cloud_edition);
+            cloud_account_paths::remove_marked_account_storage();
             activate_stored_cloud_account_data_dir(is_cloud_edition);
             if let Err(err) = chat::allow_attachment_asset_scope(app) {
                 eprintln!("[kordi] Unable to allow attachment preview assets: {err}");
@@ -193,19 +170,30 @@ pub fn run() {
             if update_relaunch_requested() {
                 show_and_focus_main_window(app.handle());
             }
+            show_main_window_after_fallback(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            nearby_location::desktop_nearby_location,
+            nearby_location::desktop_nearby_location_permission,
+            profile_device::desktop_profile_city,
+            profile_device::desktop_profile_location_permission,
+            profile_device::desktop_time_zone,
             transcript_trace::desktop_transcript_trace,
             auth_window::desktop_set_auth_window_surface,
+            desktop_reveal_main_window,
             window_backdrop::desktop_set_window_backdrop,
             app_icon::desktop_set_app_icon,
             desktop_workspace_status,
             desktop_read_workspace_text_file,
-            desktop_write_workspace_text_file,
+            workspace::desktop_write_workspace_text_file,
             desktop_open_external_url,
             desktop_reveal_in_finder,
             desktop_relaunch_after_update,
+            desktop_update::desktop_update_check,
+            desktop_update::desktop_update_download,
+            desktop_update::desktop_update_install,
+            desktop_update::desktop_update_reveal_app,
             desktop_open_media_preview_window,
             desktop_reveal_media_preview_window,
             menu_bar::desktop_set_menu_bar_unread_count,
@@ -227,6 +215,7 @@ pub fn run() {
             digest_calendar_sync::desktop_digest_calendar_delete,
             digest_calendar_sync::desktop_digest_calendar_observe,
             message_notification::desktop_request_notification_permission,
+            media_permissions::desktop_media_permission,
             message_notification::desktop_show_message_notification,
             chat::memory::desktop_memory_settings,
             chat::memory::desktop_memory_update_settings,
@@ -344,8 +333,14 @@ pub fn run() {
             chat::attachments::desktop_chat_read_attachment,
             chat::attachments::desktop_chat_download_attachment,
             chat::attachments::save_as::desktop_save_attachment_as,
+            chat::attachments::save_as::desktop_save_text_file_as,
             chat::attachments::cloud_upload::desktop_cloud_attachment_upload,
             chat::attachments::cloud_upload::desktop_cloud_attachment_cancel,
+            chat::artifacts::desktop_chat_artifact_bytes,
+            chat::artifacts::desktop_chat_artifact_quick_look,
+            chat::artifacts::desktop_chat_artifact_thumbnail,
+            chat::artifacts::desktop_chat_artifact_open,
+            chat::artifacts::desktop_chat_artifact_open_copy,
             chat::artifacts::desktop_chat_artifact_preview,
             chat::artifacts::desktop_chat_artifact_directory,
             chat::tool_approval::desktop_tool_approval_respond,
@@ -389,6 +384,7 @@ pub fn run() {
             chat::digest_run::desktop_digest_run,
             chat::background_tasks::snapshots::desktop_chat_subsession_ids,
             chat::background_tasks::snapshots::desktop_chat_subsession_snapshot,
+            chat::background_tasks::session_route::desktop_chat_background_session_route,
             chat::desktop_chat_run_skill_command,
             chat::desktop_chat_cancel_turn,
             chat::turns::desktop_chat_renew_execution_lease,
@@ -404,14 +400,19 @@ pub fn run() {
             skill_library::desktop_skill_library_remove,
             skill_library::desktop_skill_community_providers,
             skill_library::desktop_skill_community_search,
+            skill_library::desktop_skill_community_popular,
             skill_library::desktop_skill_community_detail,
             skill_library::desktop_skill_community_install,
             cloud_account_paths::cloud_account_storage_activate,
             cloud_account_paths::cloud_account_storage_current,
+            cloud_account_paths::cloud_account_storage_mark_for_removal,
             cloud_account_paths::cloud_account_storage_root,
             cloud_oauth_loopback::cloud_oauth_loopback_prepare,
             cloud_oauth_loopback::cloud_oauth_loopback_wait,
             cloud_oauth_loopback::cloud_oauth_loopback_cancel,
+            cloud_app_sign_in_loopback::cloud_app_sign_in_loopback_prepare,
+            cloud_session_refresh::cloud_session_refresh,
+            cloud_session_organization::cloud_session_switch_organization,
             cloud_session::cloud_session_store,
             cloud_session::cloud_session_load,
             cloud_session::cloud_session_clear,
@@ -433,11 +434,12 @@ pub fn run() {
             voice_message::desktop_voice_playback_sample,
             voice_message::desktop_voice_stop
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Kordi desktop");
     app.run(|app_handle, event| match event {
         tauri::RunEvent::Exit => {
             cloud_host_activity::exit();
+            desktop_update::install_downloaded_update_on_exit(app_handle);
         }
         tauri::RunEvent::ExitRequested { code, .. } if should_publish_offline_on_exit(code) => {
             publish_stored_offline_on_exit();

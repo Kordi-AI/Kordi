@@ -72,11 +72,14 @@ export type ProviderLoginStartInput = {
   mode?: 'device';
   /** `api-key` asks OMP for key entry instead of the provider's default sign-in. */
   method?: 'default' | 'api-key';
+  /** A saved hosted sign-in (`cloud-login:<id>`) to renew; the result keeps its choice and name. */
+  renewAuthChoice?: string;
 };
 
 export type ProviderLoginErrorCode =
   | 'login_not_found'
   | 'login_expired'
+  | 'login_account_not_found'
   | 'login_failed'
   | 'login_unsupported'
   | 'invalid_login_input'
@@ -89,7 +92,7 @@ export type ProviderLoginErrorCode =
   | 'unknown';
 
 const knownErrorCodes = new Set<ProviderLoginErrorCode>([
-  'login_not_found', 'login_expired', 'login_failed', 'login_unsupported', 'invalid_login_input',
+  'login_not_found', 'login_expired', 'login_account_not_found', 'login_failed', 'login_unsupported', 'invalid_login_input',
   'rate_limited', 'omp_unavailable', 'provider_auth_not_configured', 'omp_busy', 'not_signed_in', 'network_error',
 ]);
 
@@ -100,7 +103,7 @@ export function isTransientLoginError(error: ProviderLoginError) {
 
 function failureReason(reason?: string | null) {
   const text = reason?.trim().replace(/_/g, ' ');
-  return text ? ` (${text.length > 160 ? `${text.slice(0, 157)}…` : text})` : '';
+  return text && !/\bomp\b/i.test(text) ? ` (${text.length > 160 ? `${text.slice(0, 157)}…` : text})` : '';
 }
 
 /** Recovery text for each server error code; distinct so the user knows what to do next. */
@@ -108,6 +111,7 @@ export function providerLoginErrorMessage(code: ProviderLoginErrorCode, reason?:
   switch (code) {
     case 'login_not_found': return 'This sign-in is no longer available. Start again.';
     case 'login_expired': return 'This sign-in expired before it finished. Start again.';
+    case 'login_account_not_found': return 'This account is no longer saved. Add it again.';
     case 'login_failed': return `The provider did not complete sign-in${failureReason(reason)}. Try again.`;
     case 'login_unsupported': return "This account can't be added from Kordi yet.";
     case 'invalid_login_input': return "That value wasn't accepted. Check it and try again.";
@@ -304,6 +308,11 @@ export const initialProviderLoginView: ProviderLoginView = {
   statusLine: null, input: null, error: null, snapshot: null, callback: 'off', callbackPort: null,
 };
 
+// Older workers send upstream directions such as GitLab's callback instructions.
+export function providerLoginInstructions(text: string | null | undefined) {
+  return text?.replace(/\bOMP\b/g, 'Kordi') ?? null;
+}
+
 function withProgress(transcript: ProviderLoginTranscriptEntry[], text: string | null | undefined) {
   if (!text) return transcript;
   const last = [...transcript].reverse().find((entry) => entry.type === 'progress');
@@ -342,7 +351,7 @@ function viewFromSession(state: ProviderLoginView, session: ProviderLoginSession
     ...state,
     sessionId: session.sessionId,
     version: version ?? (sameSession ? state.version : -1),
-    auth,
+    auth: auth ? { ...auth, instructions: providerLoginInstructions(auth.instructions) } : null,
     userCode: parseLoginUserCode(auth?.instructions) ?? (sameSession ? state.userCode : null),
     error: null,
   };
@@ -367,7 +376,7 @@ function viewFromSession(state: ProviderLoginView, session: ProviderLoginSession
     phase: 'waiting',
     input: null,
     statusLine: step?.type === 'progress' ? step.message
-      : step?.type === 'open-url' ? step.instructions ?? null
+      : step?.type === 'open-url' ? providerLoginInstructions(step.instructions)
         : input ? null : base.statusLine,
   };
 }

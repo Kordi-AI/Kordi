@@ -1,3 +1,5 @@
+import { isModelUnavailableForSignIn } from '@/features/chat/modelAvailability';
+import { withProviderDefaultModels } from '@/features/cloud/providerModels';
 import { ACCOUNT_UNAVAILABLE_LABEL, isAccountAuthChoice } from '@/features/cloud/routeAccountChoice';
 import { fallbackComposerThinkingValue } from './composerThinking';
 
@@ -24,6 +26,8 @@ export type ComposerModelOption = {
   provider?: string;
   providerLabel?: string;
   thinkingLevels?: string[];
+  /** The model its provider opens on when nothing chose one (see `providerDefaultModel`). */
+  providerDefault?: boolean;
 };
 
 export type ComposerModelSelection = {
@@ -35,6 +39,25 @@ export type ComposerModelSelection = {
 export function normalizeComposerProviderId(providerId: string) {
   const normalized = providerId.trim().toLowerCase();
   return normalized === 'openai-codex' ? 'openai' : normalized;
+}
+
+/**
+ * The same model in the account's own namespace when both sit in one provider
+ * family: an `openai-codex` account runs `openai-codex/…`, never `openai/…`.
+ * Given a catalog, only a model it offers replaces the original.
+ */
+export function modelInAccountNamespace(
+  model: string,
+  providerId: string | null | undefined,
+  offered?: readonly { value: string }[],
+) {
+  const account = providerId?.trim() ?? '';
+  const separator = model.indexOf('/');
+  if (!account || separator <= 0) return model;
+  const namespace = model.slice(0, separator);
+  if (namespace === account || normalizeComposerProviderId(namespace) !== normalizeComposerProviderId(account)) return model;
+  const accountModel = `${account}/${model.slice(separator + 1)}`;
+  return !offered || offered.some((option) => option.value === accountModel) ? accountModel : model;
 }
 
 export function authChoiceFromProviderOption(option: ComposerProviderOption) {
@@ -175,6 +198,25 @@ export function composerModelsForProvider(providerId: string, modelOptions: read
   return modelOptions.filter((option) => !option.provider || normalizeComposerProviderId(option.provider) === normalized);
 }
 
+/**
+ * A provider's default model among `modelOptions`: the marked default in the
+ * account's own namespace, else any marked default of the provider's family. A list
+ * nobody marked is marked here, without a catalog.
+ */
+export function defaultComposerModelOption(
+  providerId: string,
+  modelOptions: readonly ComposerModelOption[],
+  accountProviderId = providerId,
+): ComposerModelOption | null {
+  const offered = composerModelsForProvider(providerId, modelOptions);
+  const marked = offered.some((option) => option.providerDefault) ? offered : withProviderDefaultModels(offered);
+  const namespace = `${accountProviderId.trim().toLowerCase()}/`;
+  return marked.find((option) => option.providerDefault && option.value.toLowerCase().startsWith(namespace))
+    ?? marked.find((option) => option.providerDefault)
+    ?? marked[0]
+    ?? null;
+}
+
 /** A usable account of the same provider, the active one first. */
 export function sameProviderComposerAccount(
   providerId: string | null | undefined,
@@ -232,11 +274,22 @@ function modelIdOf(value: string) {
   return separator > 0 ? value.slice(separator + 1) : value;
 }
 
+/** A sign-in the provider refused the model for opens on its first model it has not refused. */
+function availableModelForAccount(account: ComposerProviderOption, model: string,
+  offered: readonly ComposerModelOption[], modelOptions: readonly ComposerModelOption[]) {
+  const authChoice = authChoiceFromProviderOption(account) ?? '';
+  const refused = (value: string) => isModelUnavailableForSignIn({ provider: account.providerId, authChoice, model: value });
+  if (!refused(model)) return model;
+  return offered.map((option) => modelInAccountNamespace(option.value, account.providerId, modelOptions))
+    .find((value) => !refused(value)) ?? model;
+}
+
 /**
  * The complete route one pick applies, so no control is left without a valid
  * value. An account that is gone or switched off gives way to a signed-in
  * account of the same provider, a model the account does not offer gives way
- * to its default model, and the thinking level follows the model. Null when no
+ * to its default model (on a new sign-in, also one the provider refused it),
+ * and the thinking level follows the model. Null when no
  * account can run the pick.
  */
 export function resolveComposerRoutePick({
@@ -274,9 +327,12 @@ export function resolveComposerRoutePick({
   if (!account) return null;
 
   const offered = composerModelsForProvider(account.providerId, modelOptions);
-  const model = offered.length === 0 || offered.some((option) => option.value === requestedModel)
+  const offeredModel = offered.length === 0 || offered.some((option) => option.value === requestedModel)
     ? requestedModel
-    : (offered.find((option) => modelIdOf(option.value) === modelIdOf(requestedModel)) ?? offered[0]).value;
+    : (offered.find((option) => modelIdOf(option.value) === modelIdOf(requestedModel))
+      ?? defaultComposerModelOption(account.providerId, offered) ?? offered[0]).value;
+  const model = availableModelForAccount(account, modelInAccountNamespace(offeredModel, account.providerId, modelOptions),
+    pick.type === 'provider' ? offered : [], modelOptions);
   const modelOption = modelOptions.find((option) => option.value === model);
   const thinking = pick.type === 'thinking'
     ? pick.value

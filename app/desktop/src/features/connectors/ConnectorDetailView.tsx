@@ -3,6 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { SettingsRow, SettingsSection, SettingsSwitch } from '@/kordi-app/components/settingsLayout';
+import { settingsType } from '@/kordi-app/components/settingsType';
 import { cn } from '@/lib/utils';
 
 import {
@@ -12,7 +13,8 @@ import {
   type ConnectorScope,
   type ConnectorState,
 } from './connectorsModel';
-import { connectorIcons, denseNavRowsClass } from './connectorsPanelConstants';
+import { ConnectorLogo } from './ConnectorLogo';
+import { denseNavRowsClass } from './connectorsPanelConstants';
 import { ConnectorBadge } from './connectorsPanelShared';
 
 const NOTIFICATION_CENTER_NOTE = 'Reads app name, title, text, and time for recent notifications on this Mac. Nothing from it is saved to lessons.';
@@ -39,6 +41,7 @@ export function ConnectorDetailView({
   busy,
   backButtonRef,
   primaryAction,
+  channelsSection = null,
   onBack,
   onToggleAct,
   onSetAgentGrant,
@@ -51,13 +54,14 @@ export function ConnectorDetailView({
   busy: boolean;
   backButtonRef: RefObject<HTMLButtonElement | null>;
   primaryAction: ReactNode;
+  /** Shown under Access while connected, such as the Slack channel list. */
+  channelsSection?: ReactNode;
   onBack: () => void;
   onToggleAct: (state: ConnectorState, enabled: boolean) => void;
   onSetAgentGrant: (agent: ConnectorAgent, granted: boolean) => void;
   onOpenAudit: () => void;
   onDisconnect: () => void;
 }) {
-  const Icon = connectorIcons[definition.providerId];
   const connected = state?.status === 'connected';
   const macLocal = definition.kind === 'mac_local';
   // A Mac source that is on can always be turned off, even without permission.
@@ -78,8 +82,8 @@ export function ConnectorDetailView({
           Back to connectors
         </Button>
         <span aria-hidden="true" className="h-4 w-px bg-[color:var(--app-divider)]" />
-        <Icon aria-hidden="true" className="h-[18px] w-[18px] shrink-0 text-white" />
-        <h1 className="m-0 min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-white">{definition.name}</h1>
+        <ConnectorLogo providerId={definition.providerId} />
+        <h1 className={cn('m-0 min-w-0 truncate', settingsType.heading)}>{definition.name}</h1>
         <ConnectorBadge definition={definition} />
       </div>
 
@@ -100,11 +104,11 @@ export function ConnectorDetailView({
         <>
           <SettingsSection title="Access">
             <SettingsRow
-              title="Allowed"
+              title={macLocal ? 'Allowed' : 'Provider permissions'}
               description={(
                 <span className="mt-1.5 flex flex-wrap gap-1.5" aria-label={`${definition.name} access`}>
-                  {(grantedRead.length > 0 ? grantedRead : definition.readScopes).map((scope) => <ScopeChip key={scope.id} scope={scope} />)}
-                  {state.actEnabled ? grantedAct.map((scope) => <ScopeChip key={scope.id} scope={scope} />) : null}
+                  {(macLocal && grantedRead.length === 0 ? definition.readScopes : grantedRead).map((scope) => <ScopeChip key={scope.id} scope={scope} />)}
+                  {grantedAct.map((scope) => <ScopeChip key={scope.id} scope={scope} />)}
                 </span>
               )}
             />
@@ -113,7 +117,7 @@ export function ConnectorDetailView({
                 title="Let my agent act here"
                 description={state.actEnabled
                   ? `${definition.actDescription} Anything on your Ask me before list still waits for your approval.`
-                  : `Your agent can only read from ${definition.name}.`}
+                  : `Your agent can only read from ${definition.name}.${grantedAct.length > 0 ? ` ${definition.providerName} still grants write access; turning acting off does not revoke it.` : ''}`}
                 control={(
                   <SettingsSwitch
                     enabled={state.actEnabled}
@@ -129,6 +133,8 @@ export function ConnectorDetailView({
               description="Digests and scheduled work can only read. They never get act tools."
             />
           </SettingsSection>
+
+          {channelsSection}
 
           <SettingsSection title="Agents">
             {macLocal ? <SettingsRow title="All agents on this Mac" /> : agents.map((agent) => (

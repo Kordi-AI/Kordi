@@ -55,6 +55,12 @@ pnpm dev:desktop:profile -- \
   --profile dev-isolated --title "Kordi Dev" --port 1422
 ```
 
+On macOS the profile launcher starts the debug binary from a minimal ad-hoc signed app under `<cargo target>/debug/dev-app-bundles/<identifier>/`, so privacy prompts such as Location Services can appear. A bare binary never gets a location prompt. Set `KORDI_DEV_APP_BUNDLE=0` to run the bare binary instead. The bundle is rebuilt on every launch and is safe to delete.
+
+The launcher also starts the bundle as its own privacy responsible process through `app/desktop/scripts/macos-disclaim-exec.c`, which keeps exec semantics (pid, output, signals). Otherwise macOS holds the editor, terminal or agent that ran `pnpm dev:desktop:profile` responsible, refuses to show Calendar and Location prompts, and reports their status as not determined. The helper is compiled into `dev-app-bundles/.launcher/` on first use. Set `KORDI_DEV_APP_DISCLAIM=0` to keep the launching app responsible.
+
+Sign-up verification emails are captured by the stack's Mailpit inbox at `http://127.0.0.1:18025` instead of being delivered; see [Sign-up email change](self-hosted-debug.md#sign-up-email-change).
+
 See [Local development with an isolated Kordi backend](self-hosted-debug.md) for OAuth, multi-user, log, validation, and reset commands. Voice and video require the additional [call hosting guide](call-hosting.md); the base stack does not start LiveKit.
 
 ## Remote isolated backend through IAP
@@ -107,6 +113,8 @@ VITE_KORDI_DEV_PROFILE=community \
 pnpm dev:desktop:profile -- \
   --profile dev-isolated --title "Kordi Dev" --port 1422
 ```
+
+To read sign-up codes from a remote stack, add `-L 127.0.0.1:18025:127.0.0.1:18025` to the diagnostic tunnel for the Mailpit inbox.
 
 The tunnel is transport only. It does not authorize product access, and the remote host must continue to satisfy every isolation invariant above. API-only forwarding is insufficient for calls; follow [Hosting Kordi voice and video calls](call-hosting.md#isolated-development-host) to add signaling and ICE/TCP forwards.
 
@@ -188,7 +196,7 @@ The check verifies health, both providers, exact callback routing, and a one-use
 
 If the diagnostic reports a callback mismatch, correct the owning stack and provider registration before retrying. Refreshing an old callback URL cannot repair missing or already-consumed OAuth state. Do not move or copy OAuth state between databases.
 
-Kordi-controlled development and product servers must report both `google` and `github` from `/v1/cloud/auth/capabilities` before OAuth testing begins. The desktop login surface keeps both official entry points available even if capability discovery is delayed or temporarily fails; provider-start errors remain visible and actionable instead of degrading the page to password-only guidance.
+Kordi-controlled development and product servers must report both `google` and `github` from `/v1/cloud/auth/capabilities` before OAuth testing begins. The desktop app signs in through the browser sign-in page; its welcome screen never hides or disables Log in and Sign up because of capability discovery, and when sign-in cannot start it shows the error with Try again.
 
 The isolated backend also permits the native Beta handoff at `kordi-beta://oauth/callback`. That custom scheme is an app return target, not a provider callback, so it belongs in the server redirect-after allowlist and must not be entered in GitHub or Google provider consoles.
 

@@ -60,7 +60,7 @@ pub(super) struct Evidence {
     pub id: String,
     pub source: String,
     pub title: String,
-    /// `YYYY-MM-DD`, when the source has a date.
+    /// RFC 3339 for an instant, or `YYYY-MM-DD` for a date-only source.
     pub date: Option<String>,
     pub url: Option<String>,
     pub snippet: String,
@@ -75,7 +75,33 @@ pub(super) struct CardRow {
     pub built_at: Option<DateTime<Utc>>,
     pub building: bool,
     pub error_code: Option<String>,
+    /// Links the last build could not read, with why.
+    pub unread_links: Vec<UnreadLink>,
+    /// The owner's "Rebuild automatically" setting.
+    pub auto_rebuild: bool,
+    /// An automatic update is in flight. It never shows as building.
+    pub auto_updating: bool,
+    /// When the card last took in changes ([`CAUGHT_UP_SQL`]); `None`
+    /// when it was never built.
+    pub caught_up_at: Option<DateTime<Utc>>,
 }
+
+/// A link source a build could not read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct UnreadLink {
+    pub url: String,
+    /// `blocked`, `sign_in`, `not_found`, `unreachable` or `unreadable`.
+    pub reason: String,
+}
+
+/// A build whose sources were all links that could not be read; it fails
+/// without a run.
+pub(super) const LINKS_UNREAD: &str = "links_unread";
+/// A build whose run ended without reporting back: it was cancelled, lost or
+/// expired, so the card shows it failed instead of quietly going idle.
+pub(super) const BUILD_INTERRUPTED: &str = "build_interrupted";
+/// A build whose run was still waiting or running after the in-flight window.
+pub(super) const BUILD_TIMED_OUT: &str = "build_timed_out";
 
 type RawCardRow = (
     Value,
@@ -86,6 +112,12 @@ type RawCardRow = (
     Option<DateTime<Utc>>,
     bool,
     Option<String>,
+    bool,
+    bool,
+    Value,
+    bool,
+    bool,
+    Option<DateTime<Utc>>,
 );
 
 /// A build counts as in flight while its run is still queued or running.
@@ -96,6 +128,20 @@ pub(super) const BUILD_IN_FLIGHT_SQL: &str = "card.active_run_id IS NOT NULL AND
     WHERE run.run_id = card.active_run_id AND run.status IN ('queued', 'leased', 'running'))
     AND card.build_started_at > now() - interval '15 minutes'";
 
+/// An automatic update counts as in flight on the same terms as a build.
+pub(super) const AUTO_IN_FLIGHT_SQL: &str = "card.auto_run_id IS NOT NULL AND EXISTS (
+    SELECT 1 FROM cloud_agent_fallback_runs run
+    WHERE run.run_id = card.auto_run_id AND run.status IN ('queued', 'leased', 'running'))
+    AND card.auto_started_at > now() - interval '15 minutes'";
+
+/// When the card last took in changes: its build, or a later automatic
+/// update that read them, even one that changed nothing (`auto_seen_at`).
+/// Null for a card never built, so every memory counts as new. A manual
+/// build clears `auto_seen_at`; turning the setting off keeps it, since it
+/// only covers changes an update really read.
+pub(super) const CAUGHT_UP_SQL: &str = "CASE WHEN card.built_at IS NULL THEN NULL
+    ELSE GREATEST(card.built_at, card.auto_seen_at) END";
+
 /// The card of this profile.
 pub(super) async fn load<'e, E>(executor: E, profile_id: &str) -> sqlx_core::Result<Option<CardRow>>
 where
@@ -103,7 +149,13 @@ where
 {
     let sql = format!(
         "SELECT card.topics_json, card.evidence_json, card.hidden_json, card.sharing_enabled,
-                card.revision, card.built_at, ({BUILD_IN_FLIGHT_SQL}), card.build_error_code
+                card.revision, card.built_at, ({BUILD_IN_FLIGHT_SQL}), card.build_error_code,
+                card.active_run_id IS NOT NULL,
+                EXISTS (SELECT 1 FROM cloud_agent_fallback_runs run
+                        WHERE run.run_id = card.active_run_id
+                          AND run.status IN ('queued', 'leased', 'running')),
+                card.link_errors_json, card.auto_rebuild, ({AUTO_IN_FLIGHT_SQL}),
+                ({CAUGHT_UP_SQL})
          FROM cloud_common_ground_cards card WHERE card.profile_id = $1"
     );
     let row: Option<RawCardRow> = query_as(&sql)
@@ -111,7 +163,22 @@ where
         .fetch_optional(executor)
         .await?;
     Ok(row.map(
-        |(topics, evidence, hidden, sharing, revision, built_at, building, error_code)| CardRow {
+        |(
+            topics,
+            evidence,
+            hidden,
+            sharing,
+            revision,
+            built_at,
+            building,
+            error_code,
+            pending,
+            run_active,
+            unread_links,
+            auto_rebuild,
+            auto_updating,
+            caught_up_at,
+        )| CardRow {
             topics: serde_json::from_value(topics).unwrap_or_default(),
             evidence: serde_json::from_value(evidence).unwrap_or_default(),
             hidden: serde_json::from_value(hidden).unwrap_or_default(),
@@ -119,9 +186,36 @@ where
             revision,
             built_at,
             building,
-            error_code,
+            error_code: build_error(building, error_code, pending, run_active),
+            unread_links: serde_json::from_value(unread_links).unwrap_or_default(),
+            auto_rebuild,
+            auto_updating,
+            caught_up_at,
         },
     ))
+}
+
+/// The error of the last build. A build that still names its run but is no
+/// longer in flight never reported back; it failed rather than went idle.
+pub(super) fn build_error(
+    building: bool,
+    stored: Option<String>,
+    pending: bool,
+    run_active: bool,
+) -> Option<String> {
+    if building {
+        return None;
+    }
+    stored.or_else(|| {
+        pending.then(|| {
+            if run_active {
+                BUILD_TIMED_OUT
+            } else {
+                BUILD_INTERRUPTED
+            }
+            .to_string()
+        })
+    })
 }
 
 impl CardRow {
@@ -131,21 +225,7 @@ impl CardRow {
 
     /// Topics others may see: the four lists without hidden topics.
     pub fn shared_topics(&self) -> Topics {
-        let hidden: HashSet<&str> = self.hidden.iter().map(String::as_str).collect();
-        let keep = |list: &Vec<String>| -> Vec<String> {
-            list.iter()
-                .filter(|topic| !hidden.contains(topic.as_str()))
-                .cloned()
-                .collect()
-        };
-        Topics {
-            working_on: keep(&self.topics.working_on),
-            interests: keep(&self.topics.interests),
-            can_help: keep(&self.topics.can_help),
-            looking_for: keep(&self.topics.looking_for),
-            earlier: Vec::new(),
-            refs: BTreeMap::new(),
-        }
+        shared_topics(&self.topics, &self.hidden)
     }
 
     /// The owner's view, with references and the profile.
@@ -153,9 +233,16 @@ impl CardRow {
         let build = json!({
             "status": if self.building { "building" } else if self.error_code.is_some() { "failed" } else { "idle" },
             "errorCode": if self.building { None } else { self.error_code.clone() },
+            "unreadLinks": self.unread_links,
         });
         if !self.has_card() {
-            return json!({ "card": Value::Null, "sharing": self.sharing, "build": build });
+            return json!({
+                "card": Value::Null,
+                "sharing": self.sharing,
+                "autoRebuild": self.auto_rebuild,
+                "autoUpdating": self.auto_updating,
+                "build": build,
+            });
         }
         let topics = &self.topics;
         json!({
@@ -170,13 +257,40 @@ impl CardRow {
                 "profile": profile::build(topics, &self.evidence, &self.hidden, today),
             },
             "sharing": self.sharing,
+            "autoRebuild": self.auto_rebuild,
+            "autoUpdating": self.auto_updating,
             "build": build,
         })
     }
 }
 
+/// The four lists of `topics` without `hidden` ones, as others see them.
+pub(super) fn shared_topics(topics: &Topics, hidden: &[String]) -> Topics {
+    let hidden: HashSet<&str> = hidden.iter().map(String::as_str).collect();
+    let keep = |list: &Vec<String>| -> Vec<String> {
+        list.iter()
+            .filter(|topic| !hidden.contains(topic.as_str()))
+            .cloned()
+            .collect()
+    };
+    Topics {
+        working_on: keep(&topics.working_on),
+        interests: keep(&topics.interests),
+        can_help: keep(&topics.can_help),
+        looking_for: keep(&topics.looking_for),
+        earlier: Vec::new(),
+        refs: BTreeMap::new(),
+    }
+}
+
 pub(super) fn empty_view() -> Value {
-    json!({ "card": Value::Null, "sharing": true, "build": { "status": "idle", "errorCode": Value::Null } })
+    json!({
+        "card": Value::Null,
+        "sharing": true,
+        "autoRebuild": false,
+        "autoUpdating": false,
+        "build": { "status": "idle", "errorCode": Value::Null, "unreadLinks": [] },
+    })
 }
 
 /// Collapses whitespace, caps the length and drops duplicates (ignoring case)

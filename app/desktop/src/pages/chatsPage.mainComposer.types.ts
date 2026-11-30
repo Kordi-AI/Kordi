@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react';
 import type { AttachmentItem, ComposerConfigTargetOverride } from '@/features/chat/composerController.types';
+import type { ComposerSelectionOptions } from '@/features/chat/composerSelectionOrigin';
 import type { CompactComposerModelMenuSaveInput } from '@/kordi-app/components';
 import type { Conversation, DesktopChatContextWindowStatus } from '@/kordi-app/types';
 import type {
@@ -12,7 +14,6 @@ type MainComposerLocalRouting = {
   paneKind: 'human' | 'agent' | null;
   configTarget: ComposerConfigTargetOverride;
   contextStatus: DesktopChatContextWindowStatus | null | undefined;
-  cacheText: string | null | undefined;
 };
 
 type MainComposerCollaborationRouting = {
@@ -24,7 +25,13 @@ type MainComposerCollaborationRouting = {
   agentSelectorOpen: boolean;
   onSelectAgent: (agentId: string) => void;
   onUpdate: (patch: CollaborationRoutingPatch) => void | boolean | Promise<void | boolean>;
-  onSaveCompact: (input: CompactComposerModelMenuSaveInput) => void | boolean | Promise<void | boolean>;
+  /** An automatic origin, such as the account fallback, saves without a visible notice. */
+  onSaveCompact: (
+    input: CompactComposerModelMenuSaveInput,
+    options?: ComposerSelectionOptions,
+  ) => void | boolean | Promise<void | boolean>;
+  /** A send or turn is running, so a route change would be refused. */
+  busy: boolean;
   defaultThinkingForModel: (
     modelValue: string | null | undefined,
     currentThinking: string | null | undefined,
@@ -45,6 +52,8 @@ export type MainComposerProps = {
     placeholder: string;
     /** Opens sign-in when no account can run the agent. */
     onOpenAuthentication?: () => void;
+    /** Attached to the top edge of the composer, such as the provider tray. */
+    notice?: ReactNode;
   };
   onSend: (draftOverride?: string, attachmentOverride?: AttachmentItem[]) => Promise<void> | void;
   /** Present while a request the viewer sent in this chat runs or waits. */

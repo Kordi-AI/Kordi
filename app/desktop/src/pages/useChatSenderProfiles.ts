@@ -1,8 +1,11 @@
 import { createContext, useCallback, useMemo, useState } from 'react';
 
+import { isDeletedAccountConversation } from '@/features/chat/closedGroup';
 import { cloudApiBaseUrl, defaultCloudAuthClient } from '@/features/cloud/authClient';
 import { useCloudAuthCapabilitiesState } from '@/features/cloud/cloudAuthCapabilities';
 import { contactProfileVersionFromCapabilities, fetchContactProfile } from '@/features/cloud/contactProfileClient';
+import { contactPermissionsVersionFromCapabilities } from '@/features/cloud/contactPermissionsClient';
+import { cloudContactPermissionsHost } from '@/features/cloud/contactPermissionsHost';
 import { useCloudContacts } from '@/features/cloud/useCloudContacts';
 import type { CloudPresenceStore } from '@/features/cloud/presence';
 import type { CloudSupportTicketInput } from '@/features/cloud/supportClient';
@@ -97,6 +100,12 @@ export function useChatSenderProfiles({
         })
       : undefined
   ), [authClient, capabilities]);
+  // The popover's Permissions section, also for people who are not contacts.
+  const permissionsHost = useMemo(() => (
+    authClient && contactPermissionsVersionFromCapabilities(capabilities) !== null
+      ? cloudContactPermissionsHost((path, init, fallback) => authClient.request(path, init, fallback))
+      : undefined
+  ), [authClient, capabilities]);
   const [storedState, setStoredState] = useState<SenderProfileState>({
     pageConversationId: activeConversation.id,
     target: null,
@@ -116,7 +125,8 @@ export function useChatSenderProfiles({
     participant,
     anchorRect,
   ) => {
-    if (participant.kind !== 'human' || participant.role === 'self') return;
+    // A deleted account has no profile to open.
+    if (participant.kind !== 'human' || participant.role === 'self' || isDeletedAccountConversation(conversation)) return;
     setStoredState({
       pageConversationId: activeConversation.id,
       target: { participant, conversation, anchorRect },
@@ -210,6 +220,7 @@ export function useChatSenderProfiles({
     openCompanion,
     openCommonGroup: onSelectSession ? openCommonGroup : undefined,
     loadProfile,
+    permissionsHost,
     close,
   };
 }

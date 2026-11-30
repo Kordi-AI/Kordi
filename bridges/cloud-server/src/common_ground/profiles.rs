@@ -175,15 +175,21 @@ where
 }
 
 /// The work profile if there is one, else the first by position.
-pub(super) async fn default_profile(
-    pool: &PgPool,
+pub(super) async fn default_profile<'e, E>(
+    executor: E,
     account: &str,
-) -> sqlx_core::Result<Option<Profile>> {
+) -> sqlx_core::Result<Option<Profile>>
+where
+    E: sqlx_core::executor::Executor<'e, Database = Postgres>,
+{
     let sql = format!(
         "SELECT {COLUMNS} FROM cloud_common_ground_profiles WHERE account_id = $1
          ORDER BY kind = 'work' DESC, position LIMIT 1"
     );
-    let row: Option<ProfileRow> = query_as(&sql).bind(account).fetch_optional(pool).await?;
+    let row: Option<ProfileRow> = query_as(&sql)
+        .bind(account)
+        .fetch_optional(executor)
+        .await?;
     Ok(row.map(from_row))
 }
 
@@ -329,9 +335,9 @@ pub(super) async fn insert(
     Ok(Ok(profile))
 }
 
-/// The response to send instead when `profile` has no shared card.
-pub(super) async fn require_shared_card(pool: &PgPool, profile: &Profile) -> Option<Response> {
-    match card::load(pool, &profile.profile_id).await {
+/// The response to send instead when `profile_id` has no shared card.
+pub(super) async fn require_shared_card(pool: &PgPool, profile_id: &str) -> Option<Response> {
+    match card::load(pool, profile_id).await {
         Ok(Some(row)) if row.has_card() && row.sharing => None,
         Ok(Some(row)) if row.has_card() => Some(super::sharing_off()),
         Ok(_) => Some(card::no_card()),

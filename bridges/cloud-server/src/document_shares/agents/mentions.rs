@@ -187,7 +187,8 @@ async fn default_agent(
 
 /// The agents a signed-in commenter may ask: their own default and named
 /// agents, and the named agents other active members of `session_id` share
-/// with the conversations they take part in.
+/// with the conversations they take part in, unless that member stopped the
+/// commenter from using their agents.
 pub(crate) async fn candidates_for_account(
     pool: &PgPool,
     account_id: &str,
@@ -195,7 +196,7 @@ pub(crate) async fn candidates_for_account(
 ) -> Result<Vec<AgentCandidate>, sqlx_core::Error> {
     let mut candidates: Vec<AgentCandidate> =
         default_agent(pool, account_id).await?.into_iter().collect();
-    let rows: Vec<(String, String, Option<String>, String)> = query_as(
+    let rows: Vec<(String, String, Option<String>, String)> = query_as(&format!(
         "SELECT definition.agent_id, definition.owner_account_id, owner.display_name, \
                 definition.name \
          FROM cloud_agent_definitions definition \
@@ -209,17 +210,21 @@ pub(crate) async fn candidates_for_account(
                   WHERE COALESCE(conversation.legacy_session_id, \
                                  conversation.conversation_id::text) = $2 \
                     AND member.account_id = definition.owner_account_id \
-                    AND member.membership_state = 'active'))) \
+                    AND member.membership_state = 'active') \
+                 AND NOT cloud_accounts_blocked_either_way($1, definition.owner_account_id))) \
+           AND {allowed} \
          ORDER BY definition.agent_id",
-    )
+        allowed =
+            crate::contact_permissions::agent_allowed_sql("definition.owner_account_id", "$1"),
+    ))
     .bind(account_id)
     .bind(session_id)
     .fetch_all(pool)
     .await?;
-    let pip = crate::pip::service_account_id();
+    let system_agent = crate::system_agent::service_account_id();
     candidates.extend(
         rows.into_iter()
-            .filter(|(_, owner, _, _)| pip != Some(owner.as_str()))
+            .filter(|(_, owner, _, _)| system_agent != Some(owner.as_str()))
             .map(|(agent_id, owner, owner_name, name)| AgentCandidate {
                 agent_id,
                 own: owner == account_id,
@@ -232,11 +237,17 @@ pub(crate) async fn candidates_for_account(
     Ok(candidates)
 }
 
-/// A public reader only reaches the document owner's default agent.
+/// A public reader only reaches the document owner's default agent, and
+/// not when its Access is "Only me".
 pub(crate) async fn candidates_for_reader(
     pool: &PgPool,
     owner_account_id: &str,
 ) -> Result<Vec<AgentCandidate>, sqlx_core::Error> {
+    if crate::agent_access::default_access(pool, owner_account_id).await?
+        == crate::agent_access::ACCESS_PRIVATE
+    {
+        return Ok(Vec::new());
+    }
     Ok(default_agent(pool, owner_account_id)
         .await?
         .into_iter()

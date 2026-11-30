@@ -1,9 +1,12 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { requireAiConsent } from '@/features/aiConsent/aiConsentStore';
 import { composerAgentRequestStop, sidePaneTurnStop } from '@/features/chat/agentRequestStop';
 import { useCompanionReadPresentation } from '@/pages/useCompanionReadPresentation';
 import { useCompanionHistorySession } from '@/pages/useCompanionHistorySession';
 import { importLivePhotos } from '@/features/chat/importLivePhotos';
 import { useEffect, useRef, useState } from 'react';
-import { GripVertical, RefreshCw } from 'lucide-react';
+import { ErrorLine, withoutTryAgain } from '@/components/ui/errors';
+import { GripVertical } from 'lucide-react';
 
 import { localOwnedAgentSenderLabel } from '@/app/viewModels/helpers';
 import {
@@ -154,7 +157,7 @@ export function ChatCompanionWorkspace({
   };
   const saveAttachments = async (files: File[]) => {
     if (conversation?.agentSubsessionId) { setAttachmentError('This session supports text messages.'); return []; }
-    if (!shell.isNativeShell || files.length === 0) return [];
+    if ((!shell.isNativeShell && !isBrowserAppRuntime()) || files.length === 0) return [];
     try {
       setAttachmentError(null);
       const saved = await Promise.all(
@@ -347,19 +350,10 @@ export function ChatCompanionWorkspace({
           onCancelQueuedMessage: transcript.onCancelQueuedMessage,
           emptyState: (
             session.transcript.loadError ? (
-              <div
-                className="flex h-full min-h-[12rem] flex-col items-center justify-center gap-2 px-4 text-center text-[12px] text-[color:var(--utility-muted-text)]"
-                role="alert"
-              >
-                <span>{session.transcript.loadError}</span>
-                <button
-                  type="button"
-                  className="app-button-quiet inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium"
-                  onClick={session.transcript.retry}
-                >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                  Try again
-                </button>
+              <div className="flex h-full min-h-[12rem] items-center justify-center px-4">
+                <ErrorLine align="center" action={{ label: 'Try again', onClick: session.transcript.retry }}>
+                  {withoutTryAgain(session.transcript.loadError)}
+                </ErrorLine>
               </div>
             ) : (
               <div className="flex h-full min-h-[12rem] items-center justify-center px-4 text-center text-[12px] text-slate-500">
@@ -402,7 +396,6 @@ export function ChatCompanionWorkspace({
             loadError: localRuntime.loadError,
             retry: localRuntime.retry,
             runtimeContextStatus: conversation.contextWindowStatus ?? null,
-            runtimeCacheText: conversation.cacheMonitorText ?? null,
           }}
           collaborationRouting={{
             enabled: presentation.isCollaborationAgent,
@@ -430,6 +423,8 @@ export function ChatCompanionWorkspace({
             onStopCollaborationAgentRequest: runtime.onStopCollaborationAgentRequest,
           })}
           onSend={(targetConversation, mentions) => {
+            // The companion pane is always an agent session.
+            if (!requireAiConsent()) return;
             if (!session.actions.sendDraft(targetConversation, companionAttachments, mentions)) return;
             updateCompanionAttachments(() => []);
             setAttachmentError(null);

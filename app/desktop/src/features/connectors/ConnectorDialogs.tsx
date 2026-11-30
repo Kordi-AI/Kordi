@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui/button';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import {
   AppDialog,
   AppDialogActions,
@@ -34,7 +35,12 @@ const auditDateFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medi
 const dialogText = 'text-[color:var(--app-transient-text)]';
 const dialogMuted = 'text-[color:var(--app-transient-muted-text)]';
 const dialogSubtle = 'text-[color:var(--app-transient-subtle-text)]';
-const dialogDanger = 'text-[color:var(--app-transient-danger-text)]';
+const dialogFailure = 'text-[color:var(--app-error-text)]';
+
+/** Provider pages can take minutes (an unverified-app screen, for example). */
+function serviceWaitingLine(providerName: string): string {
+  return `Waiting for ${providerName}… Finish in your browser. It can take a few minutes.`;
+}
 
 function auditTimeLabel(value: string): string {
   const date = new Date(value);
@@ -86,6 +92,8 @@ export function ConnectorDialogs({
           titleId={`${idPrefix}-connect-title`}
           descriptionId={`${idPrefix}-connect-description`}
           onDismiss={closeDialog}
+          // A pending sign-in survives Escape and backdrop clicks; only Cancel stops it.
+          dismissDisabled={dialogBusy}
           busy={dialogBusy}
           className="max-w-md rounded-[20px]"
           backdropClassName="!z-[100000]"
@@ -96,7 +104,9 @@ export function ConnectorDialogs({
                 {dialog.reauth ? `Sign in to ${dialogDefinition.name} again` : `Connect ${dialogDefinition.name}`}
               </AppDialogTitle>
               <AppDialogDescription id={`${idPrefix}-connect-description`}>
-                Kordi asks {dialogDefinition.providerName} for the access your agent needs to read and act here. You can turn acting off at any time from this page.
+                {dialogDefinition.providerId === 'google_calendar'
+                  ? 'Kordi requests read-only Calendar access. Acting stays off until enabled separately. Reconnecting does not revoke Google permissions.'
+                  : `Kordi asks ${dialogDefinition.providerName} for the access your agent needs to read and act here. You can turn acting off at any time from this page.`}
               </AppDialogDescription>
             </>
           ) : (
@@ -113,7 +123,7 @@ export function ConnectorDialogs({
           <ScopeList scopes={connectScopes(dialogDefinition)} />
           {dialogBusy ? (
             <p className={cn('m-0 mt-4 text-[12px] leading-5', dialogMuted)} role="status">
-              {dialogDefinition.kind === 'service' ? `Waiting for ${dialogDefinition.providerName}…` : 'Waiting for macOS…'}
+              {dialogDefinition.kind === 'service' ? serviceWaitingLine(dialogDefinition.providerName) : 'Waiting for macOS…'}
             </p>
           ) : null}
           <AppDialogActions>
@@ -131,13 +141,15 @@ export function ConnectorDialogs({
           titleId={`${idPrefix}-grant-title`}
           descriptionId={`${idPrefix}-grant-description`}
           onDismiss={closeDialog}
+          // A pending sign-in survives Escape and backdrop clicks; only Cancel stops it.
+          dismissDisabled={dialogBusy}
           busy={dialogBusy}
           className="max-w-md rounded-[20px]"
           backdropClassName="!z-[100000]"
         >
           <AppDialogTitle id={`${idPrefix}-grant-title`}>Let your agent act in {dialogDefinition.name}</AppDialogTitle>
           <AppDialogDescription id={`${idPrefix}-grant-description`}>
-            {dialogDefinition.providerName} did not grant this when you connected. Your agent will be able to:
+            This needs additional permission from {dialogDefinition.providerName}. Your agent will be able to:
           </AppDialogDescription>
           <ScopeList scopes={dialogDefinition.actScopes} />
           <p className={cn('m-0 mt-3 text-[13px] leading-6', dialogMuted)}>
@@ -145,7 +157,7 @@ export function ConnectorDialogs({
           </p>
           {dialogBusy && dialogDefinition.kind === 'service' ? (
             <p className={cn('m-0 mt-3 text-[12px] leading-5', dialogMuted)} role="status">
-              Waiting for {dialogDefinition.providerName}…
+              {serviceWaitingLine(dialogDefinition.providerName)}
             </p>
           ) : null}
           <AppDialogActions>
@@ -169,9 +181,6 @@ export function ConnectorDialogs({
           <AppDialogDescription id={`${idPrefix}-audit-description`}>
             Every read and act call your agents made, newest first.
           </AppDialogDescription>
-          {dialog.error ? (
-            <p className={cn('m-0 mt-3 text-[12px]', dialogDanger)} role="alert">{dialog.error}</p>
-          ) : null}
           {dialog.entries === null ? (
             <p className={cn('m-0 mt-4 text-[12px]', dialogMuted)} role="status">Loading activity…</p>
           ) : dialog.entries.length === 0 ? (
@@ -188,7 +197,7 @@ export function ConnectorDialogs({
                     <Badge inDialog tone={entry.group === 'act' ? 'amber' : 'muted'}>{entry.group === 'act' ? 'Act' : 'Read'}</Badge>
                     <span className={cn(
                       'text-[11px]',
-                      entry.outcome === 'denied' || entry.outcome === 'blocked_background' || entry.outcome === 'failed' ? dialogDanger : dialogMuted,
+                      entry.outcome === 'denied' || entry.outcome === 'blocked_background' || entry.outcome === 'failed' ? dialogFailure : dialogMuted,
                     )}
                     >
                       {outcomeLabels[entry.outcome]}
@@ -199,6 +208,7 @@ export function ConnectorDialogs({
               ))}
             </ol>
           )}
+          {dialog.error ? <ErrorLine className="mt-3">{dialog.error}</ErrorLine> : null}
           <AppDialogActions>
             <Button className="rounded-full px-4" autoFocus onClick={closeDialog}>Done</Button>
           </AppDialogActions>

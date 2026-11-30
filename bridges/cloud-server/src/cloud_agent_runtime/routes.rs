@@ -27,7 +27,7 @@ use crate::cloud_agent_runtime::runs::{
 use crate::server::ServerState;
 
 pub(crate) mod service_auth;
-use service_auth::{include_service_provider_auth, service_provider_auths};
+use service_auth::{include_service_provider_auth, pool_snapshot, service_provider_auths};
 
 pub(crate) async fn notify_run_response(state: &ServerState, response_message_id: Option<&str>) {
     let Some(notifications) = state.notifications() else {
@@ -68,6 +68,10 @@ pub fn routes(state: Arc<ServerState>) -> Router {
         .merge(desktop_routes::routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            crate::organizations::requests::organization_scoped,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             cloud_session_middleware,
         ))
         .with_state(state.clone());
@@ -82,6 +86,10 @@ pub fn routes(state: Arc<ServerState>) -> Router {
             post(super::runs::subsession_lifecycle::progress_route),
         )
         .route(
+            "/v1/cloud/agent-runs/:run_id/agent-exchange",
+            post(super::runs::exchanges::runner_tool),
+        )
+        .route(
             "/v1/cloud/agent-runs/:run_id/task-operator",
             post(super::runs::subsessions::tool_route),
         )
@@ -89,6 +97,10 @@ pub fn routes(state: Arc<ServerState>) -> Router {
         .route(
             "/v1/cloud/agent-runs/:run_id/plan-card",
             post(runner_plan_card),
+        )
+        .route(
+            "/v1/cloud/agent-runs/:run_id/agent-plan-card",
+            post(crate::plan_cards::agent::runner_route),
         )
         .route(
             "/v1/cloud/agent-runs/:run_id/context",
@@ -218,7 +230,7 @@ async fn mark_runner_run_running(
         Ok(Some(run)) => return Json(RunnerRunEnvelope { run }).into_response(),
         Ok(None) => {}
         Err(error) => {
-            return run_error_response("acknowledge stop", "Could not mark run running.", error)
+            return run_error_response("acknowledge stop", "Could not mark run running.", error);
         }
     }
     match mark_run_running(state.db_pool(), &run_id, &runner_id).await {
@@ -243,13 +255,17 @@ async fn complete_runner_run(
             StatusCode::BAD_REQUEST,
         );
     };
+    let response =
+        crate::system_agent::draft::prepare(&state, &run_id, &runner_id, &input.response_text)
+            .await;
+    let pools = pool_snapshot(&state);
     match super::runs::completion::complete_run_with_service_auth(
         state.db_pool(),
         &run_id,
         &runner_id,
-        &input.response_text,
+        &response,
         input.omp_state.as_ref(),
-        &service_auth::service_provider_auths(&state),
+        &service_provider_auths(&state, pools.as_deref()),
     )
     .await
     {
@@ -314,7 +330,8 @@ async fn fetch_runner_provider_auth(
         );
     };
     let cipher = EnvProviderAuthCipher::from_env().ok();
-    let service_auths = service_provider_auths(&state);
+    let pools = pool_snapshot(&state);
+    let service_auths = service_provider_auths(&state, pools.as_deref());
 
     match provider_auth_for_run(
         state.db_pool(),

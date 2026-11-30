@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
-import { getBundledModel, getBundledModels, getBundledProviders, type GeneratedProvider } from '@oh-my-pi/pi-catalog';
+import { getBundledProviders } from '@oh-my-pi/pi-catalog';
 import { authPolicyFor } from '@oh-my-pi/pi-catalog/compat/auth';
 import { providerEntry } from '@oh-my-pi/pi-catalog/compat/providers';
 import { getProviderDefinition, streamSimple, type Model } from '@oh-my-pi/pi-ai';
@@ -17,6 +17,7 @@ import { hostedCredential } from './hosted-credential';
 import { catalogAuthKind, LOGIN_ONLY_PROVIDER_IDS, providerLoginPolicy, type ProviderLoginPolicy } from './login-policy';
 import { handleLoginRoute, LoginSessionManager, ompLoginRegistry } from './login-sessions';
 import { installWorkerFetchGuard } from './outbound-guard';
+import { providerModel, providerModels } from './provider-models';
 import { providerDefaultEndpoint } from './provider-endpoint';
 import type { HostedRoute, ProviderMaterial } from './worker';
 
@@ -48,13 +49,13 @@ export function providerCatalogRow(id: string) {
       kind: catalogAuthKind(login),
       name: policy?.name ?? id,
       acceptsApiKey: login.acceptsApiKeyMethod,
-      instructions: rule?.kind === 'api-key' ? rule.instructions ?? null : null,
+      instructions: login.kind === 'api-key' ? login.instructions : null,
       authUrl: rule?.kind === 'api-key' ? rule.authUrl ?? null : null,
       placeholder: rule?.kind === 'api-key' ? rule.placeholder ?? null : null,
       envVars: entry?.envVars ?? [],
     },
     login,
-    models: getBundledModels(id as GeneratedProvider)
+    models: providerModels(id)
       .filter((model) => !model.kind || model.kind === 'text')
       .map((model) => model.id),
   };
@@ -125,7 +126,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
     : undefined;
   const model = endpoint
     ? customModel(modelID, endpoint)
-    : getBundledModel(ompProvider as GeneratedProvider, modelID);
+    : providerModel(ompProvider, modelID);
   if (!model) throw new Error('unsupported_model');
   // The custom route re-resolves before every attempt and refuses redirects.
   const guardedFetch = endpoint

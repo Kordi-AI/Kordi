@@ -20,13 +20,18 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use kordi_cloud_server::auth::password::PasswordHasherConfig;
-use kordi_cloud_server::auth::rate_limit::{CloudRateLimitConfig, CloudRateLimiter};
+use kordi_cloud_server::auth::rate_limit::{
+    BudgetOverrides, CloudRateLimitConfig, CloudRateLimiter,
+};
 use kordi_cloud_server::auth::routes::routes_with_config;
 use kordi_cloud_server::events::EventBus;
 use kordi_cloud_server::pg::init_pool;
 use kordi_cloud_server::server::ServerState;
 use serde_json::json;
 use tower::util::ServiceExt;
+
+/// Sign-up requires mixed case and a number, so every fixture account uses this.
+const TEST_PASSWORD: &str = "Correct-horse-7";
 
 async fn try_pool() -> Option<sqlx_postgres::PgPool> {
     let url = std::env::var("DATABASE_URL").ok()?;
@@ -37,14 +42,17 @@ async fn try_pool() -> Option<sqlx_postgres::PgPool> {
 
 fn fast_router(state: Arc<ServerState>) -> axum::Router {
     let limiter = CloudRateLimiter::memory(CloudRateLimitConfig {
-        per_ip_limit: 10_000,
-        per_ip_window: Duration::from_secs(60),
         per_email_failure_limit: 5,
         per_email_lockout: Duration::from_secs(900),
         per_email_global_failure_limit: 50,
-    });
-    routes_with_config(state.clone(), PasswordHasherConfig::for_tests(), limiter)
-        .merge(kordi_cloud_server::avatars::routes(state))
+    })
+    .with_budget_overrides(BudgetOverrides::unauthenticated(
+        10_000,
+        Duration::from_secs(60),
+    ));
+    routes_with_config(state.clone(), PasswordHasherConfig::for_tests(), limiter).merge(
+        kordi_cloud_server::avatars::routes(state, &Arc::new(CloudRateLimiter::default())),
+    )
 }
 
 fn unique_email(prefix: &str) -> String {
@@ -100,7 +108,7 @@ async fn signup_account(router: &axum::Router, prefix: &str) -> (String, String)
         .clone()
         .oneshot(post(
             "/v1/cloud/auth/signup",
-            signup_body(&unique_email(prefix), "correct horse").await,
+            signup_body(&unique_email(prefix), TEST_PASSWORD).await,
         ))
         .await
         .unwrap();
@@ -211,10 +219,14 @@ mod device_review;
 mod devices;
 #[path = "cloud_auth_e2e/expressive_media.rs"]
 mod expressive_media;
+#[path = "cloud_auth_e2e/group_invitation_links.rs"]
+mod group_invitation_links;
 #[path = "cloud_auth_e2e/group_invitations.rs"]
 mod group_invitations;
 #[path = "cloud_auth_e2e/legacy_signup.rs"]
 mod legacy_signup;
+#[path = "cloud_auth_e2e/profile_field_modes.rs"]
+mod profile_field_modes;
 #[path = "cloud_auth_e2e/public_identity.rs"]
 mod public_identity;
 #[path = "cloud_auth_e2e/realtime_sign_out.rs"]

@@ -1,11 +1,14 @@
-import type { UpsertCanonicalIdentityRequest } from '@/kordi-app/types';
+import type { CanonicalIdentity, UpsertCanonicalIdentityRequest } from '@/kordi-app/types';
+import { isValidAvatarSeed } from '@/lib/identityLabels';
 
 import { cloudAvatarImageUrl, cloudAvatarSeedForAccount } from './avatar';
 import type { CloudAccount, CloudPublicProfile } from './authClient';
+import { cloudAgentAvatarSeed } from './cloudAgentAvatar';
 import { cloudAgentId } from './cloudAgentIdentity';
 import { CLOUD_HOST_SENTINEL } from './cloudContactMapping';
 import type { CloudGroupParticipant } from './cloudGroupMessages';
 import { normalizeKordiId } from './kordiId';
+import { KORDI_DELETED_ACCOUNT_ID } from '@/features/systemAgent/systemAgentIdentity';
 
 export function cloudGroupIdentityRequest(
   participant: CloudGroupParticipant,
@@ -14,6 +17,8 @@ export function cloudGroupIdentityRequest(
 ): UpsertCanonicalIdentityRequest {
   const isSelf = participant.accountId === account.accountId;
   const id = `human:${participant.accountId}`;
+  // The stand-in keeps its own seed and no picture, so it is always drawn as the neutral placeholder.
+  const standIn = participant.accountId === KORDI_DELETED_ACCOUNT_ID;
   return {
     id,
     kind: 'human',
@@ -23,8 +28,8 @@ export function cloudGroupIdentityRequest(
     sourceIdentityId: isSelf ? null : participant.accountId,
     humanId: participant.accountId,
     agentId: null,
-    avatarKey: cloudAvatarSeedForAccount(participant.accountId, participant.avatarUrl),
-    profileImageUrl: cloudAvatarImageUrl(participant.avatarUrl),
+    avatarKey: standIn ? KORDI_DELETED_ACCOUNT_ID : cloudAvatarSeedForAccount(participant.accountId, participant.avatarUrl),
+    profileImageUrl: standIn ? null : cloudAvatarImageUrl(participant.avatarUrl),
     metadata: {
       accountId: participant.accountId,
       kordiId: normalizeKordiId(participant.kordiId),
@@ -32,7 +37,11 @@ export function cloudGroupIdentityRequest(
       defaultAgentId: participant.agentId ?? `cloud-agent:${participant.accountId}`,
       defaultAgentDisplayName: participant.agentDisplayName ?? 'Kordi',
       defaultAgentAvatarUrl: participant.agentAvatarUrl ?? null,
-      defaultAgentAvatarSeed: participant.agentAvatarSeed ?? participant.agentId ?? `cloud-agent:${participant.accountId}`,
+      defaultAgentAvatarSeed: cloudAgentAvatarSeed({
+        agentId: participant.agentId,
+        ownerAccountId: participant.accountId,
+        profileSeed: participant.agentAvatarSeed,
+      }),
     },
   };
 }
@@ -40,6 +49,44 @@ export function cloudGroupIdentityRequest(
 export type CloudGroupAgentAvatar = Pick<CloudGroupParticipant, 'accountId' | 'agentId' | 'agentAvatarUrl'>;
 
 const MAX_AGENT_AVATAR_URL_LENGTH = 256 * 1024;
+
+function boundedAgentAvatarUrl(value: string | null | undefined) {
+  const url = value?.trim();
+  return url && url.length <= MAX_AGENT_AVATAR_URL_LENGTH ? url : null;
+}
+
+/**
+ * The member with their default agent's avatar restored: from the public profile when it
+ * has a default agent, otherwise from what the member's stored identity already holds, so
+ * a group message that carries no agent avatar never erases it.
+ */
+export function cloudGroupParticipantWithAgentAvatar(
+  participant: CloudGroupParticipant,
+  profile?: Pick<CloudPublicProfile, 'accountId' | 'defaultAgent'> | null,
+  stored?: CanonicalIdentity | null,
+): CloudGroupParticipant {
+  const agent = profile?.accountId === participant.accountId ? profile.defaultAgent : null;
+  if (agent) {
+    const seed = agent.avatar.seed?.trim();
+    return {
+      ...participant,
+      agentAvatarUrl: boundedAgentAvatarUrl(agent.avatarUrl),
+      agentAvatarSeed: seed && isValidAvatarSeed(seed) ? seed : participant.agentAvatarSeed,
+    };
+  }
+  const metadata = stored?.id === `human:${participant.accountId}` && stored.metadata
+    && typeof stored.metadata === 'object' && !Array.isArray(stored.metadata)
+    ? stored.metadata as Record<string, unknown>
+    : null;
+  if (!metadata) return participant;
+  const storedUrl = typeof metadata.defaultAgentAvatarUrl === 'string' ? boundedAgentAvatarUrl(metadata.defaultAgentAvatarUrl) : null;
+  const storedSeed = typeof metadata.defaultAgentAvatarSeed === 'string' ? metadata.defaultAgentAvatarSeed.trim() : '';
+  return {
+    ...participant,
+    agentAvatarUrl: storedUrl ?? participant.agentAvatarUrl,
+    agentAvatarSeed: isValidAvatarSeed(storedSeed) ? storedSeed : participant.agentAvatarSeed,
+  };
+}
 
 /**
  * Each member's default agent picture. The participant snapshot carries no agent fields, so

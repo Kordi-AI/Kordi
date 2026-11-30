@@ -249,7 +249,7 @@ struct ProviderLoginViewState: Equatable {
             }
             next.signInURL = target
             next.userCode = userCode(in: auth.instructions) ?? next.userCode
-            next.authInstructions = auth.instructions?.nonEmpty ?? next.authInstructions
+            next.authInstructions = auth.instructions?.providerLoginInstructions.nonEmpty ?? next.authInstructions
         }
         guard let step = session.step else {
             if next.phase != .signIn { next.phase = .working }
@@ -271,8 +271,8 @@ struct ProviderLoginViewState: Equatable {
             next.phase = .signIn
             next.inputKind = nil
             next.signInURL = target
-            next.instructions = instructions?.nonEmpty
-            next.authInstructions = instructions?.nonEmpty ?? next.authInstructions
+            next.instructions = instructions?.providerLoginInstructions.nonEmpty
+            next.authInstructions = instructions?.providerLoginInstructions.nonEmpty ?? next.authInstructions
             next.userCode = userCode(in: instructions) ?? next.userCode
             next.status = nil
         case .prompt(let message, let placeholder, let secret, let allowEmpty):
@@ -286,7 +286,7 @@ struct ProviderLoginViewState: Equatable {
         case .pasteCode(let instructions):
             next.phase = .input
             next.inputKind = .pasteCode
-            next.instructions = instructions?.nonEmpty ?? state.instructions
+            next.instructions = instructions?.providerLoginInstructions.nonEmpty ?? state.instructions
             next.message = nil
             next.placeholder = nil
             next.isSecret = false
@@ -299,7 +299,7 @@ struct ProviderLoginViewState: Equatable {
         case .apiKey(let instructions, let placeholder, let authURL):
             next.phase = .input
             next.inputKind = .apiKey
-            next.instructions = instructions?.nonEmpty
+            next.instructions = instructions?.providerLoginInstructions.nonEmpty
             next.message = nil
             next.placeholder = placeholder?.nonEmpty
             next.keyURL = httpsURL(authURL)

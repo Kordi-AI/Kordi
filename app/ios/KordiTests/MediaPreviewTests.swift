@@ -5,6 +5,16 @@ import XCTest
 @testable import Kordi
 
 final class MediaPreviewTests: XCTestCase {
+    func testReceivedQuickTimeVideosPlayInTheChatViewerWhileUploadsStayMP4() {
+        XCTAssertTrue(VideoAttachmentPolicy.isPlayable(name: "clip.mov", mimeType: "video/quicktime"))
+        XCTAssertTrue(VideoAttachmentPolicy.isPlayable(name: "clip.mov", mimeType: nil))
+        XCTAssertTrue(VideoAttachmentPolicy.isPlayable(name: "clip.m4v", mimeType: "application/octet-stream"))
+        XCTAssertTrue(VideoAttachmentPolicy.isPlayable(name: "clip.mp4", mimeType: "video/mp4"))
+        XCTAssertFalse(VideoAttachmentPolicy.isPlayable(name: "notes.pdf", mimeType: "application/pdf"))
+        XCTAssertFalse(VideoAttachmentPolicy.isPlayable(name: "clip.mov", mimeType: "application/zip"))
+        XCTAssertFalse(VideoAttachmentPolicy.isMP4(name: "clip.mov", mimeType: "video/quicktime"))
+    }
+
     func testGalleryIncludesOnlyImagesInMessageOrder() {
         let firstImage = attachment(id: "image-1", kind: .image)
         let file = attachment(id: "file-1", kind: .file)
@@ -253,6 +263,26 @@ final class MediaPreviewTests: XCTestCase {
         XCTAssertFalse(MessageAttachmentPresentation.usesBorderlessVideoSurface(for: captionedMessage))
     }
 
+    func testReceivedQuickTimeMessageUsesVideoSurfaceWithAndWithoutCaption() {
+        let video = ChatAttachment(
+            attachmentId: "received-video",
+            name: "clip.MOV",
+            kind: .file,
+            mimeType: "video/quicktime",
+            sizeBytes: 1024,
+            previewURL: nil
+        )
+        var received = message(id: "received", author: .person, attachments: [video])
+
+        XCTAssertTrue(received.attachments[0].isPlayableVideo)
+        XCTAssertTrue(MessageAttachmentPresentation.usesBorderlessVideoSurface(for: received))
+        XCTAssertFalse(MessageMediaStatusPresentation.showsOverlay(for: received))
+
+        received.text = "A received clip"
+        XCTAssertTrue(received.attachments[0].isPlayableVideo)
+        XCTAssertFalse(MessageAttachmentPresentation.usesBorderlessVideoSurface(for: received))
+    }
+
     func testVideoMessageLayoutPreservesSourceAspectRatio() {
         XCTAssertEqual(
             VideoAttachmentLayout.aspectRatio(widthPixels: 1_080, heightPixels: 1_920),
@@ -368,7 +398,7 @@ final class MediaPreviewTests: XCTestCase {
             authorName: "Alice",
             text: "",
             createdAt: Date(),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             attachments: [sticker],
@@ -393,7 +423,7 @@ final class MediaPreviewTests: XCTestCase {
             authorName: "Alice",
             text: "",
             createdAt: Date(),
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             attachments: [legacySticker],
@@ -522,7 +552,6 @@ final class MediaPreviewTests: XCTestCase {
             for state in [
                 MessageDeliveryState.sending,
                 .sent,
-                .delivered,
                 .read,
                 .cancelled,
             ] {

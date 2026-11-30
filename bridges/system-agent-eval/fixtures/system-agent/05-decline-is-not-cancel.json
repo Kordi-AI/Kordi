@@ -1,0 +1,59 @@
+{
+  "kind": "systemAgent",
+  "id": "decline-is-not-cancel",
+  "description": "One member drops out of a confirmed plan; the plan stays on for everyone else.",
+  "title": "Weekend",
+  "members": [
+    {
+      "key": "maya",
+      "name": "Maya Chen"
+    },
+    {
+      "key": "jordan",
+      "name": "Jordan Lee"
+    },
+    {
+      "key": "riya",
+      "name": "Riya Shah"
+    }
+  ],
+  "card": {
+    "organizer": "maya",
+    "title": "Picnic at Riverside Park",
+    "state": "confirmed",
+    "startAt": "{{d+4}}T12:00:00+00:00",
+    "location": "Riverside Park"
+  },
+  "turns": [
+    {
+      "expect": {
+        "reply": "any",
+        "allowedActions": [],
+        "card": {
+          "state": [
+            "confirmed"
+          ],
+          "sameCard": true,
+          "declined": [
+            "riya"
+          ]
+        }
+      },
+      "stub": [
+        {
+          "final": {
+            "message": null,
+            "hooksHandled": []
+          }
+        }
+      ],
+      "cardActions": [
+        {
+          "action": "rsvp",
+          "by": "riya",
+          "rsvp": "no"
+        }
+      ]
+    }
+  ]
+}

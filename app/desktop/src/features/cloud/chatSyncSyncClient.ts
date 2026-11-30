@@ -2,8 +2,11 @@ import type { CloudSyncEvent, CloudSyncResponse } from './authClient';
 import { normalizeCloudMessageSnapshot } from './cloudMessageSnapshot';
 import { chatSyncSessionTitle, cloudMessageFromChatSync, directSessionId, conversationPeer } from './chatSyncMapping';
 import { ChatSyncState } from './chatSyncState';
+import { applyChatSyncCursorEvent, chatSyncCursorEventTouches } from './chatSyncReadReceipts';
 import { ACCOUNT_HINT_EVENT_TYPES } from './accountHintEvents';
 import { requireCloudSessionVisibility } from './cloudSessionListClient';
+import { chatSyncCursorExpired } from './cloudSyncCursorProgress';
+import { endCloudSessionIfUnauthorized } from './cloudSessionRejection';
 import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncEvent, ChatSyncMessage, ChatSyncPreferences, ChatSyncSyncResponse } from './chatSyncTypes';
 
 export class ChatSyncSyncClient {
@@ -59,7 +62,7 @@ export class ChatSyncSyncClient {
         'Could not sync reliable chat changes.',
       );
     } catch (error) {
-      if (this.state.errorStatus(error) === 409) {
+      if (chatSyncCursorExpired(error, this.state.errorStatus(error))) {
         return this.syncCloudEvents(token, '0', limit);
       }
       throw error;
@@ -145,8 +148,10 @@ export class ChatSyncSyncClient {
     conversationId: string,
     beforeSequence?: number,
     limit = 200,
+    options?: { signal?: AbortSignal; aroundMessageId?: string },
   ): Promise<{
     messages: ChatSyncMessage[];
+    anchorMessageId?: string;
     nextBeforeSequence: number | null;
     hasMore: boolean;
   }> {
@@ -159,14 +164,17 @@ export class ChatSyncSyncClient {
       }
       params.set('before_sequence', String(beforeSequence));
     }
+    if (options?.aroundMessageId) params.set('around_message_id', options.aroundMessageId);
     const response = await this.state.send<{
       messages: ChatSyncMessage[];
+      anchor_message_id?: string;
       next_before_sequence: number | null;
       has_more: boolean;
     }>(
       `/v2/chat/conversations/${encodeURIComponent(conversationId)}/messages?${params.toString()}`,
       {
         method: 'GET',
+        signal: options?.signal,
         headers: { authorization: `Bearer ${token}` },
       },
       'Could not backfill reliable message history.',
@@ -174,6 +182,7 @@ export class ChatSyncSyncClient {
     const messages = this.state.retainMessages(response.messages, accountId);
     return {
       messages,
+      ...(response.anchor_message_id ? { anchorMessageId: response.anchor_message_id } : {}),
       nextBeforeSequence: response.next_before_sequence,
       hasMore: response.has_more,
     };
@@ -199,11 +208,12 @@ export class ChatSyncSyncClient {
     device_id: string;
     expires_at: string;
   }> {
-    return this.state.send(
+    // A refused ticket ends the session now rather than at the next profile check.
+    return this.state.send<{ ticket: string; device_id: string; expires_at: string }>(
       '/v2/chat/realtime/ticket',
       { method: 'POST', headers: { authorization: `Bearer ${token}` } },
       'Could not open reliable realtime delivery.',
-    );
+    ).catch((error: unknown) => { endCloudSessionIfUnauthorized(token, error); throw error; });
   }
 
   private chatBootstrapEvents(bootstrap: ChatSyncBootstrapResponse): CloudSyncEvent[] {
@@ -434,47 +444,13 @@ export class ChatSyncSyncClient {
       }
     }
     if ((event.type === 'delivery_cursor.updated' || event.type === 'read_cursor.updated') && conversation) {
-      const cursor = event.payload.cursor;
-      if (cursor && typeof cursor === 'object' && !Array.isArray(cursor)) {
-        const value = cursor as {
-          account_id?: string;
-          last_delivered_sequence?: number;
-          last_read_sequence?: number;
-        };
-        const previousMember = conversation.members.find(
-          (member) => member.account_id === value.account_id,
-        );
-        if (!previousMember) return [];
-        const lastDeliveredSequence = Math.max(
-          previousMember.last_delivered_sequence,
-          value.last_delivered_sequence ?? previousMember.last_delivered_sequence,
-        );
-        const lastReadSequence = Math.max(
-          previousMember.last_read_sequence,
-          value.last_read_sequence ?? previousMember.last_read_sequence,
-        );
-        const updated = {
-          ...conversation,
-          members: conversation.members.map((member) => member.account_id === value.account_id
-            ? {
-              ...member,
-              last_delivered_sequence: lastDeliveredSequence,
-              last_read_sequence: lastReadSequence,
-            }
-            : member),
-        };
+      // The reader's cursor and, for the author, the raised read watermark.
+      const applied = applyChatSyncCursorEvent(conversation, event.payload);
+      if (applied) {
+        const updated = applied.conversation;
         this.state.rememberConversation(updated);
         return [...this.state.messageById.values()]
-          .filter((message) => message.conversation_id === updated.id && (
-            (
-              message.conversation_sequence > previousMember.last_delivered_sequence
-              && message.conversation_sequence <= lastDeliveredSequence
-            )
-            || (
-              message.conversation_sequence > previousMember.last_read_sequence
-              && message.conversation_sequence <= lastReadSequence
-            )
-          ))
+          .filter((message) => chatSyncCursorEventTouches(applied, message))
           .map((message) => ({
             ...base,
             eventId: `${event.event_id}:${message.id}`,

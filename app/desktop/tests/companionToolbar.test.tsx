@@ -68,6 +68,8 @@ test('panel switching and hiding retain the agent session, draft, and mounted in
     assert.equal(document.querySelector('[aria-label="Calendar"]')?.getAttribute('aria-pressed'), 'true');
     await click('Digest');
     await click('Digest');
+    assert.equal(layout.isVisible, true, 'Repeated tool clicks select its existing tab');
+    await click('Fold pane');
     assert.equal(layout.isVisible, false);
     assert.equal(document.querySelector('[aria-label="Digest"]')?.getAttribute('aria-pressed'), 'false');
     await click('Chat');
@@ -75,15 +77,15 @@ test('panel switching and hiding retain the agent session, draft, and mounted in
     assert.equal(input?.value, 'Unsent attachment note');
     assert.equal(chat.draftText, 'Keep this draft');
     assert.equal(document.querySelector('.app-companion-more'), null);
-    assert.equal(document.querySelectorAll('.app-companion-toolbar button').length, 3);
+    assert.equal(document.querySelectorAll('.app-companion-toolbar button').length, 4);
     // The second click of a double click must not reopen the panel.
     for (const detail of [1, 2]) {
-      await act(() => document.querySelector('[aria-label="Chat"]')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail })));
+      await act(() => document.querySelector('.app-companion-toolbar button:last-child')!.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, detail })));
     }
     assert.equal(layout.isVisible, false);
     await click('Calendar');
     assert.equal(layout.isVisible, true);
-    await click('Calendar');
+    await click('Fold pane');
     assert.equal(layout.isVisible, false);
     await click('Chat');
     assert.equal(chat.draftText, 'Keep this draft');
@@ -183,7 +185,7 @@ test('digest uses available snapshot and excludes dismissed entries', async () =
 });
 
 
-test('native titlebar keeps rename and panel actions working and clears them when leaving chat', async () => {
+for (const browser of [false, true]) test(`${browser ? 'browser' : 'native'} titlebar keeps rename and panel actions working and clears them when leaving chat`, async () => {
   const { root, dom, cleanup } = installDom();
   let renameRequests = 0;
   let selected: CompanionView = 'chat';
@@ -192,7 +194,7 @@ test('native titlebar keeps rename and panel actions working and clears them whe
     const [title, setTitle] = useState<HTMLDivElement | null>(null);
     const [actions, setActions] = useState<HTMLDivElement | null>(null);
     return <NativeChatTitlebarContext value={{ title, actions }}>
-      <NativeTitlebar titleHostRef={setTitle} actionsHostRef={setActions} windowTitle="Kordi"
+      <NativeTitlebar browser={browser} titleHostRef={setTitle} actionsHostRef={setActions} windowTitle="Kordi"
         leftWorkspaceWidth={296} collapseChatSessions={false} isDetailPanelCollapsed />
       <main>{inChat ? <MainChatHeader conversation={human}
         layout={{ showSessionToggle: false, sessionsCollapsed: false, onToggleSessions: noop, showDestinations: false, destination: 'messages', onSelectDestination: noop }}
@@ -204,6 +206,7 @@ test('native titlebar keeps rename and panel actions working and clears them whe
   try {
     await act(() => root.render(<Harness inChat />));
     const titlebar = document.querySelector('.app-native-titlebar')!;
+    assert.equal(titlebar.hasAttribute('data-tauri-drag-region'), !browser);
     const rename = titlebar.querySelector<HTMLButtonElement>('[data-chat-session-title-rename]')!;
     assert.equal(rename.textContent, human.name);
     await act(() => rename.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true })));

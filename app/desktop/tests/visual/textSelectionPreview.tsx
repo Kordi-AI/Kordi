@@ -7,7 +7,7 @@ import type { Message } from '../../src/kordi-app/types';
 
 const messages: Message[] = [
   {
-    id: 'selection-review-introduction', role: 'person', sender: 'System', senderType: 'human',
+    id: 'selection-review-introduction', role: 'person', sender: 'Facilitator', senderType: 'human',
     time: '14:51', showSenderMeta: true,
     text: 'Welcome to the sample workshop. Try selecting just a few words, then drag across a line break.\n\n@Alex: exploring how teams organize research notes, compare early ideas, and build useful prototypes; can help with interview planning, qualitative analysis, and keeping project documentation clear.\n@Sam: building a shared project timeline and testing a new search interface; can help with interaction design, prototype feedback, and CSS layouts.\n@Taylor: studying conversation history and participant setup; can help with evaluation, data modeling, and writing clear summaries.',
     mentions: [{ label: 'Alex', targetKind: 'person' }, { label: 'Sam', targetKind: 'person' }, { label: 'Taylor', targetKind: 'person' }],
@@ -15,6 +15,21 @@ const messages: Message[] = [
   {
     id: 'selection-review-reply', role: 'user', sender: 'You', senderType: 'human', time: '14:52',
     text: 'I can select part of this sentence, including a range that wraps onto another line. The highlighted characters should match exactly what I copy.',
+  },
+  {
+    // A reply streamed as ordered segments, the way a running agent delivers one.
+    id: 'selection-review-turn', role: 'owned-agent', sender: 'Assistant', time: '14:52', text: '',
+    turn: {
+      id: 'selection-review-turn', sessionId: 'text-selection-review', prompt: '', status: 'complete', message: '',
+      assistantText: 'This reply arrived in ordered segments. Its words can be selected and copied like any other message.',
+      thinkingText: '', completed: true, succeeded: true,
+      tools: [{ id: 'selection-review-tool', name: 'read', arguments: 'notes.md', liveOutput: '', status: 'completed', isError: false }],
+      segments: [
+        { id: 'selection-review-commentary', kind: 'text', text: 'Reading the sample notes before answering.' },
+        { id: 'selection-review-tool-segment', kind: 'tool', toolId: 'selection-review-tool' },
+        { id: 'selection-review-answer', kind: 'text', text: 'This reply arrived in ordered segments. Its words can be selected and copied like any other message.' },
+      ],
+    },
   },
   {
     id: 'selection-review-markdown', role: 'agent', sender: 'Assistant', time: '14:53',

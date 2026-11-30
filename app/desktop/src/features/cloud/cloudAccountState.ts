@@ -52,6 +52,8 @@ export function cloudAccountsEqual(left: CloudAccount | null, right: CloudAccoun
     && left.about === right.about
     && left.location === right.location
     && left.timeZone === right.timeZone
+    && left.locationMode === right.locationMode
+    && left.timeZoneMode === right.timeZoneMode
     && left.website === right.website
     && left.birthday === right.birthday
     && left.avatarUrl === right.avatarUrl
@@ -61,6 +63,7 @@ export function cloudAccountsEqual(left: CloudAccount | null, right: CloudAccoun
     && left.defaultAgent?.avatarUrl === right.defaultAgent?.avatarUrl
     && cloudAvatarsEqual(left.defaultAgent?.avatar, right.defaultAgent?.avatar)
     && left.nodeId === right.nodeId
-    && left.passwordSet === right.passwordSet,
+    && left.passwordSet === right.passwordSet
+    && left.aiConsent?.status === right.aiConsent?.status,
   );
 }

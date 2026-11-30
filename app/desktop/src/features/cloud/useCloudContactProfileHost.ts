@@ -5,7 +5,9 @@ import type { ContactProfileHost } from '@/kordi-app/contacts/contactProfileHost
 import { cloudApiBaseUrl, defaultCloudAuthClient, type CloudAccount } from './authClient';
 import { useCloudAuthCapabilitiesState } from './cloudAuthCapabilities';
 import { CLOUD_HOST_SENTINEL } from './cloudContactMapping';
-import { contactProfileVersionFromCapabilities, fetchContactProfile, removeCloudContact } from './contactProfileClient';
+import { contactPermissionsVersionFromCapabilities } from './contactPermissionsClient';
+import { cloudContactPermissionsHost } from './contactPermissionsHost';
+import { contactProfileVersionFromCapabilities, fetchContactProfile } from './contactProfileClient';
 import { dispatchCloudGroupInvitationAccepted } from './groupInvitationDeepLink';
 
 type ContactProfileHostOptions = {
@@ -14,7 +16,8 @@ type ContactProfileHostOptions = {
   onMessageContact?: (contact: Contact) => void;
   onSelectContact: (groupId: ContactClass, contactId: string) => void;
   onCloseOverlay: () => void;
-  refreshContacts: () => Promise<void>;
+  /** The contacts store's delete, which takes the row out at once and puts it back on failure. */
+  removeContact: (accountId: string) => Promise<void>;
 };
 
 export type CloudContactProfileAccess = {
@@ -23,17 +26,15 @@ export type CloudContactProfileAccess = {
   removeContact: ((contact: Contact) => Promise<void>) | undefined;
 };
 
-/** Deletes the contact, refreshes the list, then closes the pane; errors reach the pane's confirm. */
+/** Deletes the contact, then closes the pane; errors keep the pane open at its confirm. */
 export function cloudContactRemover(deps: {
   remove: (accountId: string) => Promise<void>;
-  refresh: () => Promise<void>;
   close: () => void;
 }) {
   return async (contact: Contact) => {
     const accountId = cloudContactAccountId(contact);
     if (!accountId || contact.systemContact || contact.locked) throw new Error('This contact cannot be deleted.');
     await deps.remove(accountId);
-    await deps.refresh().catch(() => undefined);
     deps.close();
   };
 }
@@ -56,12 +57,14 @@ export function useCloudContactProfileHost(options: ContactProfileHostOptions): 
   const authClient = useMemo(() => defaultCloudAuthClient(), []);
   const { capabilities } = useCloudAuthCapabilitiesState(authClient, cloudApiBaseUrl());
   const available = contactProfileVersionFromCapabilities(capabilities) !== null;
+  const permissionsAvailable = contactPermissionsVersionFromCapabilities(capabilities) !== null;
   const latest = useRef(options);
   useEffect(() => { latest.current = options; });
   const selfAccountId = options.account.accountId;
 
   const host = useMemo<ContactProfileHost | undefined>(() => {
     if (!available) return undefined;
+    const request = <T,>(path: string, init: RequestInit, fallback: string) => authClient.request<T>(path, init, fallback);
     return {
       accountIdFor: (contact) => {
         if (contact.sourceHostId !== CLOUD_HOST_SENTINEL || contact.classType === 'my-agents') return null;
@@ -82,14 +85,14 @@ export function useCloudContactProfileHost(options: ContactProfileHostOptions): 
       openGroup: (group) => {
         dispatchCloudGroupInvitationAccepted({ groupId: group.groupId, groupSpaceId: group.groupId, groupTitle: group.title });
       },
+      permissions: permissionsAvailable ? cloudContactPermissionsHost(request) : undefined,
     };
-  }, [authClient, available, selfAccountId]);
+  }, [authClient, available, permissionsAvailable, selfAccountId]);
 
   const removeContact = useCallback((contact: Contact) => cloudContactRemover({
-    remove: (accountId) => removeCloudContact(accountId, { request: (path, init, fallback) => authClient.request(path, init, fallback) }),
-    refresh: () => latest.current.refreshContacts(),
+    remove: (accountId) => latest.current.removeContact(accountId),
     close: () => latest.current.onCloseOverlay(),
-  })(contact), [authClient]);
+  })(contact), []);
 
   return { host, removeContact: available ? removeContact : undefined };
 }

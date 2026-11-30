@@ -29,7 +29,6 @@
 
 .app-transient-row,
 .app-composer-popover-item,
-.app-chat-create-choice,
 .app-chat-create-list-item {
   border-color: transparent;
   background: var(--app-transient-raised-bg);
@@ -39,7 +38,6 @@
 .app-transient-row:hover,
 .app-transient-row:focus-visible,
 .app-composer-popover-item:hover,
-.app-chat-create-choice:hover,
 .app-chat-create-list-item:hover {
   border-color: var(--app-transient-border);
   background: var(--app-transient-hover-bg);
@@ -131,37 +129,44 @@
   color: var(--app-transient-text);
 }
 
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input {
+/* Flat fields keep one look in every transient surface: inside the app and in
+ * dialogs portaled to the body, outside `.kordi-app`, such as Delete account.
+ * `:is()` keeps the specificity of the in-app selector. */
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input {
   border-color: color-mix(in oklab, var(--app-transient-border) 86%, transparent);
   background: transparent;
   box-shadow: none;
   transition: none;
 }
 
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input:hover {
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input:hover {
   border-color: var(--app-transient-border);
   background: color-mix(in oklab, var(--app-transient-hover-bg) 42%, transparent);
   box-shadow: none;
 }
 
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input:focus,
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input:focus-visible,
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input:focus-within {
-  border-color: color-mix(in oklab, var(--app-transient-focus-ring) 58%, var(--app-transient-border));
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input:focus,
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input:focus-visible,
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input:focus-within {
+  border-color: var(--app-focus-border);
   background: transparent;
   box-shadow: none;
-  outline: 2px solid color-mix(in oklab, var(--app-transient-focus-ring) 72%, transparent);
-  outline-offset: 2px;
+  outline: none;
 }
 
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error {
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error {
   border-color: var(--app-transient-danger-border);
 }
 
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus,
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus-visible,
-.kordi-app .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus-within {
-  outline-color: color-mix(in oklab, var(--app-transient-danger-border) 76%, transparent);
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus,
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus-visible,
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input.app-flat-input-error:focus-within {
+  border-color: var(--app-transient-danger-border);
+}
+
+/* The placeholder colour the app's palette gives inputs inside `.kordi-app`. */
+:is(.kordi-app, body) .app-transient-surface .app-input-shell.app-flat-input::placeholder {
+  color: var(--utility-muted-text);
 }
 
 .app-transient-surface :where(input, textarea)::placeholder {
@@ -189,11 +194,6 @@
 
 .app-transient-surface .app-button-primary:hover {
   background: color-mix(in oklab, var(--app-transient-text) 88%, var(--app-transient-surface-fallback));
-}
-
-.app-transient-surface :where(button, a, input, textarea, select, [tabindex]):focus-visible {
-  outline: 2px solid var(--app-transient-focus-ring);
-  outline-offset: 2px;
 }
 
 .app-transient-surface :where(button, input, textarea, select):disabled,
@@ -288,7 +288,6 @@
   color: var(--app-transient-danger-text);
 }
 
-.app-chat-create-popover-arrow,
 .app-dialog-popover-arrow,
 .app-group-management-popover-arrow {
   border-color: var(--app-transient-border);

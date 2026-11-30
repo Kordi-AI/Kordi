@@ -4,6 +4,363 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.11] - 2026-11-28
+
+### Added
+
+- Choose GPT-6.2 Astra with ChatGPT or an OpenAI API key, or Claude Fable 5.2
+  with Anthropic, on Mac, web and iPhone. New chats default to GPT-6.2 Sol or
+  Claude Sonnet 5.5 for those accounts ([#2617]).
+- Send messages to your own agent and choose a project in the web app. Connect
+  external accounts and finish authorization in the browser ([#2610], [#2628]).
+- Delete your account from profile settings on Mac and web. When an operator
+  removes an account, the other person keeps a read-only direct chat ([#2632]).
+
+### Changed
+
+- Sign in through the browser from Mac and web. If sign-in cannot start, the
+  welcome screen offers a retry ([#2634]).
+- Build a Grounding card from your written focus, even without another source.
+  Each profile has its own hourly build allowance ([#2591]).
+- Read recent messages and manage watched connectors from the personal agent
+  page ([#2637]).
+
+### Fixed
+
+- Changing your model in a group keeps other members on their own accounts.
+  Shared chats explain why an agent could not reply, and provider usage-limit
+  errors show a reset time when available ([#2613], [#2615], [#2622]).
+- Chat sync recovers when a conversation is missing locally. Agent avatars
+  stay consistent, and streamed replies can be selected and copied on Mac
+  ([#2621], [#2623], [#2626]).
+- Grounding reopens existing suggested groups. Shared Gallery documents
+  hide internal block identifiers ([#2635], [#2624]).
+
+## [0.0.2-beta.10] - 2026-11-16
+
+### Added
+
+- Added a Gallery to Grounding rooms: share your own documents and files with
+  the room, and others open them, comment, and add or message you ([#2574],
+  [#2582]).
+- Added large Grounding rooms: everyone appears in one ranked list right away,
+  quick estimates fill in as matches finish, and the person you open is matched
+  first ([#2546], [#2554]).
+- Added Ask to join for groups listed in a Grounding room, which the group's
+  owners and admins approve or decline ([#2540]).
+- Added inviting people you met in Grounding into your groups; they join after
+  they accept in Contacts › Requests ([#2558]).
+- Added Facilitator actions in groups: it can turn a discussion into a poll, a
+  time to meet, a Memory draft, a task handoff, or a group document ([#2498]).
+- Added Facilitator to the group @ menu, including room groups, and a direct
+  request to it always gets a reply ([#2535]).
+- Added Export to the chat menus in the sidebar, which saves a session's full
+  history, including its background sessions, as one file ([#2564]).
+- Added cards with previews, search, and a list view to the Artifacts tab, and
+  a side panel viewer for every file type ([#2522]).
+- Added a Slack channel picker to connector settings on Mac and iPhone
+  ([#2517]).
+- Added up to three categories for each memory ([#2473]).
+- Added mentioning another group member's agent when that person is not a
+  contact ([#2538]).
+
+### Changed
+
+- The System agent is now the Facilitator, with a new bird avatar, and room
+  intros and joined lines come from it too ([#2535], [#2491]).
+- Group intros no longer introduce invited people before they join, and never
+  guess anyone's pronouns ([#2535], [#2575]).
+- Kordi Support is now KordiSpot, with a new avatar ([#2553]).
+- The help tour is one gradual 30-step walkthrough that ends with rooms, the
+  Gallery, and session export ([#2580]).
+- Grounding rooms open on their people and match by themselves, results reach
+  both people, and matches update after a card is rebuilt ([#2524]).
+- Closing a group keeps its history for everyone, read-only, instead of
+  deleting it ([#2561]).
+- The Factory page has one filter menu beside search for your library and
+  Community skills ([#2563]).
+- The Factory composer buttons now match chat, and the context tooltip no
+  longer shows a cache hit rate ([#2572]).
+- A request to an agent you may not use now ends with a reply that the agent
+  isn't available instead of waiting forever, and such agents are no longer
+  offered in the mention list ([#2575]).
+- Agents now wait at most two hours for an answer to a question, then continue
+  with what they know ([#2496]).
+- A background session on Mac now stops only when someone stops it, and its row
+  says why it stopped ([#2549]).
+- The iPhone composer is a compact glass input, and the microphone turns into
+  Send while you type ([#2489]).
+- The iPhone has a Warm Ivory theme, native chat search, and smoother pull to
+  refresh ([#2499]).
+- Provider sign-in follows your workspace colors, and the browser page after
+  sign-in or Connect matches kordi.ai and names the connector ([#2494],
+  [#2534]).
+- "Notifications are off" in Digest now offers Allow or Open System Settings
+  ([#2556]).
+- The web app loads group history in pages and jumps to old pinned messages
+  ([#2502]).
+
+### Fixed
+
+- Fixed restarting after an update opening a second Kordi in the Dock
+  ([#2479]).
+- Fixed apps not reconnecting and catching up after the live connection dropped
+  ([#2480]).
+- Fixed group messages that could fail to send, and slow chats, when many
+  people were active at once ([#2485], [#2490], [#2493], [#2495]).
+- Fixed the iPhone showing Account unavailable for an AI account managed on the
+  Mac, and chats stuck on a removed account ([#2486]).
+- Fixed uploaded profile photos missing from document People cards and from
+  your own entries in Grounding ([#2487], [#2505]).
+- Fixed connectors that needed a new sign-in not asking for one ([#2501]).
+- Fixed agent replies losing earlier text from the same turn ([#2517]).
+- Fixed duplicate or vanishing "Waiting for" rows when an agent asks someone in
+  a group ([#2547]).
+- Fixed background sessions started from a group being unable to save a
+  document to it ([#2550]).
+- Fixed Grounding card builds that stayed in progress forever ([#2539]).
+- Fixed Grounding link builds failing without saying why, for example when
+  LinkedIn needs sign-in ([#2532]).
+- Fixed an Agent Chats unread badge that never cleared ([#2526]).
+- Fixed repeated files and old titles in a contact's shared files ([#2529]).
+- Fixed Daily calendars flashing between syncing and access off ([#2543]).
+- Fixed Factory Build asking for a provider when your account is saved in your
+  Kordi account ([#2567]).
+- Fixed Factory drafts picking up instruction files from your home folder, and
+  new drafts now start from your installed skills ([#2570]).
+
+## [0.0.2-beta.9] - 2026-11-10
+
+### Added
+
+- Added agent collaboration in shared chats: agents keep talking until there is
+  a result, can ask people in the chat, and a person's agent creates vote and
+  plan cards ([#2470]).
+- Added busy and free times shared through each person's own agent, with a
+  "Share busy/free with people in my chats" setting ([#2470]).
+- Added Seen by in chats on Mac and iPhone, with read ticks that follow each
+  person's read position ([#2465], [#2469]).
+- Added plan card events with People (Going, Can't make it, No reply) and RSVP
+  actions in calendar events ([#2449]).
+- Added automatic profile location and time zone, which a value you set
+  yourself replaces ([#2443]).
+- Added adding calendar events with + or by clicking a day or time slot
+  ([#2452]).
+- Added an automatic Rebuild setting for Grounding cards, which keeps a card up
+  to date as your memory changes ([#2445]).
+- Added Claude Fable 5.2, and the current Claude models now come first in the
+  model list ([#2459]).
+
+### Changed
+
+- Reconnecting an expired hosted sign-in now renews the same sign-in instead of
+  adding another ([#2449]).
+- A model that a sign-in cannot use is marked in the model picker, and a failed
+  reply offers a switch and retry ([#2449]).
+- The System agent now steps in only on silence, loops, conflicts, or stalls,
+  and stays out while a person's agent owns the task ([#2470], [#2449]).
+- The Mac send button is now an up arrow, like on iPhone ([#2466]).
+- Rebuild from memory is now Rebuild on Grounding cards ([#2445]).
+- The What's new view in the Help menu is a plain, dense list ([#2437]).
+
+### Fixed
+
+- Fixed a finished agent reply moving away from the place where its waiting
+  row was ([#2416]).
+- Fixed shared document edits being lost when two people edit at once or after
+  a reconnect ([#2435], [#2444]).
+- Fixed repeated processing rows for agent replies ([#2470]).
+- Fixed group members showing their agent's bird instead of their own photo
+  ([#2399]).
+- Fixed background session rows shifting on hover, and stopped sessions now show
+  a dash ([#2418]).
+- Fixed the selection highlight painting over the text in messages ([#2442]).
+- Fixed Calendar and Reminders in Grounding showing nothing after Kordi had been
+  open for a while ([#2458]).
+- Fixed Connect for a connector being canceled by pressing Escape, and added
+  guidance on what shared runs can use ([#2457]).
+- Fixed slow chats and groups caused by read and delivery updates ([#2456],
+  [#2465]).
+
+## [0.0.2-beta.8] - 2026-11-08
+
+### Added
+
+- Added automatic updates on Mac: Kordi downloads updates in the background,
+  installs them on restart or quit, and updates itself in place in
+  Applications, with an update card and Settings › Updates ([#2409]).
+- Added reference chips in Grounding topics, contact profile Interests, and the
+  default-profile card for accepted contacts who have card access ([#2402]).
+- Added Grounding card builds that read the links you give, including Google
+  Scholar profiles, and show why a build failed with a retry ([#2396],
+  [#2402]).
+- Added automatic location for Nearby on Mac while the app is open, with a
+  quiet refusal when another device has a fresh location ([#2402]).
+
+### Changed
+
+- Agent replies in groups and chats now run on the owner's Mac whenever it is
+  online, and fall back to the cloud only when it is not ([#2386]).
+- A finished agent reply that was stopped or interrupted keeps its text and
+  shows how long it worked ([#2398]).
+- Clicking a list row, message, or panel no longer draws a gray focus frame
+  ([#2394]).
+
+### Fixed
+
+- Fixed agent replies that never arrived or showed "couldn't reply" when the
+  server was slow, in groups and in chats ([#2386], [#2390]).
+- Fixed long agent turns on Mac ending as "Interrupted" when the server was
+  slow to renew them ([#2398]).
+- Fixed background sessions on Mac stopping without a result when the cloud
+  was slow ([#2406]).
+- Fixed slow chat loading caused by unread checks on large conversations
+  ([#2388]).
+- Fixed the message fork chip wrapping in narrow panels ([#2391]), duplicate
+  projects, and missing Personal agent rows ([#2386]).
+- Fixed agent memory files showing their file header in Grounding ([#2402]).
+- Fixed the tour highlight sitting off-center on sidebar icons.
+
+## [0.0.2-beta.7] - 2026-11-06
+
+### Added
+
+- Added the Kordi web app: sign in at kordi.ai in a browser to chat, use
+  Grounding, and import memories without installing the Mac app ([#2361],
+  [#2369], [#2380]).
+- Added browser sign-in for the Mac and iPhone apps, Sign in with Apple on the
+  web sign-in page, and stronger password requirements for new accounts
+  ([#2245], [#2255], [#2279], [#2352]).
+- Added organizations: every account has a personal organization, new content
+  goes to the selected organization, and people can find and join theirs
+  ([#2241], [#2287], [#2313]).
+- Added memory import from chosen files on Mac, iPhone, and the web, with a
+  report of saved, duplicate, and failed entries ([#2220], [#2380]).
+- Added group invitation links, one-person groups, pending invitations kept on
+  the account, and announcements when a group is created ([#2342], [#2371],
+  [#2374]).
+- Added account deletion, AI consent and Privacy settings on Mac and iPhone,
+  blocking and abuse reports, and per-person controls for agent and card
+  access ([#2350], [#2351], [#2353], [#2354], [#2355], [#2367], [#2368]).
+- Added usage and limit information instead of silent caps for hosted model
+  work ([#2296]).
+
+### Changed
+
+- Licensed Kordi first-party code and future contributions under MIT ([#2172]).
+- Showed Personal agent as its own entry with clear connector status, kept its
+  rows in sync with the chat, and enforced agent Access for every agent,
+  including the default agent ([#2208], [#2221], [#2380]).
+- Kept background sessions in the parent conversation, let owners resume them,
+  and folded long groups of background session rows ([#2380]).
+- Redesigned group Info with inline rename and a Manage level, reused one live
+  invitation link per group, and let members leave groups and admins dissolve
+  groups and channels on Mac and iPhone ([#2374], [#2380]).
+- Used one consistent error line and color across chats, settings, sign-in,
+  and calls, and asked for microphone and camera access instead of showing an
+  error ([#2380]).
+- Showed tool activity inline with one conversation scrollbar, folded finished
+  turn details by default, and moved Stop to the status line ([#2215], [#2380]).
+- Showed completed agent work as Done in Tasks and offered a full rebuild when
+  Digest output is rejected ([#2218], [#2219]).
+- Refined the compact Mac layout, companion tabs, pop-up menus, the Help menu,
+  and the onboarding tour, and removed blue focus rings ([#2233], [#2237],
+  [#2316], [#2320], [#2348], [#2380]).
+
+### Fixed
+
+- Fixed Grounding refresh, withdrawn cards, room-code paste, group channel
+  access, source dates, narrow web layouts, and opening an unbuilt card
+  ([#2225], [#2228], [#2302], [#2309], [#2380]).
+- Fixed document edits lost when folding or switching companion tabs, forwarded
+  content, quote names, and image preview gestures on Mac ([#2224], [#2227],
+  [#2263]).
+- Fixed call, Calendar, search, and agent failure states found in Mac testing,
+  and made desktop turns fall back or fail visibly without hosted credentials
+  ([#2229], [#2370]).
+- Fixed discussion replies staying unread after reading them in their thread,
+  and a flashing unread badge after browser sign-in ([#2380]).
+- Reduced idle CPU use from polling loops on Mac ([#2380]).
+- Fixed the sign-in window's white flash and dark theme ([#2301], [#2314]).
+
+## [0.0.2-beta.6] - 2026-10-26
+
+### Added
+
+- Added Grounding on Mac and iPhone: build a wallet of profile cards from
+  selected sources, including Kordi documents, review references and timelines,
+  find shared interests, and join rooms through short codes, QR codes, or phone
+  pairing ([#1930], [#1936], [#1983], [#1997], [#2005]).
+- Added opt-in Nearby discovery in Grounding, with a chosen shared card,
+  distance and compatibility filters, and requests with optional time windows
+  and matching alerts ([#2124]).
+- Added richer contact profiles with Kordi IDs, About lines, shared photos,
+  files and links, and Grounding matches. Groups are listed in Contacts on
+  both platforms ([#1960], [#1963], [#1964], [#1999], [#2000]).
+- Added Cooperative and Personal agent controls for approved group assistance
+  and owner updates from granted connectors ([#2065], [#2078], [#2120]).
+- Added memory categories, sources and card assignments, instruction-file
+  imports on Mac, and conversation memories for Grounding cards ([#2071]).
+- Added resumable workspace tours and permission recovery guidance on Mac,
+  and project creation with a chosen local save location ([#2108], [#2110]).
+- Added video sharing from the iPhone photo picker, full-screen playback, and
+  drag-to-close ([#2122], [#2126]).
+
+### Changed
+
+- Kordi Desktop now requires macOS 13 or later, matching the bundled agent
+  runtime. Automatic updates check the Mac version; older clients should
+  download the new version manually after checking compatibility.
+
+- Gave Kordi a paper-cut bird icon and an app-icon picker, consistent bird
+  avatars for agents, and marble avatars for people ([#1932], [#2063],
+  [#2086], [#2149]).
+- Prefer a ready owner's Mac for agent requests, digests and scheduled tasks,
+  with cloud fallback. Digest refreshes incrementally and responds to urgent
+  changes ([#1861], [#1862], [#1863], [#1879], [#1882], [#1884]).
+- Simplified model and reasoning controls and improved fallback when a saved
+  provider account or model is unavailable ([#1839], [#1897], [#2067]).
+- Renamed PiP to System, clarified system notices, and moved Kordi Support and
+  Grounding to the hosted Google Cloud model service ([#1976], [#2112],
+  [#2136]).
+- Added the Classic chat theme, coordinated iPhone colors with the selected
+  theme, and moved Mac update controls into Help with an availability badge
+  ([#1948], [#2048], [#2056], [#2144]).
+
+### Fixed
+
+- Matched Grounding group avatars to the square collages used in Chats and
+  Contacts, and kept iPhone Grounding pages on the selected Classic background
+  ([#2151]).
+- Refreshed saved avatars in iPhone contact profiles and chat lists even when
+  an older refresh was still running or a request failed. Cancelled or delayed
+  profile requests no longer replace newer saved details ([#2153]).
+- Opening a group from Contacts now presents its channels, and selecting one
+  switches immediately. Grounding stays discoverable on iPhone, with retry
+  and foreground refresh. Mac source errors are distinguished from empty
+  Calendar or Reminders results ([#2138]).
+- Kept Grounding card selection, meeting activities, pairing pages and room
+  membership current, and corrected sharing-off behavior in both directions
+  ([#2115], [#2150]).
+- Kept queued requests and replies in stable rows, prevented duplicate
+  processing rows, and made forks follow copied replies until completion
+  ([#2090]).
+- Improved long-running and background agent requests, recovery after a Mac
+  webview reload, and handoff when a Mac cannot start a run ([#1813], [#1872],
+  [#1881], [#1904], [#1914]).
+- Preserved provider accounts across device refreshes, kept hosted sign-ins
+  current, and allowed people chats to send when an agent's provider route
+  is unavailable ([#1803], [#1805], [#2021]).
+- Attached agent-created documents to replies and Artifacts, preserved
+  document access in owner background sessions, and stopped opening a
+  document from saving it unnecessarily ([#1822], [#1827], [#1891], [#1900],
+  [#1916]).
+- Stabilized iPhone photo viewers, sheets and pinned-message bars during chat
+  updates, corrected quoted-message avatars, and fixed Mac resize and sign-in
+  transition rendering ([#2092], [#2105], [#2106], [#2118], [#2077], [#2133]).
+- Restored hosted service-model authentication for Support and Grounding
+  ([#2145]).
+
 ## [0.0.2-beta.5.2] - 2026-10-14
 
 This release replaces `0.0.2-beta.4`, `0.0.2-beta.5`, and `0.0.2-beta.5.1`,
@@ -162,7 +519,7 @@ which were built but never released.
 
 - Let agents retrieve authorized historical chat images across local and Cloud
   conversations, including later follow-ups.
-  ([#1532](https://github.com/Kordi-Lab/Kordi/pull/1532))
+  ([#1532](https://github.com/Kordi-AI/Kordi/pull/1532))
 - Added independent reactions and deletion for individual photos in iPhone
   messages. ([#1507])
 - Added owner-only macOS application automation for local agents. ([#1500])
@@ -170,12 +527,12 @@ which were built but never released.
 ### Changed
 
 - Made the desktop Chats unread badge easier to read while preserving the full
-  count for assistive technology. ([#1547](https://github.com/Kordi-Lab/Kordi/pull/1547))
+  count for assistive technology. ([#1547](https://github.com/Kordi-AI/Kordi/pull/1547))
 - Reduced repeated local database setup during desktop history synchronization.
-  ([#1550](https://github.com/Kordi-Lab/Kordi/pull/1550))
+  ([#1550](https://github.com/Kordi-AI/Kordi/pull/1550))
 - Improved mention, link, reply, and receipt contrast in chat themes on Mac and
   iPhone, including the Sand palette and link cards.
-  ([#1543](https://github.com/Kordi-Lab/Kordi/pull/1543))
+  ([#1543](https://github.com/Kordi-AI/Kordi/pull/1543))
 - Reduced retained desktop chat and media state, reused loaded previews, and
   kept reading position steadier while loading older messages. ([#1496])
 - Refined iPhone message menus to preserve Markdown, emoji, expanded text, and
@@ -186,45 +543,45 @@ which were built but never released.
 
 - Made Noto emoji picker artwork available immediately on Mac, including offline
   and when reopening, without switching from a smaller system-glyph placeholder.
-  ([#1553](https://github.com/Kordi-Lab/Kordi/pull/1553))
+  ([#1553](https://github.com/Kordi-AI/Kordi/pull/1553))
 - Stopped attributing unknown runtime cancellations to the agent owner; explicit
   sender and owner cancellations remain identified.
-  ([#1553](https://github.com/Kordi-Lab/Kordi/pull/1553))
+  ([#1553](https://github.com/Kordi-AI/Kordi/pull/1553))
 - Hid redundant automatic reply references from the first render of direct Agent
   conversations, while preserving shared-chat context and manually quoted messages.
 - Kept desktop session entry immediate and prevented late message measurements
   from briefly shifting Agent and Human conversations before scroll correction.
 - Kept earlier Agent replies visible during follow-up tool calls and prevented
   failed or cancelled replies from appearing again during history synchronization.
-  ([#1541](https://github.com/Kordi-Lab/Kordi/pull/1541))
+  ([#1541](https://github.com/Kordi-AI/Kordi/pull/1541))
 - Preserved locally generated group-Agent reasoning for its owner on Mac
   through completion and synchronization, while keeping it hidden from peers.
 - Kept cross-device Agent requests, replies, and cancellation notices from appearing twice,
   preserved selected-Agent names and delivery states, and restored iPhone processing feedback.
 - Kept ready Macs responsive to incoming Agent requests and prevented blank iPhone timelines
-  when sending after a long reply. ([#1533](https://github.com/Kordi-Lab/Kordi/issues/1533))
+  when sending after a long reply. ([#1533](https://github.com/Kordi-AI/Kordi/issues/1533))
 - Preserved images in direct model requests and image-reading tool results for
   local and Cloud agents, with explicit errors for unsupported or oversized files.
-  ([#1520](https://github.com/Kordi-Lab/Kordi/pull/1520),
-  [#1522](https://github.com/Kordi-Lab/Kordi/pull/1522))
+  ([#1520](https://github.com/Kordi-AI/Kordi/pull/1520),
+  [#1522](https://github.com/Kordi-AI/Kordi/pull/1522))
 - Preserved synchronized attachment identity and deletion state, recovered eligible
   historical images, and kept acknowledged Agent preparation visible across devices.
-  ([#1532](https://github.com/Kordi-Lab/Kordi/pull/1532))
+  ([#1532](https://github.com/Kordi-AI/Kordi/pull/1532))
 - Prevented the first group Agent request from rebuilding the desktop transcript,
   and kept Processing motion steady in production builds.
-  ([#1541](https://github.com/Kordi-Lab/Kordi/pull/1541))
+  ([#1541](https://github.com/Kordi-AI/Kordi/pull/1541))
 - Kept desktop reading position stable during initial history loading.
-  ([#1531](https://github.com/Kordi-Lab/Kordi/pull/1531))
+  ([#1531](https://github.com/Kordi-AI/Kordi/pull/1531))
 - Improved macOS link-preview titles and thumbnails, and excluded archived chats
   from global unread badges and message notifications.
-  ([#1527](https://github.com/Kordi-Lab/Kordi/pull/1527))
+  ([#1527](https://github.com/Kordi-AI/Kordi/pull/1527))
 - Aligned inline desktop emoji with adjacent text.
-  ([#1525](https://github.com/Kordi-Lab/Kordi/pull/1525))
+  ([#1525](https://github.com/Kordi-AI/Kordi/pull/1525))
 - Improved light-mode session selection contrast.
-  ([#1538](https://github.com/Kordi-Lab/Kordi/pull/1538))
+  ([#1538](https://github.com/Kordi-AI/Kordi/pull/1538))
 - Coordinated desktop sign-in transitions with native window resizing and workspace
   layout. Further native flicker work remains tracked separately.
-  ([#1536](https://github.com/Kordi-Lab/Kordi/pull/1536))
+  ([#1536](https://github.com/Kordi-AI/Kordi/pull/1536))
 - Kept iPhone agent trajectories anchored throughout expansion, including short
   conversations, prevented details from overlapping their header, and stabilized
   short chats above the composer.
@@ -719,22 +1076,28 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.2.beta4...HEAD
-[0.0.2-beta.5.2]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.2.beta3...V0.0.2.beta5.2
-[0.0.2-beta.3]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.2.beta2...V0.0.2.beta3
-[0.0.2-beta.2]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.2.beta1...V0.0.2.beta2
-[0.0.2-beta.1]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1...V0.0.2.beta1
-[0.0.1]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta19.3...V0.0.1
-[0.0.1-beta.19.3]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta18...V0.0.1.beta19.3
-[0.0.1-beta.18]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta17...V0.0.1.beta18
-[0.0.1-beta.17]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta16...V0.0.1.beta17
-[0.0.1-beta.16]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta15...V0.0.1.beta16
-[0.0.1-beta.15]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta14...V0.0.1.beta15
-[0.0.1-beta.14]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta13...V0.0.1.beta14
-[0.0.1-beta.13]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta12...V0.0.1.beta13
-[0.0.1-beta.12]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta11...V0.0.1.beta12
-[0.0.1-beta.11]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta10...V0.0.1.beta11
-[0.0.1-beta.10]: https://github.com/Kordi-Lab/Kordi/compare/V0.0.1.beta9...V0.0.1.beta10
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...HEAD
+[0.0.2-beta.11]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta10...V0.0.2.beta11
+[0.0.2-beta.10]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta9...V0.0.2.beta10
+[0.0.2-beta.9]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta8...V0.0.2.beta9
+[0.0.2-beta.8]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta7...V0.0.2.beta8
+[0.0.2-beta.7]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta6...V0.0.2.beta7
+[0.0.2-beta.6]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta5.2...V0.0.2.beta6
+[0.0.2-beta.5.2]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta3...V0.0.2.beta5.2
+[0.0.2-beta.3]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta2...V0.0.2.beta3
+[0.0.2-beta.2]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta1...V0.0.2.beta2
+[0.0.2-beta.1]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1...V0.0.2.beta1
+[0.0.1]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta19.3...V0.0.1
+[0.0.1-beta.19.3]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta18...V0.0.1.beta19.3
+[0.0.1-beta.18]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta17...V0.0.1.beta18
+[0.0.1-beta.17]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta16...V0.0.1.beta17
+[0.0.1-beta.16]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta15...V0.0.1.beta16
+[0.0.1-beta.15]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta14...V0.0.1.beta15
+[0.0.1-beta.14]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta13...V0.0.1.beta14
+[0.0.1-beta.13]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta12...V0.0.1.beta13
+[0.0.1-beta.12]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta11...V0.0.1.beta12
+[0.0.1-beta.11]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta10...V0.0.1.beta11
+[0.0.1-beta.10]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta9...V0.0.1.beta10
 [0.0.1-beta.9]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta8...V0.0.1.beta9
 [0.0.1-beta.8]: https://github.com/Kordi-AI/Kordi/compare/V0.0.1.beta7...V0.0.1.beta8
 [0.0.1-beta.7]: https://github.com/Kordi-AI/Kordi/releases/tag/V0.0.1.beta7
@@ -761,252 +1124,453 @@ This release is the comparison baseline for beta.8. See the
 [#739]: https://github.com/Kordi-AI/Kordi/pull/739
 [#740]: https://github.com/Kordi-AI/Kordi/pull/740
 [#741]: https://github.com/Kordi-AI/Kordi/pull/741
-[#693]: https://github.com/Kordi-Lab/Kordi/issues/693
-[#751]: https://github.com/Kordi-Lab/Kordi/pull/751
-[#752]: https://github.com/Kordi-Lab/Kordi/pull/752
-[#753]: https://github.com/Kordi-Lab/Kordi/pull/753
-[#754]: https://github.com/Kordi-Lab/Kordi/pull/754
-[#755]: https://github.com/Kordi-Lab/Kordi/pull/755
-[#757]: https://github.com/Kordi-Lab/Kordi/pull/757
-[#759]: https://github.com/Kordi-Lab/Kordi/pull/759
-[#840]: https://github.com/Kordi-Lab/Kordi/pull/840
-[#853]: https://github.com/Kordi-Lab/Kordi/pull/853
-[#856]: https://github.com/Kordi-Lab/Kordi/pull/856
-[#858]: https://github.com/Kordi-Lab/Kordi/pull/858
-[#859]: https://github.com/Kordi-Lab/Kordi/pull/859
-[#863]: https://github.com/Kordi-Lab/Kordi/pull/863
-[#864]: https://github.com/Kordi-Lab/Kordi/pull/864
-[#866]: https://github.com/Kordi-Lab/Kordi/pull/866
-[#868]: https://github.com/Kordi-Lab/Kordi/pull/868
-[#869]: https://github.com/Kordi-Lab/Kordi/pull/869
-[#870]: https://github.com/Kordi-Lab/Kordi/pull/870
-[#873]: https://github.com/Kordi-Lab/Kordi/pull/873
-[#875]: https://github.com/Kordi-Lab/Kordi/pull/875
-[#879]: https://github.com/Kordi-Lab/Kordi/pull/879
-[#880]: https://github.com/Kordi-Lab/Kordi/pull/880
-[#882]: https://github.com/Kordi-Lab/Kordi/pull/882
-[#883]: https://github.com/Kordi-Lab/Kordi/pull/883
-[#884]: https://github.com/Kordi-Lab/Kordi/pull/884
-[#889]: https://github.com/Kordi-Lab/Kordi/pull/889
-[#890]: https://github.com/Kordi-Lab/Kordi/pull/890
-[#891]: https://github.com/Kordi-Lab/Kordi/pull/891
-[#894]: https://github.com/Kordi-Lab/Kordi/pull/894
-[#896]: https://github.com/Kordi-Lab/Kordi/pull/896
-[#901]: https://github.com/Kordi-Lab/Kordi/pull/901
-[#903]: https://github.com/Kordi-Lab/Kordi/pull/903
-[#920]: https://github.com/Kordi-Lab/Kordi/pull/920
-[#923]: https://github.com/Kordi-Lab/Kordi/pull/923
-[#924]: https://github.com/Kordi-Lab/Kordi/pull/924
-[#927]: https://github.com/Kordi-Lab/Kordi/pull/927
-[#935]: https://github.com/Kordi-Lab/Kordi/pull/935
-[#936]: https://github.com/Kordi-Lab/Kordi/pull/936
-[#937]: https://github.com/Kordi-Lab/Kordi/pull/937
-[#939]: https://github.com/Kordi-Lab/Kordi/pull/939
-[#940]: https://github.com/Kordi-Lab/Kordi/pull/940
-[#941]: https://github.com/Kordi-Lab/Kordi/pull/941
-[#942]: https://github.com/Kordi-Lab/Kordi/pull/942
-[#945]: https://github.com/Kordi-Lab/Kordi/pull/945
-[#951]: https://github.com/Kordi-Lab/Kordi/pull/951
-[#952]: https://github.com/Kordi-Lab/Kordi/pull/952
-[#955]: https://github.com/Kordi-Lab/Kordi/pull/955
-[#956]: https://github.com/Kordi-Lab/Kordi/pull/956
-[#957]: https://github.com/Kordi-Lab/Kordi/pull/957
-[#980]: https://github.com/Kordi-Lab/Kordi/pull/980
-[#985]: https://github.com/Kordi-Lab/Kordi/pull/985
-[#989]: https://github.com/Kordi-Lab/Kordi/pull/989
-[#991]: https://github.com/Kordi-Lab/Kordi/pull/991
-[#995]: https://github.com/Kordi-Lab/Kordi/pull/995
-[#1010]: https://github.com/Kordi-Lab/Kordi/pull/1010
-[#1012]: https://github.com/Kordi-Lab/Kordi/pull/1012
-[#1013]: https://github.com/Kordi-Lab/Kordi/pull/1013
-[#1014]: https://github.com/Kordi-Lab/Kordi/pull/1014
-[#1015]: https://github.com/Kordi-Lab/Kordi/pull/1015
-[#1016]: https://github.com/Kordi-Lab/Kordi/pull/1016
-[#1017]: https://github.com/Kordi-Lab/Kordi/pull/1017
-[#1018]: https://github.com/Kordi-Lab/Kordi/pull/1018
-[#1021]: https://github.com/Kordi-Lab/Kordi/pull/1021
-[#1025]: https://github.com/Kordi-Lab/Kordi/pull/1025
-[#1028]: https://github.com/Kordi-Lab/Kordi/pull/1028
-[#1029]: https://github.com/Kordi-Lab/Kordi/pull/1029
-[#1032]: https://github.com/Kordi-Lab/Kordi/pull/1032
-[#1033]: https://github.com/Kordi-Lab/Kordi/pull/1033
-[#1034]: https://github.com/Kordi-Lab/Kordi/pull/1034
-[#1036]: https://github.com/Kordi-Lab/Kordi/pull/1036
-[#1038]: https://github.com/Kordi-Lab/Kordi/pull/1038
-[#1041]: https://github.com/Kordi-Lab/Kordi/pull/1041
-[#1043]: https://github.com/Kordi-Lab/Kordi/pull/1043
-[#1044]: https://github.com/Kordi-Lab/Kordi/pull/1044
-[#1045]: https://github.com/Kordi-Lab/Kordi/pull/1045
-[#1050]: https://github.com/Kordi-Lab/Kordi/pull/1050
-[#1051]: https://github.com/Kordi-Lab/Kordi/pull/1051
-[#1057]: https://github.com/Kordi-Lab/Kordi/pull/1057
-[#1060]: https://github.com/Kordi-Lab/Kordi/pull/1060
-[#1068]: https://github.com/Kordi-Lab/Kordi/pull/1068
-[#1074]: https://github.com/Kordi-Lab/Kordi/pull/1074
-[#1075]: https://github.com/Kordi-Lab/Kordi/pull/1075
-[#1076]: https://github.com/Kordi-Lab/Kordi/pull/1076
-[#1077]: https://github.com/Kordi-Lab/Kordi/pull/1077
-[#1079]: https://github.com/Kordi-Lab/Kordi/pull/1079
-[#1080]: https://github.com/Kordi-Lab/Kordi/pull/1080
-[#1081]: https://github.com/Kordi-Lab/Kordi/pull/1081
-[#1082]: https://github.com/Kordi-Lab/Kordi/pull/1082
-[#1084]: https://github.com/Kordi-Lab/Kordi/pull/1084
-[#1102]: https://github.com/Kordi-Lab/Kordi/issues/1102
-[#1179]: https://github.com/Kordi-Lab/Kordi/issues/1179
-[#1181]: https://github.com/Kordi-Lab/Kordi/pull/1181
-[#1212]: https://github.com/Kordi-Lab/Kordi/pull/1212
-[#1213]: https://github.com/Kordi-Lab/Kordi/pull/1213
-[#1215]: https://github.com/Kordi-Lab/Kordi/pull/1215
-[#1216]: https://github.com/Kordi-Lab/Kordi/pull/1216
-[#1217]: https://github.com/Kordi-Lab/Kordi/pull/1217
-[#1219]: https://github.com/Kordi-Lab/Kordi/pull/1219
-[#1220]: https://github.com/Kordi-Lab/Kordi/pull/1220
-[#1221]: https://github.com/Kordi-Lab/Kordi/pull/1221
-[#1224]: https://github.com/Kordi-Lab/Kordi/pull/1224
-[#1226]: https://github.com/Kordi-Lab/Kordi/pull/1226
-[#1228]: https://github.com/Kordi-Lab/Kordi/pull/1228
-[#1230]: https://github.com/Kordi-Lab/Kordi/pull/1230
-[#1231]: https://github.com/Kordi-Lab/Kordi/pull/1231
-[#1235]: https://github.com/Kordi-Lab/Kordi/pull/1235
-[#1236]: https://github.com/Kordi-Lab/Kordi/pull/1236
-[#1237]: https://github.com/Kordi-Lab/Kordi/pull/1237
-[#1239]: https://github.com/Kordi-Lab/Kordi/pull/1239
-[#1240]: https://github.com/Kordi-Lab/Kordi/pull/1240
-[#1241]: https://github.com/Kordi-Lab/Kordi/pull/1241
-[#1243]: https://github.com/Kordi-Lab/Kordi/pull/1243
-[#1244]: https://github.com/Kordi-Lab/Kordi/pull/1244
-[#1245]: https://github.com/Kordi-Lab/Kordi/pull/1245
-[#1251]: https://github.com/Kordi-Lab/Kordi/pull/1251
-[#1254]: https://github.com/Kordi-Lab/Kordi/pull/1254
-[#1255]: https://github.com/Kordi-Lab/Kordi/pull/1255
-[#1256]: https://github.com/Kordi-Lab/Kordi/pull/1256
-[#1258]: https://github.com/Kordi-Lab/Kordi/pull/1258
-[#1272]: https://github.com/Kordi-Lab/Kordi/pull/1272
-[#1273]: https://github.com/Kordi-Lab/Kordi/pull/1273
-[#1275]: https://github.com/Kordi-Lab/Kordi/pull/1275
-[#1276]: https://github.com/Kordi-Lab/Kordi/pull/1276
-[#1278]: https://github.com/Kordi-Lab/Kordi/pull/1278
-[#1280]: https://github.com/Kordi-Lab/Kordi/pull/1280
-[#1283]: https://github.com/Kordi-Lab/Kordi/pull/1283
-[#1284]: https://github.com/Kordi-Lab/Kordi/pull/1284
-[#1286]: https://github.com/Kordi-Lab/Kordi/pull/1286
-[#1287]: https://github.com/Kordi-Lab/Kordi/pull/1287
-[#1288]: https://github.com/Kordi-Lab/Kordi/pull/1288
-[#1289]: https://github.com/Kordi-Lab/Kordi/pull/1289
-[#1290]: https://github.com/Kordi-Lab/Kordi/pull/1290
-[#1292]: https://github.com/Kordi-Lab/Kordi/pull/1292
-[#1297]: https://github.com/Kordi-Lab/Kordi/pull/1297
-[#1298]: https://github.com/Kordi-Lab/Kordi/pull/1298
-[#1300]: https://github.com/Kordi-Lab/Kordi/pull/1300
-[#1301]: https://github.com/Kordi-Lab/Kordi/pull/1301
-[#1306]: https://github.com/Kordi-Lab/Kordi/pull/1306
-[#1307]: https://github.com/Kordi-Lab/Kordi/pull/1307
-[#1309]: https://github.com/Kordi-Lab/Kordi/pull/1309
-[#1310]: https://github.com/Kordi-Lab/Kordi/pull/1310
-[#1312]: https://github.com/Kordi-Lab/Kordi/pull/1312
-[#1315]: https://github.com/Kordi-Lab/Kordi/pull/1315
-[#1318]: https://github.com/Kordi-Lab/Kordi/pull/1318
-[#1321]: https://github.com/Kordi-Lab/Kordi/pull/1321
-[#1323]: https://github.com/Kordi-Lab/Kordi/pull/1323
-[#1324]: https://github.com/Kordi-Lab/Kordi/pull/1324
-[#1329]: https://github.com/Kordi-Lab/Kordi/pull/1329
-[#1338]: https://github.com/Kordi-Lab/Kordi/pull/1338
-[#1340]: https://github.com/Kordi-Lab/Kordi/pull/1340
-[#1341]: https://github.com/Kordi-Lab/Kordi/pull/1341
-[#1344]: https://github.com/Kordi-Lab/Kordi/pull/1344
-[#1345]: https://github.com/Kordi-Lab/Kordi/pull/1345
-[#1348]: https://github.com/Kordi-Lab/Kordi/pull/1348
-[#1350]: https://github.com/Kordi-Lab/Kordi/pull/1350
-[#1352]: https://github.com/Kordi-Lab/Kordi/pull/1352
-[#1354]: https://github.com/Kordi-Lab/Kordi/pull/1354
-[#1355]: https://github.com/Kordi-Lab/Kordi/pull/1355
-[#1358]: https://github.com/Kordi-Lab/Kordi/pull/1358
-[#1363]: https://github.com/Kordi-Lab/Kordi/pull/1363
-[#1365]: https://github.com/Kordi-Lab/Kordi/issues/1365
-[#1372]: https://github.com/Kordi-Lab/Kordi/pull/1372
-[#1389]: https://github.com/Kordi-Lab/Kordi/pull/1389
-[#1390]: https://github.com/Kordi-Lab/Kordi/pull/1390
-[#1391]: https://github.com/Kordi-Lab/Kordi/pull/1391
-[#1398]: https://github.com/Kordi-Lab/Kordi/pull/1398
-[#1404]: https://github.com/Kordi-Lab/Kordi/pull/1404
-[#1409]: https://github.com/Kordi-Lab/Kordi/pull/1409
-[#1412]: https://github.com/Kordi-Lab/Kordi/pull/1412
-[#1417]: https://github.com/Kordi-Lab/Kordi/pull/1417
-[#1421]: https://github.com/Kordi-Lab/Kordi/pull/1421
-[#1429]: https://github.com/Kordi-Lab/Kordi/pull/1429
-[#1431]: https://github.com/Kordi-Lab/Kordi/pull/1431
-[#1433]: https://github.com/Kordi-Lab/Kordi/pull/1433
-[#1436]: https://github.com/Kordi-Lab/Kordi/pull/1436
-[#1437]: https://github.com/Kordi-Lab/Kordi/pull/1437
-[#1440]: https://github.com/Kordi-Lab/Kordi/pull/1440
-[#1442]: https://github.com/Kordi-Lab/Kordi/pull/1442
-[#1443]: https://github.com/Kordi-Lab/Kordi/pull/1443
-[#1444]: https://github.com/Kordi-Lab/Kordi/pull/1444
-[#1445]: https://github.com/Kordi-Lab/Kordi/pull/1445
-[#1449]: https://github.com/Kordi-Lab/Kordi/pull/1449
-[#1451]: https://github.com/Kordi-Lab/Kordi/pull/1451
-[#1454]: https://github.com/Kordi-Lab/Kordi/pull/1454
-[#1460]: https://github.com/Kordi-Lab/Kordi/pull/1460
-[#1462]: https://github.com/Kordi-Lab/Kordi/pull/1462
-[#1465]: https://github.com/Kordi-Lab/Kordi/pull/1465
-[#1467]: https://github.com/Kordi-Lab/Kordi/pull/1467
-[#1469]: https://github.com/Kordi-Lab/Kordi/pull/1469
-[#1471]: https://github.com/Kordi-Lab/Kordi/pull/1471
-[#1473]: https://github.com/Kordi-Lab/Kordi/pull/1473
-[#1474]: https://github.com/Kordi-Lab/Kordi/issues/1474
-[#1479]: https://github.com/Kordi-Lab/Kordi/pull/1479
-[#1480]: https://github.com/Kordi-Lab/Kordi/pull/1480
-[#1481]: https://github.com/Kordi-Lab/Kordi/pull/1481
-[#1482]: https://github.com/Kordi-Lab/Kordi/pull/1482
-[#1483]: https://github.com/Kordi-Lab/Kordi/pull/1483
-[#1486]: https://github.com/Kordi-Lab/Kordi/pull/1486
-[#1488]: https://github.com/Kordi-Lab/Kordi/pull/1488
-[#1490]: https://github.com/Kordi-Lab/Kordi/pull/1490
-[#1496]: https://github.com/Kordi-Lab/Kordi/pull/1496
-[#1497]: https://github.com/Kordi-Lab/Kordi/pull/1497
-[#1500]: https://github.com/Kordi-Lab/Kordi/pull/1500
-[#1502]: https://github.com/Kordi-Lab/Kordi/pull/1502
-[#1503]: https://github.com/Kordi-Lab/Kordi/pull/1503
-[#1507]: https://github.com/Kordi-Lab/Kordi/pull/1507
-[#1509]: https://github.com/Kordi-Lab/Kordi/pull/1509
-[#1521]: https://github.com/Kordi-Lab/Kordi/issues/1521
-[#1528]: https://github.com/Kordi-Lab/Kordi/issues/1528
-[#1638]: https://github.com/Kordi-Lab/Kordi/pull/1638
-[#1660]: https://github.com/Kordi-Lab/Kordi/pull/1660
-[#1667]: https://github.com/Kordi-Lab/Kordi/pull/1667
-[#1669]: https://github.com/Kordi-Lab/Kordi/pull/1669
-[#1672]: https://github.com/Kordi-Lab/Kordi/pull/1672
-[#1698]: https://github.com/Kordi-Lab/Kordi/pull/1698
-[#1708]: https://github.com/Kordi-Lab/Kordi/pull/1708
-[#1712]: https://github.com/Kordi-Lab/Kordi/issues/1712
-[#1724]: https://github.com/Kordi-Lab/Kordi/pull/1724
-[#1741]: https://github.com/Kordi-Lab/Kordi/issues/1741
-[#1742]: https://github.com/Kordi-Lab/Kordi/pull/1742
-[#1745]: https://github.com/Kordi-Lab/Kordi/pull/1745
-[#1752]: https://github.com/Kordi-Lab/Kordi/pull/1752
-[#1754]: https://github.com/Kordi-Lab/Kordi/pull/1754
-[#1763]: https://github.com/Kordi-Lab/Kordi/pull/1763
-[#1765]: https://github.com/Kordi-Lab/Kordi/pull/1765
-[#1766]: https://github.com/Kordi-Lab/Kordi/pull/1766
-[#1767]: https://github.com/Kordi-Lab/Kordi/pull/1767
-[#1768]: https://github.com/Kordi-Lab/Kordi/pull/1768
-[#1769]: https://github.com/Kordi-Lab/Kordi/pull/1769
-[#1770]: https://github.com/Kordi-Lab/Kordi/pull/1770
-[#1773]: https://github.com/Kordi-Lab/Kordi/pull/1773
-[#1775]: https://github.com/Kordi-Lab/Kordi/pull/1775
-[#1777]: https://github.com/Kordi-Lab/Kordi/pull/1777
-[#1778]: https://github.com/Kordi-Lab/Kordi/pull/1778
-[#1779]: https://github.com/Kordi-Lab/Kordi/pull/1779
-[#1780]: https://github.com/Kordi-Lab/Kordi/pull/1780
-[#1781]: https://github.com/Kordi-Lab/Kordi/pull/1781
-[#1782]: https://github.com/Kordi-Lab/Kordi/pull/1782
-[#1783]: https://github.com/Kordi-Lab/Kordi/pull/1783
-[#1784]: https://github.com/Kordi-Lab/Kordi/pull/1784
-[#1785]: https://github.com/Kordi-Lab/Kordi/pull/1785
-[#1786]: https://github.com/Kordi-Lab/Kordi/pull/1786
-[#1787]: https://github.com/Kordi-Lab/Kordi/pull/1787
-[#1788]: https://github.com/Kordi-Lab/Kordi/pull/1788
-[#1789]: https://github.com/Kordi-Lab/Kordi/pull/1789
-[#1790]: https://github.com/Kordi-Lab/Kordi/pull/1790
-[#1791]: https://github.com/Kordi-Lab/Kordi/pull/1791
-[#1792]: https://github.com/Kordi-Lab/Kordi/pull/1792
+[#693]: https://github.com/Kordi-AI/Kordi/issues/693
+[#751]: https://github.com/Kordi-AI/Kordi/pull/751
+[#752]: https://github.com/Kordi-AI/Kordi/pull/752
+[#753]: https://github.com/Kordi-AI/Kordi/pull/753
+[#754]: https://github.com/Kordi-AI/Kordi/pull/754
+[#755]: https://github.com/Kordi-AI/Kordi/pull/755
+[#757]: https://github.com/Kordi-AI/Kordi/pull/757
+[#759]: https://github.com/Kordi-AI/Kordi/pull/759
+[#840]: https://github.com/Kordi-AI/Kordi/pull/840
+[#853]: https://github.com/Kordi-AI/Kordi/pull/853
+[#856]: https://github.com/Kordi-AI/Kordi/pull/856
+[#858]: https://github.com/Kordi-AI/Kordi/pull/858
+[#859]: https://github.com/Kordi-AI/Kordi/pull/859
+[#863]: https://github.com/Kordi-AI/Kordi/pull/863
+[#864]: https://github.com/Kordi-AI/Kordi/pull/864
+[#866]: https://github.com/Kordi-AI/Kordi/pull/866
+[#868]: https://github.com/Kordi-AI/Kordi/pull/868
+[#869]: https://github.com/Kordi-AI/Kordi/pull/869
+[#870]: https://github.com/Kordi-AI/Kordi/pull/870
+[#873]: https://github.com/Kordi-AI/Kordi/pull/873
+[#875]: https://github.com/Kordi-AI/Kordi/pull/875
+[#879]: https://github.com/Kordi-AI/Kordi/pull/879
+[#880]: https://github.com/Kordi-AI/Kordi/pull/880
+[#882]: https://github.com/Kordi-AI/Kordi/pull/882
+[#883]: https://github.com/Kordi-AI/Kordi/pull/883
+[#884]: https://github.com/Kordi-AI/Kordi/pull/884
+[#889]: https://github.com/Kordi-AI/Kordi/pull/889
+[#890]: https://github.com/Kordi-AI/Kordi/pull/890
+[#891]: https://github.com/Kordi-AI/Kordi/pull/891
+[#894]: https://github.com/Kordi-AI/Kordi/pull/894
+[#896]: https://github.com/Kordi-AI/Kordi/pull/896
+[#901]: https://github.com/Kordi-AI/Kordi/pull/901
+[#903]: https://github.com/Kordi-AI/Kordi/pull/903
+[#920]: https://github.com/Kordi-AI/Kordi/pull/920
+[#923]: https://github.com/Kordi-AI/Kordi/pull/923
+[#924]: https://github.com/Kordi-AI/Kordi/pull/924
+[#927]: https://github.com/Kordi-AI/Kordi/pull/927
+[#935]: https://github.com/Kordi-AI/Kordi/pull/935
+[#936]: https://github.com/Kordi-AI/Kordi/pull/936
+[#937]: https://github.com/Kordi-AI/Kordi/pull/937
+[#939]: https://github.com/Kordi-AI/Kordi/pull/939
+[#940]: https://github.com/Kordi-AI/Kordi/pull/940
+[#941]: https://github.com/Kordi-AI/Kordi/pull/941
+[#942]: https://github.com/Kordi-AI/Kordi/pull/942
+[#945]: https://github.com/Kordi-AI/Kordi/pull/945
+[#951]: https://github.com/Kordi-AI/Kordi/pull/951
+[#952]: https://github.com/Kordi-AI/Kordi/pull/952
+[#955]: https://github.com/Kordi-AI/Kordi/pull/955
+[#956]: https://github.com/Kordi-AI/Kordi/pull/956
+[#957]: https://github.com/Kordi-AI/Kordi/pull/957
+[#980]: https://github.com/Kordi-AI/Kordi/pull/980
+[#985]: https://github.com/Kordi-AI/Kordi/pull/985
+[#989]: https://github.com/Kordi-AI/Kordi/pull/989
+[#991]: https://github.com/Kordi-AI/Kordi/pull/991
+[#995]: https://github.com/Kordi-AI/Kordi/pull/995
+[#1010]: https://github.com/Kordi-AI/Kordi/pull/1010
+[#1012]: https://github.com/Kordi-AI/Kordi/pull/1012
+[#1013]: https://github.com/Kordi-AI/Kordi/pull/1013
+[#1014]: https://github.com/Kordi-AI/Kordi/pull/1014
+[#1015]: https://github.com/Kordi-AI/Kordi/pull/1015
+[#1016]: https://github.com/Kordi-AI/Kordi/pull/1016
+[#1017]: https://github.com/Kordi-AI/Kordi/pull/1017
+[#1018]: https://github.com/Kordi-AI/Kordi/pull/1018
+[#1021]: https://github.com/Kordi-AI/Kordi/pull/1021
+[#1025]: https://github.com/Kordi-AI/Kordi/pull/1025
+[#1028]: https://github.com/Kordi-AI/Kordi/pull/1028
+[#1029]: https://github.com/Kordi-AI/Kordi/pull/1029
+[#1032]: https://github.com/Kordi-AI/Kordi/pull/1032
+[#1033]: https://github.com/Kordi-AI/Kordi/pull/1033
+[#1034]: https://github.com/Kordi-AI/Kordi/pull/1034
+[#1036]: https://github.com/Kordi-AI/Kordi/pull/1036
+[#1038]: https://github.com/Kordi-AI/Kordi/pull/1038
+[#1041]: https://github.com/Kordi-AI/Kordi/pull/1041
+[#1043]: https://github.com/Kordi-AI/Kordi/pull/1043
+[#1044]: https://github.com/Kordi-AI/Kordi/pull/1044
+[#1045]: https://github.com/Kordi-AI/Kordi/pull/1045
+[#1050]: https://github.com/Kordi-AI/Kordi/pull/1050
+[#1051]: https://github.com/Kordi-AI/Kordi/pull/1051
+[#1057]: https://github.com/Kordi-AI/Kordi/pull/1057
+[#1060]: https://github.com/Kordi-AI/Kordi/pull/1060
+[#1068]: https://github.com/Kordi-AI/Kordi/pull/1068
+[#1074]: https://github.com/Kordi-AI/Kordi/pull/1074
+[#1075]: https://github.com/Kordi-AI/Kordi/pull/1075
+[#1076]: https://github.com/Kordi-AI/Kordi/pull/1076
+[#1077]: https://github.com/Kordi-AI/Kordi/pull/1077
+[#1079]: https://github.com/Kordi-AI/Kordi/pull/1079
+[#1080]: https://github.com/Kordi-AI/Kordi/pull/1080
+[#1081]: https://github.com/Kordi-AI/Kordi/pull/1081
+[#1082]: https://github.com/Kordi-AI/Kordi/pull/1082
+[#1084]: https://github.com/Kordi-AI/Kordi/pull/1084
+[#1102]: https://github.com/Kordi-AI/Kordi/issues/1102
+[#1179]: https://github.com/Kordi-AI/Kordi/issues/1179
+[#1181]: https://github.com/Kordi-AI/Kordi/pull/1181
+[#1212]: https://github.com/Kordi-AI/Kordi/pull/1212
+[#1213]: https://github.com/Kordi-AI/Kordi/pull/1213
+[#1215]: https://github.com/Kordi-AI/Kordi/pull/1215
+[#1216]: https://github.com/Kordi-AI/Kordi/pull/1216
+[#1217]: https://github.com/Kordi-AI/Kordi/pull/1217
+[#1219]: https://github.com/Kordi-AI/Kordi/pull/1219
+[#1220]: https://github.com/Kordi-AI/Kordi/pull/1220
+[#1221]: https://github.com/Kordi-AI/Kordi/pull/1221
+[#1224]: https://github.com/Kordi-AI/Kordi/pull/1224
+[#1226]: https://github.com/Kordi-AI/Kordi/pull/1226
+[#1228]: https://github.com/Kordi-AI/Kordi/pull/1228
+[#1230]: https://github.com/Kordi-AI/Kordi/pull/1230
+[#1231]: https://github.com/Kordi-AI/Kordi/pull/1231
+[#1235]: https://github.com/Kordi-AI/Kordi/pull/1235
+[#1236]: https://github.com/Kordi-AI/Kordi/pull/1236
+[#1237]: https://github.com/Kordi-AI/Kordi/pull/1237
+[#1239]: https://github.com/Kordi-AI/Kordi/pull/1239
+[#1240]: https://github.com/Kordi-AI/Kordi/pull/1240
+[#1241]: https://github.com/Kordi-AI/Kordi/pull/1241
+[#1243]: https://github.com/Kordi-AI/Kordi/pull/1243
+[#1244]: https://github.com/Kordi-AI/Kordi/pull/1244
+[#1245]: https://github.com/Kordi-AI/Kordi/pull/1245
+[#1251]: https://github.com/Kordi-AI/Kordi/pull/1251
+[#1254]: https://github.com/Kordi-AI/Kordi/pull/1254
+[#1255]: https://github.com/Kordi-AI/Kordi/pull/1255
+[#1256]: https://github.com/Kordi-AI/Kordi/pull/1256
+[#1258]: https://github.com/Kordi-AI/Kordi/pull/1258
+[#1272]: https://github.com/Kordi-AI/Kordi/pull/1272
+[#1273]: https://github.com/Kordi-AI/Kordi/pull/1273
+[#1275]: https://github.com/Kordi-AI/Kordi/pull/1275
+[#1276]: https://github.com/Kordi-AI/Kordi/pull/1276
+[#1278]: https://github.com/Kordi-AI/Kordi/pull/1278
+[#1280]: https://github.com/Kordi-AI/Kordi/pull/1280
+[#1283]: https://github.com/Kordi-AI/Kordi/pull/1283
+[#1284]: https://github.com/Kordi-AI/Kordi/pull/1284
+[#1286]: https://github.com/Kordi-AI/Kordi/pull/1286
+[#1287]: https://github.com/Kordi-AI/Kordi/pull/1287
+[#1288]: https://github.com/Kordi-AI/Kordi/pull/1288
+[#1289]: https://github.com/Kordi-AI/Kordi/pull/1289
+[#1290]: https://github.com/Kordi-AI/Kordi/pull/1290
+[#1292]: https://github.com/Kordi-AI/Kordi/pull/1292
+[#1297]: https://github.com/Kordi-AI/Kordi/pull/1297
+[#1298]: https://github.com/Kordi-AI/Kordi/pull/1298
+[#1300]: https://github.com/Kordi-AI/Kordi/pull/1300
+[#1301]: https://github.com/Kordi-AI/Kordi/pull/1301
+[#1306]: https://github.com/Kordi-AI/Kordi/pull/1306
+[#1307]: https://github.com/Kordi-AI/Kordi/pull/1307
+[#1309]: https://github.com/Kordi-AI/Kordi/pull/1309
+[#1310]: https://github.com/Kordi-AI/Kordi/pull/1310
+[#1312]: https://github.com/Kordi-AI/Kordi/pull/1312
+[#1315]: https://github.com/Kordi-AI/Kordi/pull/1315
+[#1318]: https://github.com/Kordi-AI/Kordi/pull/1318
+[#1321]: https://github.com/Kordi-AI/Kordi/pull/1321
+[#1323]: https://github.com/Kordi-AI/Kordi/pull/1323
+[#1324]: https://github.com/Kordi-AI/Kordi/pull/1324
+[#1329]: https://github.com/Kordi-AI/Kordi/pull/1329
+[#1338]: https://github.com/Kordi-AI/Kordi/pull/1338
+[#1340]: https://github.com/Kordi-AI/Kordi/pull/1340
+[#1341]: https://github.com/Kordi-AI/Kordi/pull/1341
+[#1344]: https://github.com/Kordi-AI/Kordi/pull/1344
+[#1345]: https://github.com/Kordi-AI/Kordi/pull/1345
+[#1348]: https://github.com/Kordi-AI/Kordi/pull/1348
+[#1350]: https://github.com/Kordi-AI/Kordi/pull/1350
+[#1352]: https://github.com/Kordi-AI/Kordi/pull/1352
+[#1354]: https://github.com/Kordi-AI/Kordi/pull/1354
+[#1355]: https://github.com/Kordi-AI/Kordi/pull/1355
+[#1358]: https://github.com/Kordi-AI/Kordi/pull/1358
+[#1363]: https://github.com/Kordi-AI/Kordi/pull/1363
+[#1365]: https://github.com/Kordi-AI/Kordi/issues/1365
+[#1372]: https://github.com/Kordi-AI/Kordi/pull/1372
+[#1389]: https://github.com/Kordi-AI/Kordi/pull/1389
+[#1390]: https://github.com/Kordi-AI/Kordi/pull/1390
+[#1391]: https://github.com/Kordi-AI/Kordi/pull/1391
+[#1398]: https://github.com/Kordi-AI/Kordi/pull/1398
+[#1404]: https://github.com/Kordi-AI/Kordi/pull/1404
+[#1409]: https://github.com/Kordi-AI/Kordi/pull/1409
+[#1412]: https://github.com/Kordi-AI/Kordi/pull/1412
+[#1417]: https://github.com/Kordi-AI/Kordi/pull/1417
+[#1421]: https://github.com/Kordi-AI/Kordi/pull/1421
+[#1429]: https://github.com/Kordi-AI/Kordi/pull/1429
+[#1431]: https://github.com/Kordi-AI/Kordi/pull/1431
+[#1433]: https://github.com/Kordi-AI/Kordi/pull/1433
+[#1436]: https://github.com/Kordi-AI/Kordi/pull/1436
+[#1437]: https://github.com/Kordi-AI/Kordi/pull/1437
+[#1440]: https://github.com/Kordi-AI/Kordi/pull/1440
+[#1442]: https://github.com/Kordi-AI/Kordi/pull/1442
+[#1443]: https://github.com/Kordi-AI/Kordi/pull/1443
+[#1444]: https://github.com/Kordi-AI/Kordi/pull/1444
+[#1445]: https://github.com/Kordi-AI/Kordi/pull/1445
+[#1449]: https://github.com/Kordi-AI/Kordi/pull/1449
+[#1451]: https://github.com/Kordi-AI/Kordi/pull/1451
+[#1454]: https://github.com/Kordi-AI/Kordi/pull/1454
+[#1460]: https://github.com/Kordi-AI/Kordi/pull/1460
+[#1462]: https://github.com/Kordi-AI/Kordi/pull/1462
+[#1465]: https://github.com/Kordi-AI/Kordi/pull/1465
+[#1467]: https://github.com/Kordi-AI/Kordi/pull/1467
+[#1469]: https://github.com/Kordi-AI/Kordi/pull/1469
+[#1471]: https://github.com/Kordi-AI/Kordi/pull/1471
+[#1473]: https://github.com/Kordi-AI/Kordi/pull/1473
+[#1474]: https://github.com/Kordi-AI/Kordi/issues/1474
+[#1479]: https://github.com/Kordi-AI/Kordi/pull/1479
+[#1480]: https://github.com/Kordi-AI/Kordi/pull/1480
+[#1481]: https://github.com/Kordi-AI/Kordi/pull/1481
+[#1482]: https://github.com/Kordi-AI/Kordi/pull/1482
+[#1483]: https://github.com/Kordi-AI/Kordi/pull/1483
+[#1486]: https://github.com/Kordi-AI/Kordi/pull/1486
+[#1488]: https://github.com/Kordi-AI/Kordi/pull/1488
+[#1490]: https://github.com/Kordi-AI/Kordi/pull/1490
+[#1496]: https://github.com/Kordi-AI/Kordi/pull/1496
+[#1497]: https://github.com/Kordi-AI/Kordi/pull/1497
+[#1500]: https://github.com/Kordi-AI/Kordi/pull/1500
+[#1502]: https://github.com/Kordi-AI/Kordi/pull/1502
+[#1503]: https://github.com/Kordi-AI/Kordi/pull/1503
+[#1507]: https://github.com/Kordi-AI/Kordi/pull/1507
+[#1509]: https://github.com/Kordi-AI/Kordi/pull/1509
+[#1521]: https://github.com/Kordi-AI/Kordi/issues/1521
+[#1528]: https://github.com/Kordi-AI/Kordi/issues/1528
+[#1638]: https://github.com/Kordi-AI/Kordi/pull/1638
+[#1660]: https://github.com/Kordi-AI/Kordi/pull/1660
+[#1667]: https://github.com/Kordi-AI/Kordi/pull/1667
+[#1669]: https://github.com/Kordi-AI/Kordi/pull/1669
+[#1672]: https://github.com/Kordi-AI/Kordi/pull/1672
+[#1698]: https://github.com/Kordi-AI/Kordi/pull/1698
+[#1708]: https://github.com/Kordi-AI/Kordi/pull/1708
+[#1712]: https://github.com/Kordi-AI/Kordi/issues/1712
+[#1724]: https://github.com/Kordi-AI/Kordi/pull/1724
+[#1741]: https://github.com/Kordi-AI/Kordi/issues/1741
+[#1742]: https://github.com/Kordi-AI/Kordi/pull/1742
+[#1745]: https://github.com/Kordi-AI/Kordi/pull/1745
+[#1752]: https://github.com/Kordi-AI/Kordi/pull/1752
+[#1754]: https://github.com/Kordi-AI/Kordi/pull/1754
+[#1763]: https://github.com/Kordi-AI/Kordi/pull/1763
+[#1765]: https://github.com/Kordi-AI/Kordi/pull/1765
+[#1766]: https://github.com/Kordi-AI/Kordi/pull/1766
+[#1767]: https://github.com/Kordi-AI/Kordi/pull/1767
+[#1768]: https://github.com/Kordi-AI/Kordi/pull/1768
+[#1769]: https://github.com/Kordi-AI/Kordi/pull/1769
+[#1770]: https://github.com/Kordi-AI/Kordi/pull/1770
+[#1773]: https://github.com/Kordi-AI/Kordi/pull/1773
+[#1775]: https://github.com/Kordi-AI/Kordi/pull/1775
+[#1777]: https://github.com/Kordi-AI/Kordi/pull/1777
+[#1778]: https://github.com/Kordi-AI/Kordi/pull/1778
+[#1779]: https://github.com/Kordi-AI/Kordi/pull/1779
+[#1780]: https://github.com/Kordi-AI/Kordi/pull/1780
+[#1781]: https://github.com/Kordi-AI/Kordi/pull/1781
+[#1782]: https://github.com/Kordi-AI/Kordi/pull/1782
+[#1783]: https://github.com/Kordi-AI/Kordi/pull/1783
+[#1784]: https://github.com/Kordi-AI/Kordi/pull/1784
+[#1785]: https://github.com/Kordi-AI/Kordi/pull/1785
+[#1786]: https://github.com/Kordi-AI/Kordi/pull/1786
+[#1787]: https://github.com/Kordi-AI/Kordi/pull/1787
+[#1788]: https://github.com/Kordi-AI/Kordi/pull/1788
+[#1789]: https://github.com/Kordi-AI/Kordi/pull/1789
+[#1790]: https://github.com/Kordi-AI/Kordi/pull/1790
+[#1791]: https://github.com/Kordi-AI/Kordi/pull/1791
+[#1792]: https://github.com/Kordi-AI/Kordi/pull/1792
+[#1803]: https://github.com/Kordi-AI/Kordi/pull/1803
+[#1805]: https://github.com/Kordi-AI/Kordi/pull/1805
+[#1813]: https://github.com/Kordi-AI/Kordi/pull/1813
+[#1822]: https://github.com/Kordi-AI/Kordi/pull/1822
+[#1827]: https://github.com/Kordi-AI/Kordi/pull/1827
+[#1839]: https://github.com/Kordi-AI/Kordi/pull/1839
+[#1861]: https://github.com/Kordi-AI/Kordi/pull/1861
+[#1862]: https://github.com/Kordi-AI/Kordi/pull/1862
+[#1863]: https://github.com/Kordi-AI/Kordi/pull/1863
+[#1872]: https://github.com/Kordi-AI/Kordi/pull/1872
+[#1879]: https://github.com/Kordi-AI/Kordi/pull/1879
+[#1881]: https://github.com/Kordi-AI/Kordi/pull/1881
+[#1882]: https://github.com/Kordi-AI/Kordi/pull/1882
+[#1884]: https://github.com/Kordi-AI/Kordi/pull/1884
+[#1891]: https://github.com/Kordi-AI/Kordi/pull/1891
+[#1897]: https://github.com/Kordi-AI/Kordi/pull/1897
+[#1900]: https://github.com/Kordi-AI/Kordi/pull/1900
+[#1904]: https://github.com/Kordi-AI/Kordi/pull/1904
+[#1914]: https://github.com/Kordi-AI/Kordi/pull/1914
+[#1916]: https://github.com/Kordi-AI/Kordi/pull/1916
+[#1930]: https://github.com/Kordi-AI/Kordi/pull/1930
+[#1932]: https://github.com/Kordi-AI/Kordi/pull/1932
+[#1936]: https://github.com/Kordi-AI/Kordi/pull/1936
+[#1948]: https://github.com/Kordi-AI/Kordi/pull/1948
+[#1960]: https://github.com/Kordi-AI/Kordi/pull/1960
+[#1963]: https://github.com/Kordi-AI/Kordi/pull/1963
+[#1964]: https://github.com/Kordi-AI/Kordi/pull/1964
+[#1976]: https://github.com/Kordi-AI/Kordi/pull/1976
+[#1983]: https://github.com/Kordi-AI/Kordi/pull/1983
+[#1997]: https://github.com/Kordi-AI/Kordi/pull/1997
+[#1999]: https://github.com/Kordi-AI/Kordi/pull/1999
+[#2000]: https://github.com/Kordi-AI/Kordi/pull/2000
+[#2005]: https://github.com/Kordi-AI/Kordi/pull/2005
+[#2021]: https://github.com/Kordi-AI/Kordi/pull/2021
+[#2048]: https://github.com/Kordi-AI/Kordi/pull/2048
+[#2056]: https://github.com/Kordi-AI/Kordi/pull/2056
+[#2063]: https://github.com/Kordi-AI/Kordi/pull/2063
+[#2065]: https://github.com/Kordi-AI/Kordi/pull/2065
+[#2067]: https://github.com/Kordi-AI/Kordi/pull/2067
+[#2071]: https://github.com/Kordi-AI/Kordi/pull/2071
+[#2077]: https://github.com/Kordi-AI/Kordi/pull/2077
+[#2078]: https://github.com/Kordi-AI/Kordi/pull/2078
+[#2086]: https://github.com/Kordi-AI/Kordi/pull/2086
+[#2090]: https://github.com/Kordi-AI/Kordi/pull/2090
+[#2092]: https://github.com/Kordi-AI/Kordi/pull/2092
+[#2105]: https://github.com/Kordi-AI/Kordi/pull/2105
+[#2106]: https://github.com/Kordi-AI/Kordi/pull/2106
+[#2108]: https://github.com/Kordi-AI/Kordi/pull/2108
+[#2110]: https://github.com/Kordi-AI/Kordi/pull/2110
+[#2112]: https://github.com/Kordi-AI/Kordi/pull/2112
+[#2115]: https://github.com/Kordi-AI/Kordi/pull/2115
+[#2118]: https://github.com/Kordi-AI/Kordi/pull/2118
+[#2120]: https://github.com/Kordi-AI/Kordi/pull/2120
+[#2122]: https://github.com/Kordi-AI/Kordi/pull/2122
+[#2124]: https://github.com/Kordi-AI/Kordi/pull/2124
+[#2126]: https://github.com/Kordi-AI/Kordi/pull/2126
+[#2172]: https://github.com/Kordi-AI/Kordi/pull/2172
+[#2133]: https://github.com/Kordi-AI/Kordi/pull/2133
+[#2136]: https://github.com/Kordi-AI/Kordi/pull/2136
+[#2138]: https://github.com/Kordi-AI/Kordi/pull/2138
+[#2144]: https://github.com/Kordi-AI/Kordi/pull/2144
+[#2145]: https://github.com/Kordi-AI/Kordi/pull/2145
+[#2149]: https://github.com/Kordi-AI/Kordi/pull/2149
+[#2150]: https://github.com/Kordi-AI/Kordi/pull/2150
+[#2153]: https://github.com/Kordi-AI/Kordi/pull/2153
+[#2151]: https://github.com/Kordi-AI/Kordi/pull/2151
+[#2208]: https://github.com/Kordi-AI/Kordi/pull/2208
+[#2215]: https://github.com/Kordi-AI/Kordi/pull/2215
+[#2218]: https://github.com/Kordi-AI/Kordi/pull/2218
+[#2219]: https://github.com/Kordi-AI/Kordi/pull/2219
+[#2220]: https://github.com/Kordi-AI/Kordi/pull/2220
+[#2221]: https://github.com/Kordi-AI/Kordi/pull/2221
+[#2224]: https://github.com/Kordi-AI/Kordi/pull/2224
+[#2225]: https://github.com/Kordi-AI/Kordi/pull/2225
+[#2227]: https://github.com/Kordi-AI/Kordi/pull/2227
+[#2228]: https://github.com/Kordi-AI/Kordi/pull/2228
+[#2229]: https://github.com/Kordi-AI/Kordi/pull/2229
+[#2233]: https://github.com/Kordi-AI/Kordi/pull/2233
+[#2237]: https://github.com/Kordi-AI/Kordi/pull/2237
+[#2241]: https://github.com/Kordi-AI/Kordi/pull/2241
+[#2245]: https://github.com/Kordi-AI/Kordi/pull/2245
+[#2255]: https://github.com/Kordi-AI/Kordi/pull/2255
+[#2263]: https://github.com/Kordi-AI/Kordi/pull/2263
+[#2279]: https://github.com/Kordi-AI/Kordi/pull/2279
+[#2287]: https://github.com/Kordi-AI/Kordi/pull/2287
+[#2296]: https://github.com/Kordi-AI/Kordi/pull/2296
+[#2301]: https://github.com/Kordi-AI/Kordi/pull/2301
+[#2302]: https://github.com/Kordi-AI/Kordi/pull/2302
+[#2309]: https://github.com/Kordi-AI/Kordi/pull/2309
+[#2313]: https://github.com/Kordi-AI/Kordi/pull/2313
+[#2314]: https://github.com/Kordi-AI/Kordi/pull/2314
+[#2316]: https://github.com/Kordi-AI/Kordi/pull/2316
+[#2320]: https://github.com/Kordi-AI/Kordi/pull/2320
+[#2342]: https://github.com/Kordi-AI/Kordi/pull/2342
+[#2348]: https://github.com/Kordi-AI/Kordi/pull/2348
+[#2350]: https://github.com/Kordi-AI/Kordi/pull/2350
+[#2351]: https://github.com/Kordi-AI/Kordi/pull/2351
+[#2352]: https://github.com/Kordi-AI/Kordi/pull/2352
+[#2353]: https://github.com/Kordi-AI/Kordi/pull/2353
+[#2354]: https://github.com/Kordi-AI/Kordi/pull/2354
+[#2355]: https://github.com/Kordi-AI/Kordi/pull/2355
+[#2361]: https://github.com/Kordi-AI/Kordi/pull/2361
+[#2367]: https://github.com/Kordi-AI/Kordi/pull/2367
+[#2368]: https://github.com/Kordi-AI/Kordi/pull/2368
+[#2369]: https://github.com/Kordi-AI/Kordi/pull/2369
+[#2370]: https://github.com/Kordi-AI/Kordi/pull/2370
+[#2371]: https://github.com/Kordi-AI/Kordi/pull/2371
+[#2374]: https://github.com/Kordi-AI/Kordi/pull/2374
+[#2380]: https://github.com/Kordi-AI/Kordi/pull/2380
+[#2386]: https://github.com/Kordi-AI/Kordi/pull/2386
+[#2388]: https://github.com/Kordi-AI/Kordi/pull/2388
+[#2390]: https://github.com/Kordi-AI/Kordi/pull/2390
+[#2391]: https://github.com/Kordi-AI/Kordi/pull/2391
+[#2394]: https://github.com/Kordi-AI/Kordi/pull/2394
+[#2396]: https://github.com/Kordi-AI/Kordi/pull/2396
+[#2398]: https://github.com/Kordi-AI/Kordi/pull/2398
+[#2402]: https://github.com/Kordi-AI/Kordi/pull/2402
+[#2406]: https://github.com/Kordi-AI/Kordi/pull/2406
+[#2409]: https://github.com/Kordi-AI/Kordi/pull/2409
+[#2399]: https://github.com/Kordi-AI/Kordi/pull/2399
+[#2416]: https://github.com/Kordi-AI/Kordi/pull/2416
+[#2418]: https://github.com/Kordi-AI/Kordi/pull/2418
+[#2435]: https://github.com/Kordi-AI/Kordi/pull/2435
+[#2437]: https://github.com/Kordi-AI/Kordi/pull/2437
+[#2442]: https://github.com/Kordi-AI/Kordi/pull/2442
+[#2443]: https://github.com/Kordi-AI/Kordi/pull/2443
+[#2444]: https://github.com/Kordi-AI/Kordi/pull/2444
+[#2445]: https://github.com/Kordi-AI/Kordi/pull/2445
+[#2449]: https://github.com/Kordi-AI/Kordi/pull/2449
+[#2452]: https://github.com/Kordi-AI/Kordi/pull/2452
+[#2456]: https://github.com/Kordi-AI/Kordi/pull/2456
+[#2457]: https://github.com/Kordi-AI/Kordi/pull/2457
+[#2458]: https://github.com/Kordi-AI/Kordi/pull/2458
+[#2459]: https://github.com/Kordi-AI/Kordi/pull/2459
+[#2465]: https://github.com/Kordi-AI/Kordi/pull/2465
+[#2466]: https://github.com/Kordi-AI/Kordi/pull/2466
+[#2469]: https://github.com/Kordi-AI/Kordi/pull/2469
+[#2470]: https://github.com/Kordi-AI/Kordi/pull/2470
+[#2473]: https://github.com/Kordi-AI/Kordi/pull/2473
+[#2479]: https://github.com/Kordi-AI/Kordi/pull/2479
+[#2480]: https://github.com/Kordi-AI/Kordi/pull/2480
+[#2485]: https://github.com/Kordi-AI/Kordi/pull/2485
+[#2486]: https://github.com/Kordi-AI/Kordi/pull/2486
+[#2487]: https://github.com/Kordi-AI/Kordi/pull/2487
+[#2489]: https://github.com/Kordi-AI/Kordi/pull/2489
+[#2490]: https://github.com/Kordi-AI/Kordi/pull/2490
+[#2491]: https://github.com/Kordi-AI/Kordi/pull/2491
+[#2493]: https://github.com/Kordi-AI/Kordi/pull/2493
+[#2494]: https://github.com/Kordi-AI/Kordi/pull/2494
+[#2495]: https://github.com/Kordi-AI/Kordi/pull/2495
+[#2496]: https://github.com/Kordi-AI/Kordi/pull/2496
+[#2498]: https://github.com/Kordi-AI/Kordi/pull/2498
+[#2499]: https://github.com/Kordi-AI/Kordi/pull/2499
+[#2501]: https://github.com/Kordi-AI/Kordi/pull/2501
+[#2502]: https://github.com/Kordi-AI/Kordi/pull/2502
+[#2505]: https://github.com/Kordi-AI/Kordi/pull/2505
+[#2517]: https://github.com/Kordi-AI/Kordi/pull/2517
+[#2522]: https://github.com/Kordi-AI/Kordi/pull/2522
+[#2524]: https://github.com/Kordi-AI/Kordi/pull/2524
+[#2526]: https://github.com/Kordi-AI/Kordi/pull/2526
+[#2529]: https://github.com/Kordi-AI/Kordi/pull/2529
+[#2532]: https://github.com/Kordi-AI/Kordi/pull/2532
+[#2534]: https://github.com/Kordi-AI/Kordi/pull/2534
+[#2535]: https://github.com/Kordi-AI/Kordi/pull/2535
+[#2538]: https://github.com/Kordi-AI/Kordi/pull/2538
+[#2539]: https://github.com/Kordi-AI/Kordi/pull/2539
+[#2540]: https://github.com/Kordi-AI/Kordi/pull/2540
+[#2543]: https://github.com/Kordi-AI/Kordi/pull/2543
+[#2546]: https://github.com/Kordi-AI/Kordi/pull/2546
+[#2547]: https://github.com/Kordi-AI/Kordi/pull/2547
+[#2549]: https://github.com/Kordi-AI/Kordi/pull/2549
+[#2550]: https://github.com/Kordi-AI/Kordi/pull/2550
+[#2553]: https://github.com/Kordi-AI/Kordi/pull/2553
+[#2554]: https://github.com/Kordi-AI/Kordi/pull/2554
+[#2556]: https://github.com/Kordi-AI/Kordi/pull/2556
+[#2558]: https://github.com/Kordi-AI/Kordi/pull/2558
+[#2561]: https://github.com/Kordi-AI/Kordi/pull/2561
+[#2563]: https://github.com/Kordi-AI/Kordi/pull/2563
+[#2564]: https://github.com/Kordi-AI/Kordi/pull/2564
+[#2567]: https://github.com/Kordi-AI/Kordi/pull/2567
+[#2570]: https://github.com/Kordi-AI/Kordi/pull/2570
+[#2572]: https://github.com/Kordi-AI/Kordi/pull/2572
+[#2574]: https://github.com/Kordi-AI/Kordi/pull/2574
+[#2575]: https://github.com/Kordi-AI/Kordi/pull/2575
+[#2580]: https://github.com/Kordi-AI/Kordi/pull/2580
+[#2582]: https://github.com/Kordi-AI/Kordi/pull/2582
+[#2591]: https://github.com/Kordi-AI/Kordi/pull/2591
+[#2610]: https://github.com/Kordi-AI/Kordi/pull/2610
+[#2613]: https://github.com/Kordi-AI/Kordi/pull/2613
+[#2615]: https://github.com/Kordi-AI/Kordi/pull/2615
+[#2617]: https://github.com/Kordi-AI/Kordi/pull/2617
+[#2621]: https://github.com/Kordi-AI/Kordi/pull/2621
+[#2622]: https://github.com/Kordi-AI/Kordi/pull/2622
+[#2623]: https://github.com/Kordi-AI/Kordi/pull/2623
+[#2624]: https://github.com/Kordi-AI/Kordi/pull/2624
+[#2626]: https://github.com/Kordi-AI/Kordi/pull/2626
+[#2628]: https://github.com/Kordi-AI/Kordi/pull/2628
+[#2632]: https://github.com/Kordi-AI/Kordi/pull/2632
+[#2634]: https://github.com/Kordi-AI/Kordi/pull/2634
+[#2635]: https://github.com/Kordi-AI/Kordi/pull/2635
+[#2637]: https://github.com/Kordi-AI/Kordi/pull/2637

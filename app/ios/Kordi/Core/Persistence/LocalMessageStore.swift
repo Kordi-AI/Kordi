@@ -31,9 +31,12 @@ final class CachedConversationRecord {
     var sessionId: String
     var agentDisplayName: String?
     var groupSpaceId: String?
+    var groupCreatorAccountId: String?
     var groupParticipantsJSON: String?
     var messageCount: Int?
     var forkedFromSessionId: String?
+    var personalAgentId: String?
+    var peerAccountDeleted: Bool = false
 
     init(accountId: String, conversation: ConversationSummary) {
         id = scopedCacheRecordID(accountId: accountId, entityId: conversation.id)
@@ -58,8 +61,11 @@ final class CachedConversationRecord {
         sessionId = conversation.sessionId
         agentDisplayName = conversation.agentDisplayName
         groupSpaceId = conversation.groupSpaceId
+        groupCreatorAccountId = conversation.groupCreatorAccountId
         messageCount = conversation.messageCount
         forkedFromSessionId = conversation.forkedFromSessionId
+        personalAgentId = conversation.personalAgentId
+        peerAccountDeleted = conversation.peerAccountDeleted
         groupParticipantsJSON = try? String(
             data: JSONEncoder().encode(conversation.groupParticipants),
             encoding: .utf8
@@ -75,7 +81,7 @@ final class CachedConversationRecord {
         let lastAttachment = lastAttachmentJSON
             .flatMap { $0.data(using: .utf8) }
             .flatMap { try? JSONDecoder().decode(ChatAttachment.self, from: $0) }
-        return ConversationSummary(
+        var conversation = ConversationSummary(
             id: conversationId,
             kind: kind,
             peerAccountId: peerAccountId,
@@ -91,12 +97,16 @@ final class CachedConversationRecord {
             sessionId: sessionId,
             agentDisplayName: agentDisplayName,
             groupSpaceId: groupSpaceId,
+            groupCreatorAccountId: groupCreatorAccountId,
             groupParticipants: groupParticipants,
             messageCount: messageCount,
             forkedFromSessionId: forkedFromSessionId,
             unreadMentionCount: unreadMentionCount,
             lastReadSequence: lastReadSequence
         )
+        conversation.personalAgentId = personalAgentId
+        conversation.peerAccountDeleted = peerAccountDeleted
+        return conversation
     }
 }
 
@@ -109,6 +119,7 @@ final class CachedMessageRecord {
     var conversationId: String
     var conversationSequence: Int64?
     var localTimelineAnchorID: String? = nil
+    var timelineSequence: Int64? = nil
     var author: String
     var authorName: String
     var senderOwnerName: String?
@@ -131,6 +142,7 @@ final class CachedMessageRecord {
     var backgroundAgentSessionsJSON: String?
     var reactionsJSON: String?
     var mentionsJSON: String?
+    var sourcesJSON: String?
 
     init(accountId: String, message: ChatMessage) {
         id = scopedCacheRecordID(accountId: accountId, entityId: message.id)
@@ -140,6 +152,7 @@ final class CachedMessageRecord {
         conversationId = message.conversationId
         conversationSequence = message.conversationSequence
         localTimelineAnchorID = message.localTimelineAnchorID
+        timelineSequence = message.timelineSequence
         author = message.author.rawValue
         authorName = message.authorName
         senderOwnerName = message.senderOwnerName
@@ -162,6 +175,7 @@ final class CachedMessageRecord {
         backgroundAgentSessionsJSON = Self.encode(message.backgroundAgentSessions)
         reactionsJSON = Self.encode(message.reactions)
         mentionsJSON = Self.encode(message.mentions)
+        sourcesJSON = message.sources.isEmpty ? nil : Self.encode(message.sources)
     }
 
     func update(from message: ChatMessage) {
@@ -169,6 +183,7 @@ final class CachedMessageRecord {
         conversationId = message.conversationId
         conversationSequence = message.conversationSequence
         localTimelineAnchorID = message.localTimelineAnchorID
+        timelineSequence = message.timelineSequence
         author = message.author.rawValue
         authorName = message.authorName
         senderOwnerName = message.senderOwnerName
@@ -191,6 +206,7 @@ final class CachedMessageRecord {
         backgroundAgentSessionsJSON = Self.encode(message.backgroundAgentSessions)
         reactionsJSON = Self.encode(message.reactions)
         mentionsJSON = Self.encode(message.mentions)
+        sourcesJSON = message.sources.isEmpty ? nil : Self.encode(message.sources)
     }
 
     var value: ChatMessage? {
@@ -203,6 +219,7 @@ final class CachedMessageRecord {
             conversationId: conversationId,
             conversationSequence: conversationSequence,
             localTimelineAnchorID: localTimelineAnchorID,
+            timelineSequence: timelineSequence,
             author: author,
             authorName: authorName,
             senderOwnerName: senderOwnerName,
@@ -230,6 +247,7 @@ final class CachedMessageRecord {
                 [BackgroundAgentSession].self,
                 from: backgroundAgentSessionsJSON
             ) ?? [],
+            sources: Self.decode(MessageSourceList.self, from: sourcesJSON)?.values ?? [],
             reactions: Self.decode([MessageReaction].self, from: reactionsJSON) ?? []
         )
     }
@@ -644,6 +662,21 @@ final class LocalMessageStore {
             conversationFingerprints[accountId] = nil
             messageFingerprints[accountId] = nil
             messageHasEarlier[accountId] = nil
+        } catch {
+            context.rollback()
+        }
+    }
+
+    /// Removes every account's cached conversations and messages.
+    func clearAll() {
+        do {
+            try context.fetch(FetchDescriptor<CachedConversationRecord>()).forEach(context.delete)
+            try context.fetch(FetchDescriptor<CachedMessageRecord>()).forEach(context.delete)
+            try context.fetch(FetchDescriptor<CachedMessagePageRecord>()).forEach(context.delete)
+            try context.save()
+            conversationFingerprints = [:]
+            messageFingerprints = [:]
+            messageHasEarlier = [:]
         } catch {
             context.rollback()
         }

@@ -2,8 +2,11 @@ import { invoke } from '@tauri-apps/api/core';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { ErrorLine, withoutTryAgain } from '@/components/ui/errors';
 import { SettingsRow, SettingsSection } from '@/kordi-app/components/settingsLayout';
+import { settingsType } from '@/kordi-app/components/settingsType';
 
+import { ConnectorChannelsSection } from './ConnectorChannelsSection';
 import { ConnectorDetailView } from './ConnectorDetailView';
 import { ConnectorDialogs } from './ConnectorDialogs';
 import type { ConnectorsClient } from './connectorsClient';
@@ -21,7 +24,8 @@ import {
   type ConnectorProviderId,
   type ConnectorState,
 } from './connectorsModel';
-import { connectorIcons, denseNavRowsClass, macPermissionHelp, type ConnectorDialog } from './connectorsPanelConstants';
+import { ConnectorLogo } from './ConnectorLogo';
+import { denseNavRowsClass, macPermissionHelp, type ConnectorDialog } from './connectorsPanelConstants';
 import { ConnectorBadge } from './connectorsPanelShared';
 
 function errorMessage(caught: unknown, fallback: string): string {
@@ -85,7 +89,7 @@ export function ConnectorsSettingsPanel({
   const idPrefix = useId();
   // Only the latest `list()` may update the panel, so a superseded client cannot.
   const listRequestRef = useRef(0);
-  // The pending connect or act grant, aborted when the dialog closes.
+  // The pending connect or act grant, aborted only by the dialog's Cancel.
   const flowRef = useRef<AbortController | null>(null);
 
   const refresh = useCallback(async ({ quiet = false }: { quiet?: boolean } = {}) => {
@@ -105,7 +109,10 @@ export function ConnectorsSettingsPanel({
     }
   }, [client]);
 
-  useEffect(() => () => { flowRef.current?.abort(); }, []);
+  // Leaving the panel (closing Settings, switching tabs) does not abort a
+  // pending sign-in: the browser step can take minutes, and the loopback
+  // listener must stay up for the redirect. The flow finishes on its own and
+  // stops at its 10-minute timeout; the next list shows the result.
 
   useEffect(() => {
     let active = true;
@@ -311,6 +318,9 @@ export function ConnectorsSettingsPanel({
     const busy = busyProviderId === definition.providerId;
     const status = state?.status ?? 'not_connected';
     if (definition.availability === 'coming_later' || status === 'connected') return null;
+    if (state?.oauthReady === false) {
+      return <span role="status" className={settingsType.value}>Ask your Kordi administrator to enable {definition.name} connections, then reload Settings.</span>;
+    }
     if (status === 'needs_reauth') {
       return (
         <Button
@@ -360,22 +370,22 @@ export function ConnectorsSettingsPanel({
 
   const renderListRow = (definition: ConnectorDefinition) => {
     const state = states[definition.providerId];
-    const Icon = connectorIcons[definition.providerId];
     const available = definition.availability === 'available';
     const value = connectorListValue(definition, state);
     return (
       <div key={definition.providerId} data-connector-row={definition.providerId}>
         <SettingsRow
           className="app-connector-row"
-          icon={<Icon aria-hidden="true" className="h-[18px] w-[18px] text-white" />}
+          icon={<ConnectorLogo providerId={definition.providerId} />}
           title={(
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate">{definition.name}</span>
               <ConnectorBadge definition={definition} />
             </span>
           )}
-          control={<span className="truncate text-[13px] font-normal text-slate-400">{value}</span>}
+          control={<span className={`truncate ${settingsType.value}`}>{value}</span>}
           chevron={available}
+          reserveChevron
           ariaLabel={available ? `${definition.name}, ${value}` : undefined}
           onClick={available ? () => openDetail(definition.providerId) : undefined}
         />
@@ -403,14 +413,12 @@ export function ConnectorsSettingsPanel({
       <p className="sr-only" aria-live="polite">{statusMessage}</p>
 
       {error ? (
-        <div className="app-error-text mt-4 flex items-center justify-between gap-3 rounded-[12px] bg-rose-500/10 px-3 py-2 text-[12px] leading-5 text-rose-100" role="alert">
-          <span>{error}</span>
-          {!hasLoaded ? (
-            <Button type="button" variant="quiet" className="h-7 shrink-0 rounded-lg px-3 text-[12px]" disabled={isLoading} onClick={() => { void refresh(); }}>
-              Try again
-            </Button>
-          ) : null}
-        </div>
+        <ErrorLine
+          className="mt-4"
+          action={hasLoaded ? null : { label: 'Try again', onClick: () => { void refresh(); }, disabled: isLoading }}
+        >
+          {hasLoaded ? error : withoutTryAgain(error)}
+        </ErrorLine>
       ) : null}
 
       {!hasLoaded ? (
@@ -427,6 +435,16 @@ export function ConnectorsSettingsPanel({
           busy={busyProviderId === selectedDefinition.providerId}
           backButtonRef={backButtonRef}
           primaryAction={primaryAction(selectedDefinition, states[selectedDefinition.providerId])}
+          channelsSection={(
+            <ConnectorChannelsSection
+              definition={selectedDefinition}
+              state={states[selectedDefinition.providerId]}
+              client={client}
+              busy={busyProviderId === selectedDefinition.providerId}
+              onSaved={(next) => { applyState(next); setStatusMessage('Channels saved.'); }}
+              onReconnect={() => setDialog({ kind: 'connect', providerId: selectedDefinition.providerId, reauth: true })}
+            />
+          )}
           onBack={backToList}
           onToggleAct={(state, enabled) => toggleAct(selectedDefinition, state, enabled)}
           onSetAgentGrant={(agent, granted) => setAgentGrant(selectedDefinition, agent, granted)}
@@ -440,14 +458,13 @@ export function ConnectorsSettingsPanel({
               {servicesStatus === 'checking' ? (
                 <p className="m-0 py-2 text-[12px] text-slate-400" role="status">Checking Kordi Cloud…</p>
               ) : servicesStatus === 'unreachable' ? (
-                <div className="flex items-center justify-between gap-3 py-2 text-[12px] text-slate-400" role="status">
-                  <span>Could not reach Kordi Cloud.</span>
-                  {onRetryServices ? (
-                    <Button type="button" variant="quiet" className="h-7 shrink-0 rounded-lg px-3 text-[12px]" onClick={onRetryServices}>
-                      Try again
-                    </Button>
-                  ) : null}
-                </div>
+                <ErrorLine
+                  className="my-0 py-2"
+                  role="status"
+                  action={onRetryServices ? { label: 'Try again', onClick: onRetryServices } : null}
+                >
+                  Could not reach Kordi Cloud.
+                </ErrorLine>
               ) : services.map(renderListRow)}
             </SettingsSection>
           ) : null}

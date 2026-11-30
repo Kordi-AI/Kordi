@@ -130,6 +130,8 @@ pub struct WebSearchRuntime {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReachOutRequest {
+    #[serde(default)]
+    pub tool_call_id: Option<String>,
     pub target: String,
     pub target_kind: Option<String>,
     pub message: String,
@@ -172,12 +174,31 @@ pub struct ReflectionLessonRequest {
     pub scope_id: String,
     pub source: String,
     pub lesson: String,
-    /// The memory category; `None` from an old cached prompt, which the
-    /// server files as `general_preferences`.
+    /// The memory categories, 1 to 3, the first being the main one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub categories: Option<Vec<String>>,
+    /// A single category from old prompts, used when `categories` is absent.
+    /// `None` for both comes from an old cached prompt, which the server
+    /// files as `general_preferences`.
     #[serde(default)]
     pub category: Option<String>,
     #[serde(default)]
     pub confidence: Option<String>,
+}
+
+impl ReflectionLessonRequest {
+    /// The categories this save asks for, main one first: `categories` when
+    /// it names any, else the legacy `category`. Trimmed and deduplicated;
+    /// the `reflection` tool has already refused unknown values.
+    pub fn memory_categories(&self) -> Vec<String> {
+        let listed = crate::memory_categories::dedupe_memory_categories(
+            self.categories.iter().flatten().map(String::as_str),
+        );
+        if !listed.is_empty() {
+            return listed;
+        }
+        crate::memory_categories::dedupe_memory_categories(self.category.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -363,6 +384,8 @@ pub struct ToolContext {
     pub on_output: Option<OnOutputFn>,
     pub web_search: Option<WebSearchRuntime>,
     pub reach_out: Option<ReachOutRuntime>,
+    /// The run's plan and vote cards; `None` where the run may not open them.
+    pub plan_card: Option<crate::plan_card::PlanCardRuntime>,
     pub reflection: Option<ReflectionRuntime>,
     pub session_observation: Option<SessionObservationRuntime>,
     pub task_operator: Option<TaskOperatorRuntime>,

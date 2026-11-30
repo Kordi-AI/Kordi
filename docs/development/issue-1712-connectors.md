@@ -1,6 +1,6 @@
 # Issue 1712: Connectors implementation plan
 
-Status: proposal, 2026-10-06. Tracks [#1712](https://github.com/Kordi-Lab/Kordi/issues/1712).
+Status: proposal, 2026-10-06. Tracks [#1712](https://github.com/Kordi-AI/Kordi/issues/1712).
 
 ## Summary
 
@@ -32,13 +32,17 @@ product shape can be reviewed before any token is stored.
   through the desktop process for Mac-local sources. No route, lease, event, or
   tool result carries a token field. This mirrors the device-proof rule from
   #1680 for provider keys.
-- **Connect grants read and act together; acting can be switched off;
-  background runs stay read-only.** The first connect asks the provider for the
-  read and act scopes in one consent, turns "Let my agent act here" on, and
+- **Calendar starts read-only; background runs stay read-only.** Calendar
+  connect requests read scope only and leaves acting off, even if Google
+  returns a previously granted write scope. An explicit act grant enables
+  acting. A Calendar read reconnect turns acting off and replaces stored scope
+  metadata with the latest credential's scopes; it does not prove provider
+  permission revocation. Other services ask for the read and act scopes in one
+  consent, turn "Let my agent act here" on when write scope is returned, and
   grants the connector to the account's default agent, so a connected service
   is usable at once. The person can turn acting off, and on again, from
   settings without another OAuth round trip while act scopes are granted. A
-  later sign-in to the same connector keeps the person's acting choice. A
+  later sign-in to those other connectors keeps the person's acting choice. A
   provider that returns read-only scopes leaves acting off; the act toggle then
   starts an `act` re-grant. Background runs never receive `act` tools, and
   only the owner changes these settings.
@@ -142,11 +146,15 @@ Schema (one migration, Postgres path in `pg/`):
 
 Routes under `/v1/cloud/connectors`:
 
-- `GET /` list for the signed-in account, never including secrets.
-- `POST /:provider/oauth/start` with `{ "grant": "read" | "act",
-  "redirectAfter"? }`, returning the provider URL. Both grant kinds request
-  the read and act scopes together: `read` is the first connect, and `act` is
-  the re-grant for a connector whose provider returned read-only scopes. Separate OAuth client
+- `GET /` list for the signed-in account, never including secrets. `providers`
+  reports each provider's `oauthReady` boolean so clients can explain missing
+  setup before starting consent. Provider scopes and Kordi acting are separate.
+- `POST /:provider/oauth/start` with `{ "grant": "read" | "act" | "read_only",
+  "redirectAfter"? }`, returning the provider URL. Calendar clients use
+  `read_only`, which older servers reject before opening combined consent;
+  it maps to a read grant and is rejected for other providers. Calendar `read`
+  also requests only read scope. Other providers retain combined read and act
+  consent; `act` requests both sets. Separate OAuth client
   registrations from the sign-in clients in `auth/oauth.rs`. Returns 503
   `connectors_unavailable` when the encryption key is not configured.
 - `GET /oauth/callback` (unauthenticated, called by the provider) exchanges
@@ -156,6 +164,12 @@ Routes under `/v1/cloud/connectors`:
   `{ "completionCode", "provider", "grant", "status": "pending" }`. Errors keep
   the `kordi_connector_error` and `kordi_connector_error_code` fragment. Without
   a redirect target the page says "Return to Kordi to finish connecting."
+
+  The Mac app passes a loopback `redirectAfter`. The browser application passes
+  its own entry page, `/app/?connectorFlow=<flow id>`, which does not start the
+  application there: it removes the fragment from the address bar and relays it
+  over the `kordi-connector-oauth` BroadcastChannel to the tab that started the
+  flow, and that tab finishes the grant with `POST /oauth/complete`.
 - `POST /oauth/complete` with `{ "completionCode" }`, signed in. Takes the
   pending grant out (one use), requires it to belong to the signed-in account,
   then stores the secret and granted scopes, marks `status`, turns
@@ -228,6 +242,32 @@ returns 503 `connectors_unavailable`, and broker calls fail closed), `KORDI_CLOU
 Each provider app must register the callback
 `<KORDI_CLOUD_PUBLIC_BASE_URL>/v1/cloud/connectors/oauth/callback`.
 
+### Local test stacks
+
+A loopback test stack needs its own developer-owned connector apps. There are
+no shared test apps, and production apps cannot be reused: copying production
+credentials into a development environment is not allowed, and their callback
+names the production origin.
+
+- Register each app with the stack's callback, for example
+  `http://127.0.0.1:<port>/v1/cloud/connectors/oauth/callback`. Plain `http` on
+  loopback is accepted by a Google "Web application" OAuth client (exact URI;
+  changes can take a few minutes to apply), a GitHub OAuth app, and a Slack app.
+- Create the Slack app from a manifest with user scopes only:
+  `channels:history`, `groups:history`, `channels:read`, `groups:read`, and
+  `chat:write`. Skip Slack's own "Install" step; Kordi's Connect performs the
+  grant.
+- The Google client needs the Calendar and Gmail APIs enabled in its project.
+- `GET /v1/cloud/connectors` reports `oauthReady` per provider. A start URL from
+  `POST /v1/cloud/connectors/:provider/oauth/start` should open the provider's
+  sign-in or consent page rather than an error page.
+- A new connection has no events until its first poll (every
+  `KORDI_CONNECTOR_POLL_MINUTES`, default 15; the first poll looks back 24
+  hours). A Grounding card build started before then finds nothing from that
+  connector.
+- Keep the client IDs and secrets in the stack's private environment file, and
+  delete the apps when the stack is removed.
+
 The broker route is `POST /internal/connectors/call`. PR 2 added the lease
 check: see "What shipped in PR 2" below.
 
@@ -236,7 +276,7 @@ check: see "What shipped in PR 2" below.
 - Server: when a run is admitted in `cloud_agent_runtime`, compute the connector
   tool set from the owner's connectors, the grant set for the agent, the agent's
   capability profile (#1711, intersect only), and the trigger. Background and
-  scheduled runs (`pip/`, `digest/`, `scheduled_tasks/worker.rs`) get `read`
+  scheduled runs (`system_agent/`, `digest/`, `scheduled_tasks/worker.rs`) get `read`
   tools only. Put the descriptors in the lease.
 - Cloud runner: `bridges/cloud-agent-runner` turns each descriptor into a host
   tool whose `execute` calls the broker route. `tool_policy.rs` gains a
@@ -274,7 +314,7 @@ Server (`bridges/cloud-server`):
   when the person who sent the message owns the agent: the claim route
   (`claim_run_for_person_message`), the desktop claim
   (`claim_run_for_desktop`), and a subsession message from the owner.
-  Scheduled task occurrences (`claim_run`), PiP runs, digest runs, spawned
+  Scheduled task occurrences (`claim_run`), System agent runs, digest runs, spawned
   subsessions, and runs requested by a contact or a shared-agent member are
   `background`. A test scans the run inserts so a new one must name its
   trigger.
@@ -357,7 +397,7 @@ are a second wave.
 - Events: GitHub and Slack webhooks, Google Calendar watch and Gmail push
   through Pub/Sub where configured, and a polling fallback in
   `scheduled_tasks/worker.rs` for every provider. Events land in
-  `cloud_connector_events` and become an input for `digest/` and for the PiP
+  `cloud_connector_events` and become an input for `digest/` and for the System agent
   worker, read-only.
 - Rate and cost: per-account budget on broker calls, reusing the action budget
   pattern from #1672.
@@ -383,9 +423,12 @@ are a second wave.
 - Scopes are only what the tools use. Gmail asks for `gmail.readonly` (which
   also covers the `users.watch` push subscription) and `gmail.send`, not
   `gmail.modify`. Slack asks for `channels:history` and `groups:history`
-  (plus `chat:write` to post); channels are chosen by id, so no list or user
-  scopes, and direct-message ids (`D...`) are refused because `im:history` is
-  not requested. GitHub's act scope is `repo`, requested with the read scopes
+  (plus `chat:write` to post) and `channels:read` and `groups:read`, which
+  list the channels a person can choose in Settings > Connectors > Slack
+  (`GET /v1/cloud/connectors/:id/settings/options`). Connections made before
+  the list scopes answer `connector_scope_missing` until reconnected. All
+  Slack scopes are user-token scopes (no bot scopes), and direct-message ids
+  (`D...`) are refused because `im:history` is not requested. GitHub's act scope is `repo`, requested with the read scopes
   on connect, which gives write access to every private repository the person
   can reach; the consent text in the desktop and iOS catalogs says the grant
   includes commenting and private repository write, and the broker only runs
@@ -578,7 +621,7 @@ Consent boundary (server, `bridges/cloud-server`):
   trigger is decided. A run is `owner_private` only when the owner sent the
   message and the session is a `kind = 'ai'` conversation the owner created
   that has never had another member. Group conversations, contact-started and
-  shared-agent runs, sessions without a conversation row, and PiP runs are
+  shared-agent runs, sessions without a conversation row, and System agent runs are
   `shared`. Digest runs are `owner_private` (background, so read only).
   Scheduled occurrences follow their session and creator (a task in the
   owner's private conversation is `owner_private`; the default
@@ -591,7 +634,7 @@ Consent boundary (server, `bridges/cloud-server`):
   name both `run_trigger` and `connector_audience`; it walks every source
   file under `src/`. Database tests drive the real paths (person, scheduled,
   and desktop claims, a member who left or was removed, spawned subsessions,
-  `digest::store::refresh`, and the PiP sweep).
+  `digest::store::refresh`, and the System agent sweep).
 - Declines (`connectors::declined`): `declinedByOwner: true` on
   `POST /internal/connectors/call` writes a `denied` audit row for a tool on
   the active lease and returns `declined_by_owner` without reaching the

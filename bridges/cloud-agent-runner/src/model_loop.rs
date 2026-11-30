@@ -1,15 +1,18 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+mod calendar;
 pub(crate) mod omp;
+mod plan_card;
 mod prompt;
 mod provider;
+mod reach_out;
 mod reply;
 
 pub use omp::run_omp_model_loop;
 pub use prompt::{cloud_sandbox_system_prompt, tool_catalog};
 pub(crate) use provider::OpenAiApiMode;
-pub use provider::{OpenAiCompatibleProvider, OpenAiProviderConfig};
+pub use provider::{OpenAiCompatibleProvider, OpenAiProviderConfig, ProviderRetryPolicy};
 pub(crate) use reply::{run_reply_text, ToolOutcome};
 
 use crate::artifacts::export_sandbox_file;
@@ -41,6 +44,9 @@ pub enum ModelLoopError {
     /// The model ended the run after a failed tool call, with no reply.
     #[error("the run ended after a failed {0} call with no reply")]
     ToolFailed(String),
+    /// The provider refused the route's model for this account.
+    #[error("provider error: {0}")]
+    ModelUnavailable(String),
 }
 
 #[async_trait]
@@ -60,6 +66,15 @@ pub fn run_tool_catalog(run: &CloudAgentRun, memory: &RunMemory) -> Vec<Value> {
     tools.extend(crate::connectors::tool_definitions(run));
     tools.retain(|tool| {
         let name = tool["function"]["name"].as_str().unwrap_or_default();
+        // The server grants reach_out per run and limits whom it reaches: a
+        // run for someone other than the owner (another person's request, or
+        // an answer to another agent) may still ask that one person.
+        if name == "reach_out" {
+            return run.agent_communication && run.subsession_id.is_none();
+        }
+        if name == kordi_tools::plan_card::NAME {
+            return run.plan_cards && run.subsession_id.is_none();
+        }
         if name == "reflection" {
             return memory.enabled;
         }
@@ -104,12 +119,18 @@ where
         && (run.session_id.starts_with("session:group:")
             || run.session_id.starts_with("session:direct-person:"))
     {
-        format!("{system_prompt}\n\nYou are participating in a shared conversation. Keep brief answers, clarifications, and immediate user decisions in this conversation. For self-contained extended research or multi-step work, use task_operator action=spawn before starting heavy work, unless the user explicitly asks to keep the work inline. Supply a concise taskTitle, a self-contained message and forkTurns=none. After successful creation, give a short task-specific acknowledgement and end this parent turn. The subsession owns progress and the final result; do not wait for or repeat them here. Never create a conversation channel or an ordinary message thread.")
+        format!(
+            "{system_prompt}\n\nYou are participating in a shared conversation. Keep brief answers, clarifications, and immediate user decisions in this conversation. For self-contained extended research or multi-step work, use task_operator action=spawn before starting heavy work, unless the user explicitly asks to keep the work inline. Supply a concise taskTitle, a self-contained message and forkTurns=none. After successful creation, give a short task-specific acknowledgement and end this parent turn. The subsession owns progress and the final result; do not wait for or repeat them here. Never create a conversation channel or an ordinary message thread."
+        )
     } else {
         system_prompt
     };
     let system_prompt = match crate::connectors::prompt_section(run) {
         Some(section) => format!("{system_prompt}\n\n{section}"),
+        None => system_prompt,
+    };
+    let system_prompt = match crate::connectors::shared_run_guidance(run) {
+        Some(guidance) => format!("{system_prompt}\n\n{guidance}"),
         None => system_prompt,
     };
     let system_prompt = match memory_prompt_section(run, &memory) {
@@ -215,6 +236,18 @@ pub(crate) async fn execute_model_tool<C: CloudAgentRunClient + Sync>(
     if let Some(output) = crate::connectors::execute_connector_call(client, run, call).await {
         return output;
     }
+    if call.name == "reach_out" {
+        if !run.agent_communication || run.subsession_id.is_some() {
+            return Err("Agent communication is not authorized for this run.".into());
+        }
+        return client
+            .agent_exchange(&run.run_id, &call.id, call.arguments.clone())
+            .await
+            .map_err(|error| reach_out::failure(&error.to_string()).into());
+    }
+    if call.name == kordi_tools::plan_card::NAME {
+        return plan_card::call(client, run, call).await;
+    }
     if call.name == "task_operator" {
         if run.subsession_id.is_some() {
             return Err("Nested execution subsessions are not supported.".into());
@@ -243,21 +276,9 @@ pub(crate) async fn execute_model_tool<C: CloudAgentRunClient + Sync>(
         }
     }
     if call.name == "read_calendar" {
-        if run.owner_account_id != run.requester_account_id || run.subsession_id.is_some() {
-            return Err(format!(
-                "Calendar reads require a direct request to the owner's own Agent. {}",
-                kordi_tools::calendar::CALENDAR_UNAVAILABLE
-            )
-            .into());
-        }
-        if (run.session_id.starts_with("session:group:")
-            || run.session_id.starts_with("session:direct-person:"))
-            && call.arguments["shareInConversation"] != true
-        {
-            return Err(format!("Calendar disclosure requires the owner's explicit request in this conversation. {}", kordi_tools::calendar::CALENDAR_UNAVAILABLE).into());
-        }
+        let arguments = calendar::calendar_arguments(run, &call.arguments)?;
         return match client
-            .read_context(&run.run_id, &call.name, call.arguments.clone())
+            .read_context(&run.run_id, &call.name, arguments)
             .await
         {
             Ok(value) => Ok(value.to_string().into()),

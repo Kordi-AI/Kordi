@@ -3,30 +3,21 @@ import { ThreadMessageHeader } from './ThreadMessageHeader';
 import { ContactRequestFailureNotice } from './contactRequestFailureNotice';
 import { beginChatPerformanceSpan, finishChatPerformanceSpan } from '@/features/performance/chatPerformance';
 import { agentMessageAvatarSeed } from '@/features/chat/agentMessageAvatar';
-import { attachmentsAreOnlyMp4Videos } from '@/features/chat/attachmentMediaGallery';
+import { transcriptAttachmentLayout } from './transcriptAttachmentLayout';
 import { messageDeliveryVisual,shouldAnimateHumanMessageEntry } from '@/features/chat/deliveryStatus';
-import { humanMessageBubbleShapeClass } from '@/features/chat/messageBubbleShape';
+import { transcriptMessageSurfaceClassName } from './transcriptMessageSurfaceClass';
 import { hasMessageSelectionDragExceededThreshold } from '@/features/chat/messageSelection';
 import { relatedAgentSessionsFromTools,type RelatedAgentSessionRunStatus } from '@/features/chat/relatedAgentSessions';
 import { transcriptMessageDomId } from '@/features/chat/transcriptNavigation';
 import { generatedAvatarSeedForLabel,selfDisplayName } from '@/lib/identityLabels';
 import { cn } from '@/lib/utils';
-import {
-  ArrowRightLeft,
-  Check,
-  CheckCircle2,
-  ChevronUp,
-  Clock3,
-  Split,
-  SquareArrowOutUpRight,
-  Undo2
-} from 'lucide-react';
+import { ArrowRightLeft, Check, CheckCircle2, ChevronUp, Clock3, Split, SquareArrowOutUpRight, Undo2 } from 'lucide-react';
 import { memo,useLayoutEffect,useRef,useState,type PointerEvent as ReactPointerEvent } from 'react';
 import type { EditFilePreview, Message, MessageAttachment, MessageSourceReference } from '../types';
-import { isSystemAvatarUrl } from '@/features/pip/pipIdentity';
+import { isDeletedAccountSender, isSystemAvatarUrl, KORDI_DELETED_ACCOUNT_ID } from '@/features/systemAgent/systemAgentIdentity';
 import { AGENT_GROUP_NAME_CLASS,AgentHeaderMeta,AgentOwnerTag } from './AgentOwnerTag';
 import { IdentityAvatar,useLocalAgentAvatarSeed,useLocalProfileAvatarSeed,type IdentityAvatarKind } from './IdentityAvatar';
-import { ForwardedFromHeader } from './forwardedFromHeader';
+import { ForwardedMessageContent } from './ForwardedMessageContent';
 import { HumanMessageMarkdown } from './humanMessageMarkdown';
 import { MarkdownContent } from './markdown';
 import { messageBubblePropsEqual } from './messageBubbleMemo';
@@ -36,13 +27,14 @@ import { MessageLinkPreview } from './messageLinkPreview';
 import { standaloneExternalMessageLink } from './messageLinks';
 import { MessageReactionChips } from './messageReactions';
 import { RelatedAgentSessionLinks } from './relatedAgentSessionLinks';
+import { MessageEventSourceChips } from './messageEventSources';
 import { SupportContactAnswer,SupportContactTypingIndicator } from './transcriptAssistantAnswer';
 import { AttachmentPreview } from './transcriptAttachments';
 import { TranscriptCallActivityContent } from './transcriptCallActivityContent';
 import { StandaloneEmojiMessage } from './transcriptEmojiMessage';
 import { standaloneEmojiItemForMessage } from './transcriptEmojiMessageEligibility';
 import { LiveChatTurnCard,LiveChatTurnMessage } from './transcriptLiveTurns';
-import { AgentRequestHeaderStop,type StopActiveTurnHandler,type StopCollaborationAgentRequestHandler } from './transcriptTurnStopControls';
+import { type StopActiveTurnHandler,type StopCollaborationAgentRequestHandler } from './transcriptTurnStopControls';
 import type { MessageForkSummary } from './transcriptMessageForks';
 import { transcriptMessageIsOwnHuman,transcriptMessageIsPeerHuman } from './transcriptMessageHumanRole';
 import { TranscriptMessageSurface } from './transcriptMessageSurface';
@@ -51,7 +43,7 @@ import { MessageDeliveryStatusSlot,TranscriptMessageTransferActions } from './tr
 import { RequestReplyLine,SourceMessageQuoteRow,ThreadReplyLine } from './transcriptReplyAttribution';
 import { TranscriptSystemNoticeContent } from './transcriptSystemNoticeContent';
 import { VoiceMessageContent } from './voiceMessage';
-import { PlanCardContent } from './planCard';
+import { TranscriptCardContent } from './planCard';
 import { CompactionSummaryMessage } from './transcriptCompactionSummary';
 import { isCompactionSummaryMessage } from './transcriptCompactionSummaryEligibility';
 export { MessageContextMenuContent, type MessageContextMenuActionHandlers } from './messageContextMenuContent';
@@ -156,6 +148,7 @@ function MessageBubbleView({
   plainAgentResponse = false,
   isGroupedWithPrevious = false,
   isGroupedWithNext = false,
+  continuesAgentRun = false,
   densityMode = 'default',
 }: {
   msg: Message;
@@ -185,6 +178,8 @@ function MessageBubbleView({
   plainAgentResponse?: boolean;
   isGroupedWithPrevious?: boolean;
   isGroupedWithNext?: boolean;
+  /** The row above is the same agent, so its avatar is not repeated. */
+  continuesAgentRun?: boolean;
   densityMode?: TranscriptDensityMode;
 } & MessageSelectionProps) {
   const renderSpan = beginChatPerformanceSpan('message-bubble-render');
@@ -330,21 +325,24 @@ function MessageBubbleView({
 
   // Fork is offered on assistant turns only. Reserve its header slot before the
   // canonical entry ID arrives so reconciliation cannot shift or remount it.
+  // A streaming reply has nothing settled to fork yet; a finished one shows
+  // Fork beside the name while the pointer is over the row.
   const isAssistantRoleForFork = msg.role === 'owned-agent' || msg.role === 'external-agent';
   const canRenderForkControl = Boolean(onForkMessage && isAssistantRoleForFork);
+  const canForkNow = Boolean(msg.entryId && !(msg.turn && !msg.turn.completed));
   const forkButton = canRenderForkControl ? (
     <button
       type="button"
-      className={cn('app-button-quiet app-message-fork-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md p-0', !msg.entryId && 'invisible pointer-events-none')}
-      disabled={!msg.entryId}
-      aria-hidden={!msg.entryId}
-      tabIndex={msg.entryId ? undefined : -1}
+      className={cn('app-button-quiet app-message-fork-button inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md p-0', !canForkNow && 'invisible pointer-events-none')}
+      disabled={!canForkNow}
+      aria-hidden={!canForkNow}
+      tabIndex={canForkNow ? undefined : -1}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (msg.entryId) onForkMessage?.(msg.entryId);
+        if (canForkNow && msg.entryId) onForkMessage?.(msg.entryId);
       }}
-      title="Fork from here — new session continues this thread"
+      title="Fork from here"
       aria-label="Fork this conversation from here"
     >
       <Split className="h-3.5 w-3.5" />
@@ -355,10 +353,10 @@ function MessageBubbleView({
   const forks = messageForks ?? [];
   const forkCount = forks.length;
   const forkChip = forkCount > 0 ? (
-    <span className="relative inline-flex">
+    <span className="relative inline-flex shrink-0">
       <button
         type="button"
-        className="app-button-quiet app-message-fork-chip inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10.5px] font-medium tabular-nums"
+        className="app-button-quiet app-message-fork-chip inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 text-[10.5px] font-medium tabular-nums"
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
@@ -368,7 +366,7 @@ function MessageBubbleView({
         aria-haspopup="menu"
         aria-expanded={isForkListOpen}
       >
-        <Split className="h-2.5 w-2.5" />
+        <Split className="h-2.5 w-2.5 shrink-0" />
         <span>
           {forkCount} fork{forkCount === 1 ? '' : 's'}
         </span>
@@ -557,18 +555,13 @@ function MessageBubbleView({
         ) : null}
         {threadLayout && !plainAgentResponse && (msg.sourceMessage ?? msg.turn.sourceMessage) ? <SourceMessageQuoteRow sourceMessage={msg.sourceMessage ?? msg.turn.sourceMessage} onNavigateToMessage={onNavigateToMessage} className="app-thread-quote-row" /> : null}
         <div className={cn("flex max-w-full gap-2", groupChatAgentAvatar ? "items-start" : "items-end", msg.turn.segments?.length ? "w-full" : "w-fit", threadLayout && "app-thread-message-main")}>
-          {threadLayout || groupChatAgentAvatar ? <IdentityAvatar kind="agent" seed={agentMessageAvatarSeed(msg, currentLocalAgentAvatarSeed)} name={msg.sender} imageUrl={msg.senderProfileImageUrl} className={cn("h-7 w-7 shrink-0", !threadLayout && "border border-white/10")} /> : null}
+          {threadLayout || !continuesAgentRun
+            ? <IdentityAvatar kind="agent" seed={agentMessageAvatarSeed(msg, currentLocalAgentAvatarSeed)} name={msg.sender} imageUrl={msg.senderProfileImageUrl} className={cn("h-7 w-7 shrink-0", !threadLayout && "self-start border border-white/10")} />
+            : <span className="app-message-avatar-spacer h-7 w-7 shrink-0" aria-hidden="true" />}
           <div className={cn("app-message-hover-time-trigger min-w-0 max-w-[58rem]", msg.turn.segments?.length ? "w-full" : "w-fit")}>
             <div className="flex min-h-[18px] w-full items-center gap-1.5">
               {threadLayout ? <ThreadMessageHeader msg={msg} name={msg.sender || "Agent"} ownerName={agentOwnerName} /> : null}
               {!threadLayout ? <><div className="app-message-meta"><span className={groupChatAgentAvatar ? AGENT_GROUP_NAME_CLASS : undefined}>{msg.sender}</span></div><AgentOwnerTag name={agentOwnerName} /></> : null}
-              <AgentRequestHeaderStop
-                turn={msg.turn}
-                message={msg}
-                historical={msg.turn.completed}
-                onStopActiveTurn={onStopActiveTurn}
-                onStopCollaborationAgentRequest={onStopCollaborationAgentRequest}
-              />
               {forkButton}
               {forkChip}
             </div>
@@ -577,20 +570,21 @@ function MessageBubbleView({
               hideSourceQuote={threadLayout}
               historical={msg.turn.completed} showReasoning={msg.role === 'owned-agent'}
               plainAgentResponse={plainAgentResponse}
-              stopInHeader
+              stopMessage={msg} mentions={msg.mentions}
               onStopCollaborationAgentRequest={onStopCollaborationAgentRequest}
               onStopActiveTurn={onStopActiveTurn}
               onNavigateToMessage={onNavigateToMessage}
               onOpenArtifact={onOpenArtifact}
-              onOpenAuthSettings={onOpenAuthSettings}
+              onOpenAuthSettings={msg.role === 'owned-agent' ? onOpenAuthSettings : undefined}
             />
+            <MessageEventSourceChips sources={msg.eventSources} />
             <RelatedAgentSessionLinks sessions={relatedAgentSessions} agentName={msg.sender} statusBySessionId={relatedAgentSessionStatusById} onOpen={onOpenForkSession} />
             {msg.attachments?.length ? <div className="mt-1.5"><AttachmentPreview msg={msg} /></div> : null}
           </div>
           <MessageHoverTime msg={msg} side="peer" />
         </div>
         {msg.threadSummary?.replyCount ? (
-          <div className="flex items-center">
+          <div className={cn("flex items-center", !threadLayout && "pl-9")}>
             <ThreadReplyLine
               count={msg.threadSummary.replyCount}
               unread={msg.threadSummary.unread}
@@ -617,17 +611,17 @@ function MessageBubbleView({
   const deliveryStatus = primaryMessageStatus(msg);
   const deliveryVisual = deliveryStatus ? messageDeliveryVisual(deliveryStatus) : null;
   const showCompactFooter = isOwnHumanMessage || isPeerHumanMessage; const showHeaderMeta = Boolean(isAgentMessage && msg.sender);
-  const hasVoice = Boolean(msg.voiceMessage); const hasPlanCard = Boolean(msg.planCard); const hasText = Boolean(msg.callActivity) || (!hasVoice && msg.text.trim().length > 0); const planCardOnly = showCompactFooter && hasPlanCard && !hasText && !hasVoice && !((msg.attachments?.length ?? 0) > 0) && !msg.supportContactTyping && !msg.supportContactResponse;
-  const hasAttachments = (msg.attachments?.length ?? 0) > 0; const hasOnlyImageAttachments = hasAttachments && !hasText && (msg.attachments ?? []).every((attachment) => attachment.kind === 'image'); const hasOnlyBorderlessMediaAttachments = hasOnlyImageAttachments || (!hasText && !hasVoice && attachmentsAreOnlyMp4Videos(msg.attachments)); const hasMixedImageAttachments = hasText && (msg.attachments ?? []).some((attachment) => attachment.kind === 'image');
-  const hasGroupedImageAttachments = hasAttachments && (msg.attachments?.length ?? 0) > 1 && (msg.attachments ?? []).every((attachment) => attachment.kind === 'image'); const hasDetachedImageGroup = hasGroupedImageAttachments && hasText;
+  const hasVoice = Boolean(msg.voiceMessage); const hasPlanCard = Boolean(msg.planCard); const hasText = Boolean(msg.callActivity) || (!hasVoice && !msg.facilitatorCard && !msg.groupJoinRequest && msg.text.trim().length > 0); const planCardOnly = showCompactFooter && hasPlanCard && !hasText && !hasVoice && !((msg.attachments?.length ?? 0) > 0) && !msg.supportContactTyping && !msg.supportContactResponse;
+  const { hasAttachments, hasOnlyBorderlessMediaAttachments, hasGroupedImageAttachments,
+    hasDetachedImageGroup, hasBubbleAttachments } = transcriptAttachmentLayout(msg, hasText, hasVoice);
   const showsExternalRetry = isOwnHumanMessage && deliveryVisual?.tone === 'red' && Boolean(onRetryMessage); const bubbleDeliveryStatus = showsExternalRetry ? null : deliveryStatus; const hasLinkPreview = (isOwnHumanMessage || isPeerHumanMessage) && hasText && !msg.callActivity && !hasVoice && !hasPlanCard && !hasAttachments && Boolean(standaloneExternalMessageLink(msg.text)); const bareSurface = hasOnlyBorderlessMediaAttachments || planCardOnly;
-  const showInlineCompactFooter = showCompactFooter && hasText && !hasAttachments && !hasPlanCard && !msg.supportContactResponse && !hasLinkPreview && !(/\r?\n/.test(msg.text) || /^\s*(?:`{3,}|#{1,3}\s+|>|[-*+]\s+|\d+\.\s+)/.test(msg.text));
+  const showInlineCompactFooter = msg.messageAction?.kind !== 'forward' && showCompactFooter && hasText && !hasAttachments && !hasPlanCard && !msg.supportContactResponse && !hasLinkPreview && !(/\r?\n/.test(msg.text) || /^\s*(?:`{3,}|#{1,3}\s+|>|[-*+]\s+|\d+\.\s+)/.test(msg.text));
   const avatarKind: IdentityAvatarKind = isAgentMessage ? 'agent' : 'human';
   const avatarName = selfDisplayName(msg.sender || (isOwnHumanMessage ? 'Me' : avatarKind === 'agent' ? 'Agent' : 'Person'), isOwnHumanMessage);
   const avatarSeed = isOwnHumanMessage
     ? currentLocalProfileAvatarSeed
     : isAgentMessage ? agentMessageAvatarSeed(msg, currentLocalAgentAvatarSeed, avatarName)
-      : msg.senderAvatarSeed?.trim() || generatedAvatarSeedForLabel(avatarKind, avatarName);
+      : isDeletedAccountSender(msg) ? KORDI_DELETED_ACCOUNT_ID : msg.senderAvatarSeed?.trim() || generatedAvatarSeedForLabel(avatarKind, avatarName);
   const showInlineHumanSender = Boolean(!threadLayout && !hideHumanSenderForCompactDensity && !isAgentMessage && msg.showSenderMeta && msg.sender && !isGroupedWithPrevious);
   const showContactRequestAction = Boolean(
     isOwnHumanMessage
@@ -635,16 +629,20 @@ function MessageBubbleView({
       && onRequestCollaborationContact
       && contactRequestFailureCanBeRetried(msg.detail),
   );
-  const footerDetail = showContactRequestAction ? undefined : msg.detail; const showAvatarSlot = threadLayout || !isAgentMessage || groupChatAgentAvatar; const smallAvatar = threadLayout || useHumanCompactDensity || groupChatAgentAvatar; const showAvatar = showAvatarSlot && (threadLayout ? !isGroupedWithPrevious || Boolean(msg.sourceMessage) : !isGroupedWithNext);
-  const canOpenSenderProfile = Boolean(isPeerHumanMessage && onOpenSenderProfile && !selectionMode && !isSystemAvatarUrl(msg.senderProfileImageUrl)); const isForwardedMessage = msg.messageAction?.kind === 'forward'; const forwardedSource = isForwardedMessage ? msg.messageAction?.source : null;
-  const standaloneEmojiItem = standaloneEmojiItemForMessage(msg, { isHuman: showCompactFooter, showsSender: showInlineHumanSender, footerDetail });
+  const imageGroupAvatar = hasGroupedImageAttachments || hasDetachedImageGroup;
+  const footerDetail = showContactRequestAction ? undefined : msg.detail; const agentAvatarColumn = isAgentMessage && !threadLayout; const smallAvatar = threadLayout || useHumanCompactDensity || agentAvatarColumn; const showAvatar = imageGroupAvatar || (threadLayout ? !isGroupedWithPrevious || Boolean(msg.sourceMessage) : agentAvatarColumn ? !continuesAgentRun : !isGroupedWithNext);
+  const agentHeaderBesideAvatar = agentAvatarColumn && showHeaderMeta && !groupChatAgentAvatar;
+  const canOpenSenderProfile = Boolean(isPeerHumanMessage && onOpenSenderProfile && !selectionMode && !isSystemAvatarUrl(msg.senderProfileImageUrl) && !isDeletedAccountSender(msg)); const isForwardedMessage = msg.messageAction?.kind === 'forward';
+  const standaloneEmojiItem = isForwardedMessage ? null : standaloneEmojiItemForMessage(msg, { isHuman: showCompactFooter, showsSender: showInlineHumanSender, footerDetail });
+  const bubbleAttachmentPreview = hasBubbleAttachments ? <AttachmentPreview msg={msg} scope={hasDetachedImageGroup ? 'non-images' : 'all'} imageGallery={imageGallery} imageDeliveryStatus={hasOnlyBorderlessMediaAttachments && isOwnHumanMessage ? bubbleDeliveryStatus : null} /> : null;
+  const planCardContent = msg.facilitatorCard || msg.groupJoinRequest || msg.planCard ? <TranscriptCardContent message={msg} /> : null;
   const messageSurfaceContent = (
     <>
       {threadLayout && (!isGroupedWithPrevious || msg.sourceMessage) ? <ThreadMessageHeader msg={msg} name={avatarName} ownerName={agentOwnerName} /> : null}{showHeaderMeta && groupChatAgentAvatar ? <AgentHeaderMeta sender={msg.sender} ownerName={agentOwnerName} highlightName className="mb-1 px-0" /> : null}
       {showInlineHumanSender ? (
         <div className="app-message-inline-sender mb-1 truncate text-[12px] font-semibold leading-4" data-transcript-leading-decoration="true">{msg.sender}</div>
       ) : null}
-      {forwardedSource ? <ForwardedFromHeader senderLabel={forwardedSource.senderLabel} /> : null}
+      {isForwardedMessage ? <ForwardedMessageContent message={msg} /> : null}
       {standaloneEmojiItem ? <StandaloneEmojiMessage item={standaloneEmojiItem} own={isOwnHumanMessage} status={bubbleDeliveryStatus} /> : showCompactFooter ? (
         showInlineCompactFooter ? (
           <div className="leading-[1.45]">
@@ -664,18 +662,12 @@ function MessageBubbleView({
           </div>
         ) : (
           <>
-            <div className={cn('flex flex-col', hasAttachments && !hasDetachedImageGroup && hasText ? 'gap-2.5' : 'gap-0')}>
+            <div className={cn('flex flex-col', hasBubbleAttachments && hasText ? 'gap-2.5' : 'gap-0')}>
               {msg.voiceMessage ? <VoiceMessageContent voice={msg.voiceMessage} ownMessage={isOwnHumanMessage ? msg : undefined} footer={<MessageFooter message={msg} status={isOwnHumanMessage ? bubbleDeliveryStatus : undefined} detail={footerDetail} isUser={isOwnHumanMessage} compact replySummary={msg.replySummary} onNavigateToMessage={onNavigateToMessage} />} /> : null}
-              {hasAttachments && !hasDetachedImageGroup ? (
-                <AttachmentPreview
-                  msg={msg}
-                  imageGallery={imageGallery}
-                  imageDeliveryStatus={hasOnlyBorderlessMediaAttachments && isOwnHumanMessage ? bubbleDeliveryStatus : null}
-                />
-              ) : null}{msg.planCard ? <PlanCardContent card={msg.planCard} conversationId={msg.reactionConversationId} /> : null}
+              {bubbleAttachmentPreview}{planCardContent}
               {msg.supportContactTyping ? (
                 <SupportContactTypingIndicator />
-              ) : hasText ? (
+              ) : hasText && !isForwardedMessage ? (
                 msg.supportContactResponse
                   ? <SupportContactAnswer text={msg.text} />
                   : <>{hasLinkPreview ? <MessageLinkPreview text={msg.text} /> : msg.callActivity ? <TranscriptCallActivityContent message={msg} /> : <HumanMessageMarkdown message={msg} onOpenSenderProfile={onOpenSenderProfile} />}</>
@@ -694,9 +686,9 @@ function MessageBubbleView({
         )
       ) : (
         <>
-          <div className={cn('flex flex-col', hasAttachments && !hasDetachedImageGroup && hasText ? 'gap-2.5' : 'gap-0')}>{msg.voiceMessage ? <VoiceMessageContent voice={msg.voiceMessage} /> : null}
-            {hasAttachments && !hasDetachedImageGroup ? <AttachmentPreview msg={msg} imageGallery={imageGallery} imageDeliveryStatus={null} /> : null}{msg.planCard ? <PlanCardContent card={msg.planCard} conversationId={msg.reactionConversationId} /> : null}
-            {hasText ? (msg.callActivity ? <TranscriptCallActivityContent message={msg} /> : <MarkdownContent text={msg.text} showLinkIcons copySurface="message" />) : null}
+          <div className={cn('flex flex-col', hasBubbleAttachments && hasText ? 'gap-2.5' : 'gap-0')}>{msg.voiceMessage ? <VoiceMessageContent voice={msg.voiceMessage} /> : null}
+            {bubbleAttachmentPreview}{planCardContent}
+            {hasText && !isForwardedMessage ? (msg.callActivity ? <TranscriptCallActivityContent message={msg} /> : <MarkdownContent text={msg.text} showLinkIcons copySurface="message" />) : null}
           </div>
           {(msg.statusChips?.length || footerDetail) ? (
             <div className={cn('app-message-status-bar border-t border-white/10 pt-2 text-[11px] text-slate-300', hasAttachments || hasText ? 'mt-2' : '')}>
@@ -710,6 +702,39 @@ function MessageBubbleView({
           ) : null}
         </>
       )}
+    </>
+  );
+  const messageRowBody = (
+    <>
+      <TranscriptMessageSurface data-message-context-menu-anchor="true"
+        data-message-media-side={hasOnlyBorderlessMediaAttachments || hasDetachedImageGroup ? isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : undefined : undefined} data-message-mixed-images={hasDetachedImageGroup && hasText ? 'true' : undefined}
+        data-message-detached-image-group={hasDetachedImageGroup ? 'true' : undefined}
+        attachmentPreview={<AttachmentPreview msg={msg} scope="images" imageGallery={imageGallery} imageDeliveryStatus={null} />} borderless={bareSurface || Boolean(standaloneEmojiItem)}
+        bubbleClassName={bubble} compact={useHumanCompactDensity} detachedImageGroup={hasDetachedImageGroup}
+        enter={shouldAnimateHumanMessageEntry(isOwnHumanMessage || isPeerHumanMessage, deliveryStatus)} groupedWithPrevious={isGroupedWithPrevious}
+        side={isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : 'agent'} tail={!isGroupedWithNext}
+        data-transcript-density={compactDensity}
+        onClick={(event) => {
+          if (!selectableInSelectionMode) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest('button,a,input,textarea,[role="button"]')) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onToggleSelectedMessage?.(msg);
+        }}
+        className={transcriptMessageSurfaceClassName({
+          side: isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : 'agent', plain: Boolean(bareSurface || hasDetachedImageGroup || standaloneEmojiItem),
+          detachedImageGroup: hasDetachedImageGroup, groupedImages: hasGroupedImageAttachments, compact: useHumanCompactDensity,
+          supportTyping: Boolean(msg.supportContactTyping), voicePadding: Boolean(hasVoice && !hasOnlyBorderlessMediaAttachments),
+          animateEntry: shouldAnimateHumanMessageEntry(isOwnHumanMessage || isPeerHumanMessage, deliveryStatus), bubble,
+        })}
+      >
+      {messageSurfaceContent}
+      </TranscriptMessageSurface>
+      <TranscriptMessageTransferActions message={msg} showUploads={isOwnHumanMessage} retryable={showsExternalRetry} onRetryMessage={onRetryMessage} />
+      <MessageHoverTime msg={msg} side={isOwnHumanMessage ? 'own' : 'peer'} />
+      {forkButton}
+      {forkChip}
     </>
   );
   return (
@@ -740,12 +765,11 @@ function MessageBubbleView({
       data-message-layout={threadLayout ? 'threads' : undefined}
     >
       {threadLayout && msg.sourceMessage && !isForwardedMessage ? <SourceMessageQuoteRow sourceMessage={msg.sourceMessage} onNavigateToMessage={onNavigateToMessage} className="app-thread-quote-row" /> : null}
-      {showHeaderMeta && !threadLayout && !groupChatAgentAvatar ? <AgentHeaderMeta sender={msg.sender} ownerName={agentOwnerName} /> : null}
       <div className={cn(
         'flex w-full max-w-full',
         threadLayout && 'app-thread-message-main',
-        hasOnlyBorderlessMediaAttachments || (isAgentMessage && groupChatAgentAvatar) ? 'items-start' : 'items-end',
-        isAgentMessage ? 'w-fit max-w-full gap-2' : showAvatarSlot || selectionControl ? (useHumanCompactDensity ? 'gap-1.5' : 'gap-2') : 'gap-0',
+        hasOnlyBorderlessMediaAttachments || imageGroupAvatar || agentAvatarColumn ? 'items-start' : 'items-end',
+        isAgentMessage ? 'w-fit max-w-full gap-2' : useHumanCompactDensity ? 'gap-1.5' : 'gap-2',
         isOwnHumanMessage ? 'flex-row-reverse' : 'flex-row',
       )}>
         {selectionControl}
@@ -754,7 +778,7 @@ function MessageBubbleView({
             <button
               type="button"
               data-message-sender-profile="true"
-              className="shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-[color:var(--app-sidebar-accent)]"
+              className="shrink-0 rounded-full"
               aria-label={`Open ${avatarName} profile`}
               onClick={(event) => {
                 event.preventDefault();
@@ -785,63 +809,17 @@ function MessageBubbleView({
               )}
             />
           )
-        ) : showAvatarSlot ? (
+        ) : (
           <span className={cn('app-message-avatar-spacer shrink-0', smallAvatar ? 'h-7 w-7' : 'h-8 w-8')} aria-hidden="true" />
-        ) : null}
-        <TranscriptMessageSurface data-message-context-menu-anchor="true"
-          data-message-media-side={hasOnlyBorderlessMediaAttachments || hasDetachedImageGroup ? isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : undefined : undefined} data-message-mixed-images={hasMixedImageAttachments ? 'true' : undefined}
-          data-message-detached-image-group={hasDetachedImageGroup ? 'true' : undefined}
-          attachmentPreview={<AttachmentPreview msg={msg} imageGallery={imageGallery} imageDeliveryStatus={null} />} borderless={bareSurface || Boolean(standaloneEmojiItem)}
-          bubbleClassName={bubble} compact={useHumanCompactDensity} detachedImageGroup={hasDetachedImageGroup}
-          enter={shouldAnimateHumanMessageEntry(isOwnHumanMessage || isPeerHumanMessage, deliveryStatus)} groupedWithPrevious={isGroupedWithPrevious}
-          side={isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : 'agent'} tail={!isGroupedWithNext}
-          data-transcript-density={compactDensity}
-          onClick={(event) => {
-            if (!selectableInSelectionMode) return;
-            const target = event.target instanceof Element ? event.target : null;
-            if (target?.closest('button,a,input,textarea,[role="button"]')) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onToggleSelectedMessage?.(msg);
-          }}
-          className={cn(
-          'app-message-hover-time-trigger min-w-0',
-          hasDetachedImageGroup ? cn('flex flex-col gap-2', isOwnHumanMessage ? 'items-end' : 'items-start') : '',
-          hasGroupedImageAttachments ? (isOwnHumanMessage ? 'mr-4' : isPeerHumanMessage ? 'ml-4' : '') : '',
-          bareSurface || hasDetachedImageGroup || standaloneEmojiItem ? 'bg-transparent shadow-none' : cn('shadow-sm', shouldAnimateHumanMessageEntry(isOwnHumanMessage || isPeerHumanMessage, deliveryStatus) && 'app-message-bubble-enter'),
-          isOwnHumanMessage || isPeerHumanMessage ? 'text-[14px]' : 'text-[13px]',
-          isOwnHumanMessage
-            ? bareSurface || hasDetachedImageGroup || standaloneEmojiItem
-              ? 'w-fit max-w-[31rem] p-0'
-              : useHumanCompactDensity
-                ? cn('app-message-bubble-contact-compact w-fit rounded-[8px] px-3 py-1.5', hasMixedImageAttachments ? 'max-w-[31rem]' : 'max-w-[52rem]', humanMessageBubbleShapeClass('own'))
-                : cn('w-fit px-4 py-2.5', hasMixedImageAttachments ? 'max-w-[31rem]' : 'max-w-[52rem]', humanMessageBubbleShapeClass('own'))
-            : isPeerHumanMessage
-              ? bareSurface || hasDetachedImageGroup || standaloneEmojiItem
-                ? 'w-fit max-w-[31rem] p-0'
-                : useHumanCompactDensity
-                  ? cn(
-                    'app-message-bubble-contact-compact w-fit rounded-[8px] px-3 py-1.5', hasMixedImageAttachments ? 'max-w-[31rem]' : 'max-w-[52rem]',
-                    msg.supportContactTyping ? 'min-w-[3.25rem]' : undefined,
-                    humanMessageBubbleShapeClass('peer'),
-                  )
-                  : cn(
-                    'w-fit px-4 py-2.5', hasMixedImageAttachments ? 'max-w-[31rem]' : 'max-w-[52rem]',
-                    msg.supportContactTyping ? 'min-w-[4rem]' : undefined,
-                    humanMessageBubbleShapeClass('peer'),
-                  )
-               : hasDetachedImageGroup ? 'w-fit max-w-[31rem] p-0' : 'w-fit max-w-[58rem] rounded-[20px] px-3.5 py-2.5', hasVoice && !hasOnlyBorderlessMediaAttachments ? 'pl-2.5 py-1.5' : '',
-          !bareSurface && !hasDetachedImageGroup && !standaloneEmojiItem && bubble,
         )}
-        >
-        {messageSurfaceContent}
-        </TranscriptMessageSurface>
-        <TranscriptMessageTransferActions message={msg} showUploads={isOwnHumanMessage} retryable={showsExternalRetry} onRetryMessage={onRetryMessage} />
-        <MessageHoverTime msg={msg} side={isOwnHumanMessage ? 'own' : 'peer'} />
-        {forkButton}
-        {forkChip}
+        {agentHeaderBesideAvatar ? (
+          <div className="flex min-w-0 max-w-full flex-col items-start gap-1">
+            <AgentHeaderMeta sender={msg.sender} ownerName={agentOwnerName} />
+            <div className="flex w-fit max-w-full items-end gap-2">{messageRowBody}</div>
+          </div>
+        ) : messageRowBody}
       </div>
-      {!threadLayout && msg.sourceMessage && !isForwardedMessage ? <SourceMessageQuoteRow sourceMessage={msg.sourceMessage} side={isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : 'agent'} onNavigateToMessage={onNavigateToMessage} className={isOwnHumanMessage ? 'justify-end pr-10' : showAvatarSlot ? 'justify-start pl-10' : 'justify-start'} /> : null}
+      {!threadLayout && msg.sourceMessage && !isForwardedMessage ? <SourceMessageQuoteRow sourceMessage={msg.sourceMessage} side={isOwnHumanMessage ? 'own' : isPeerHumanMessage ? 'peer' : 'agent'} onNavigateToMessage={onNavigateToMessage} className={isOwnHumanMessage ? 'justify-end pr-10' : 'justify-start pl-10'} /> : null}
       <MessageReactionChips
         msg={msg}
         onReactMessage={onReactMessage}
@@ -851,7 +829,7 @@ function MessageBubbleView({
         <div className={cn(
           'flex items-center',
           threadLayout && 'app-thread-discussion-line',
-          isOwnHumanMessage ? 'justify-end pr-10' : showAvatarSlot ? 'justify-start pl-10' : 'justify-start',
+          isOwnHumanMessage ? 'justify-end pr-10' : 'justify-start pl-10',
         )}>
           <ThreadReplyLine
             count={msg.threadSummary.replyCount}

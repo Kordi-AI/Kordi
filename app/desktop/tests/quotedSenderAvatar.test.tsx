@@ -100,17 +100,44 @@ test('the thread quote line renders the quoted sender avatar instead of an inval
       const peer = await mount(<SourceMessageQuote sourceMessage={{
         messageId: 'm', senderLabel: 'Peer Person', senderKind: 'human', senderAvatarSeed: 'acct_peer_seed', text: 'hi',
       }} />);
-      assert.match(peer.querySelector('img')?.getAttribute('src') ?? '', /preview\/lorelei\/acct_peer_seed\.png$/);
+      assert.match(peer.querySelector('img')?.getAttribute('src') ?? '', /preview\/boring-marble-v1\/acct_peer_seed\.png$/);
 
       const self = await mount(<SourceMessageQuote sourceMessage={{ messageId: 'm', senderLabel: 'You', text: 'hi' }} />);
-      assert.match(self.querySelector('img')?.getAttribute('src') ?? '', /preview\/lorelei\/acct_me_seed\.png$/);
+      assert.match(self.querySelector('img')?.getAttribute('src') ?? '', /preview\/boring-marble-v1\/acct_me_seed\.png$/);
 
       const unknown = await mount(<SourceMessageQuote sourceMessage={{ messageId: 'm', senderLabel: 'Main Test B', text: 'hi' }} />);
       const src = unknown.querySelector('img')?.getAttribute('src') ?? '';
-      assert.match(src, /preview\/lorelei\/human-main-test-b-[a-z0-9]+\.png$/);
+      assert.match(src, /preview\/boring-marble-v1\/human-main-test-b-[a-z0-9]+\.png$/);
     } finally {
       setMessageLayout('chat');
       setActiveLocalProfileIdentity({ avatarSeed: null, displayName: null, profileImageUrl: null });
     }
   });
+});
+
+
+test('wire and legacy desktop quote references retain the sender avatar and navigate to the loaded row', () => {
+  const wireId = '10000000-0000-4000-8000-000000000001';
+  const displayedId = `collaboration-message:this-viewer:${wireId}`;
+  const original = humanRequest({
+    id: displayedId, role: 'person', isOwnMessage: false, sender: 'Peer Person',
+    reactionTargetMessageId: wireId, senderAvatarSeed: 'acct_peer_seed',
+    senderProfileImageUrl: 'https://images.test/peer.png',
+  });
+  for (const reference of [wireId, `collaboration-message:another-viewer:${wireId}`]) {
+    const reply = humanRequest({
+      id: 'reply', replyToMessageId: reference,
+      sourceMessage: { messageId: reference, senderLabel: 'Peer Person', text: 'Saved preview' },
+    });
+    const messages = buildReplyAttribution([original, reply]).messages;
+    assert.equal(messages[1].replyToMessageId, displayedId);
+    assert.equal(messages[1].sourceMessage?.messageId, displayedId);
+    assert.equal(messages[1].sourceMessage?.text, 'Saved preview');
+    assert.equal(messages[1].sourceMessage?.senderProfileImageUrl, original.senderProfileImageUrl);
+    assert.equal(messages[0].replySummary?.replyCount, 1);
+  }
+  const unknown = 'collaboration-message:another-viewer:20000000-0000-4000-8000-000000000002';
+  const reply = humanRequest({ id: 'unknown-reply', replyToMessageId: unknown,
+    sourceMessage: { messageId: unknown, senderLabel: 'Peer Person', text: original.text } });
+  assert.equal(buildReplyAttribution([original, reply]).messages[1].sourceMessage?.senderProfileImageUrl, undefined);
 });

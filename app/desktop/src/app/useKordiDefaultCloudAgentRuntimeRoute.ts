@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 
 import {
   buildAuthDisplayProviders,
@@ -7,6 +8,7 @@ import {
 import type { ComposerAuthOption, ComposerModelOption } from '@/kordi-app/components';
 import type { ComposerScope, DesktopAuthState } from '@/kordi-app/types';
 import type { DesktopChatMessageRoute } from '@/lib/desktop';
+import { isChatGptCatalogProvider } from '@/features/cloud/chatgptModelCatalog';
 import { DEVICE_ACTIVE_CHOICES, isAccountAuthChoice, isHostedOnlyAccountChoice } from '@/features/cloud/routeAccountChoice';
 import { registeredAccountChoices } from '@/features/cloud/hostedAccountRegistry';
 import { hostedAccountsState } from '@/features/cloud/hostedAccounts';
@@ -18,6 +20,7 @@ type DefaultCloudAgentRuntimeRouteArgs = {
   chatModelOptions: ComposerModelOption[];
   desktopAuthState: DesktopAuthState | null;
   isNativeShell: boolean;
+  browserApp?: boolean;
   preferredModelValueForProvider: (providerId: string) => string | null;
   resolveComposerProviderId: (scope: ComposerScope, modelLabel: string) => string;
   selectedModel: string;
@@ -39,21 +42,64 @@ export function portableCloudAgentAuthChoice(
   return null;
 }
 
+function modelForAccountNamespace(
+  model: string,
+  providerId: string,
+  chatModelOptions: ComposerModelOption[],
+  preferredModelValueForProvider: (providerId: string) => string | null,
+) {
+  const separator = model.indexOf('/');
+  if (!providerId || (separator > 0 ? model.slice(0, separator) : '') === providerId) return model;
+  const prefix = `${providerId}/`;
+  const qualified = `${prefix}${separator > 0 ? model.slice(separator + 1) : model}`;
+  if (chatModelOptions.some((option) => option.value === qualified)) return qualified;
+  const preferred = preferredModelValueForProvider(providerId);
+  if (preferred?.startsWith(prefix)) return preferred;
+  return chatModelOptions.find((option) => option.value.startsWith(prefix))?.value ?? model;
+}
+
 export function resolveDefaultCloudAgentRuntimeRoute({
   activeLoginProviderId,
   authOptions,
   chatModelOptions,
   desktopAuthState,
   isNativeShell,
+  browserApp = isBrowserAppRuntime(),
   preferredModelValueForProvider,
   resolveComposerProviderId,
   selectedModel,
   selectedThinking,
 }: DefaultCloudAgentRuntimeRouteArgs): DesktopChatMessageRoute | null {
-  if (!isNativeShell) return null;
+  if (!isNativeShell && !browserApp) return null;
 
   const authProviders = buildAuthDisplayProviders(desktopAuthState);
   const chatModel = selectedModel.trim();
+  // The route on a hosted account: the chosen model when the account serves
+  // it, else the provider's preferred model, else its default model. The
+  // composer groups OpenAI and ChatGPT together, but the hosted worker
+  // requires the account's actual provider namespace and a model it serves.
+  const hostedAccountRoute = (account: ComposerAuthOption): DesktopChatMessageRoute | null => {
+    const models = chatModelOptions.filter((option) => option.value.startsWith(`${account.providerId}/`));
+    const qualifiedModel = chatModel.includes('/') ? `${account.providerId}/${chatModel.slice(chatModel.indexOf('/') + 1)}` : null;
+    const preferredModel = preferredModelValueForProvider(account.providerId);
+    const model = models.find((option) => option.value === qualifiedModel)?.value
+      ?? models.find((option) => option.value === preferredModel)?.value
+      ?? models.find((option) => option.providerDefault)?.value
+      ?? models[0]?.value;
+    return model
+      ? { model, authProvider: account.providerId, authChoice: account.value, thinking: selectedThinking ?? null }
+      : null;
+  };
+  // In the browser, a composer with no model yet opens on a hosted account's
+  // default model: the account active for the session, else a ChatGPT or
+  // OpenAI account, else the first listed one.
+  if (browserApp && !chatModel) {
+    const hosted = authOptions.filter((option) => isHostedOnlyAccountChoice(option.value, registeredAccountChoices()));
+    const account = hosted.find((option) => option.active)
+      ?? hosted.find((option) => isChatGptCatalogProvider(option.providerId))
+      ?? hosted[0];
+    return account ? hostedAccountRoute(account) : null;
+  }
   const selectedProviderId = chatModel ? resolveComposerProviderId('chat', chatModel) : null;
   const normalizedSelectedProviderId =
     normalizeSelectedProviderId(selectedProviderId) ?? selectedProviderId;
@@ -72,17 +118,13 @@ export function resolveDefaultCloudAgentRuntimeRoute({
     const account = activeHostedAccount
       ?? hostedOptions.find((option) => option.providerId === modelProviderId)
       ?? hostedOptions[0];
-    if (!account || !chatModel.includes('/')) return null;
-    // The composer groups OpenAI and ChatGPT together, but the hosted worker
-    // requires the account's actual provider namespace and a model it serves.
-    const models = chatModelOptions.filter((option) => option.value.startsWith(`${account.providerId}/`));
-    const qualifiedModel = `${account.providerId}/${chatModel.slice(chatModel.indexOf('/') + 1)}`;
-    const preferredModel = preferredModelValueForProvider(account.providerId);
-    const model = models.find((option) => option.value === qualifiedModel)?.value
-      ?? models.find((option) => option.value === preferredModel)?.value
-      ?? models[0]?.value;
-    return model
-      ? { model, authProvider: account.providerId, authChoice: account.value, thinking: selectedThinking ?? null }
+    if (!account || (!chatModel.includes('/') && !browserApp)) return null;
+    return hostedAccountRoute(account);
+  }
+  // Browsers can select hosted accounts, never credentials stored on a Mac.
+  if (browserApp) {
+    return hostedAccountsState().listed
+      ? kordiCloudFallbackRoute({ model: chatModel, thinking: selectedThinking })
       : null;
   }
   const selectedModelIsAvailable = chatModelOptions.some((option) => option.value === chatModel);
@@ -124,11 +166,21 @@ export function resolveDefaultCloudAgentRuntimeRoute({
       (normalizeSelectedProviderId(option.providerId) ?? option.providerId)
       === normalizedModelProviderId,
   );
-  const authOption =
-    matchingAuthOptions.find((option) => option.active) ?? matchingAuthOptions[0] ?? null;
+  // An active account in the model's own namespace wins within the family, so a
+  // ChatGPT model keeps the ChatGPT sign-in when an OpenAI key is active too.
+  const routeNamespace = routeModel.includes('/') ? routeModel.slice(0, routeModel.indexOf('/')) : '';
+  const authOption = matchingAuthOptions.find((option) => option.active && option.providerId === routeNamespace)
+    ?? matchingAuthOptions.find((option) => option.active)
+    ?? matchingAuthOptions[0]
+    ?? null;
+  // The composer groups OpenAI and ChatGPT together, but an account runs only
+  // models in its own provider namespace.
+  const model = authOption
+    ? modelForAccountNamespace(routeModel, authOption.providerId, chatModelOptions, preferredModelValueForProvider)
+    : routeModel;
 
   return {
-    model: routeModel,
+    model,
     authProvider: authOption?.providerId ?? routeProviderId,
     authChoice: portableCloudAgentAuthChoice(
       authOption?.value,

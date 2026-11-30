@@ -4,12 +4,15 @@ use super::subtyped_attachment_validation::{
 };
 use super::support::*;
 use super::*;
+use crate::auth::session_metrics::send::{measure, SendStage, SendTimings};
 
 mod fanout;
 mod group_avatar;
 mod group_identity;
 mod mutations;
+mod send;
 mod server_refresh;
+mod server_replace;
 mod voice;
 pub(super) use fanout::fanout_message_sync_event;
 pub(super) use group_identity::normalize_stored_group_agent_identity;
@@ -18,7 +21,10 @@ use group_identity::{
     normalize_group_envelope,
 };
 pub use mutations::{delete_message, edit_message};
+pub use send::send_message;
+pub(crate) use send::{send_message_in_transaction, send_message_measured};
 pub use server_refresh::refresh_server_message_content;
+pub(crate) use server_replace::replace_server_message_in_transaction;
 pub use voice::{update_voice_transcript, UpdateVoiceTranscriptRequest};
 
 pub async fn load_message_snapshot(
@@ -31,24 +37,12 @@ pub async fn load_message_snapshot(
     Ok(message)
 }
 
-pub async fn send_message(
-    pool: &PgPool,
-    account_id: &str,
-    conversation_id: Uuid,
-    request: SendMessageRequest,
-) -> Result<InsertOutcome<MessageSnapshot>, StoreError> {
-    let mut transaction = pool.begin().await?;
-    let outcome =
-        send_message_in_transaction(&mut transaction, account_id, conversation_id, request).await?;
-    transaction.commit().await?;
-    Ok(outcome)
-}
-
-pub(crate) async fn send_message_in_transaction(
+async fn send_message_in_transaction_measured(
     transaction: &mut Transaction<'_, Postgres>,
     account_id: &str,
     conversation_id: Uuid,
     mut request: SendMessageRequest,
+    metrics: Option<&SendTimings>,
 ) -> Result<InsertOutcome<MessageSnapshot>, StoreError> {
     prepare_agent_reply(transaction, account_id, conversation_id, &mut request).await?;
     let message_kind = request.kind.trim();
@@ -64,8 +58,12 @@ pub(crate) async fn send_message_in_transaction(
         }
         attachment_ids.push(attachment_id.to_string());
     }
-    let group_projection =
-        normalize_group_envelope(transaction, conversation_id, &mut request.content).await?;
+    let group_projection = measure(
+        metrics,
+        SendStage::GroupNormalization,
+        normalize_group_envelope(transaction, conversation_id, &mut request.content),
+    )
+    .await?;
     let subtyped_attachments = subtyped_attachment_metadata(&request.content, &attachment_ids)?;
     let live_resources = live_photo_resources(&request.content, &attachment_ids)?;
     let request_fingerprint = fingerprint(&MessageIntent {
@@ -76,7 +74,12 @@ pub(crate) async fn send_message_in_transaction(
         attachment_ids: &attachment_ids,
     })?;
 
-    advisory_operation_lock(transaction, account_id, request.client_message_id).await?;
+    measure(
+        metrics,
+        SendStage::OperationLock,
+        advisory_operation_lock(transaction, account_id, request.client_message_id),
+    )
+    .await?;
     if group_projection.is_some() {
         lock_group_message_fingerprint(
             transaction,
@@ -120,13 +123,24 @@ pub(crate) async fn send_message_in_transaction(
         }
     }
 
-    require_active_member(transaction, conversation_id, account_id).await?;
+    measure(
+        metrics,
+        SendStage::WriterAuthorization,
+        require_active_writer(transaction, conversation_id, account_id),
+    )
+    .await?;
+    // Nothing new is written in a closed group, by people, agents or notices.
+    super::closed_state::require_open(transaction, conversation_id).await?;
     if let Some(projection) = &group_projection {
         // Serialize group projections before taking any sibling conversation lock.
-        query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("group-projection:{}", projection.group_space_id))
-            .execute(&mut **transaction)
-            .await?;
+        measure(
+            metrics,
+            SendStage::GroupProjectionLock,
+            query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+                .bind(format!("group-projection:{}", projection.group_space_id))
+                .execute(&mut **transaction),
+        )
+        .await?;
         group_avatar::authorize_group_space_attachment(
             transaction,
             account_id,
@@ -237,10 +251,7 @@ pub(crate) async fn send_message_in_transaction(
                 .and_then(|row| row.0)
                 .unwrap_or_default()
                 .to_ascii_lowercase();
-            if !matches!(
-                content_type.as_str(),
-                "audio/mp4" | "audio/m4a" | "audio/x-m4a" | "audio/aac"
-            ) {
+            if !crate::chat_sync::voice::supported_audio_mime_type(&content_type) {
                 return Err(StoreError::InvalidInput(
                     "voice message media type is invalid",
                 ));
@@ -250,17 +261,21 @@ pub(crate) async fn send_message_in_transaction(
     validate_subtyped_attachment_bytes(transaction, account_id, &subtyped_attachments).await?;
     validate_live_photo_resources(transaction, account_id, &live_resources).await?;
 
-    let allocation: Option<(i64, i32)> = query_as(
-        "UPDATE cloud_chat_conversations \
+    let allocation: Option<(i64, i32)> = measure(
+        metrics,
+        SendStage::SequenceAllocation,
+        query_as(
+            "UPDATE cloud_chat_conversations \
          SET next_message_sequence = next_message_sequence + 1, \
              latest_message_sequence = next_message_sequence, \
              version = version + 1, \
              updated_at = now() \
          WHERE conversation_id = $1 \
          RETURNING next_message_sequence - 1, version",
+        )
+        .bind(conversation_id)
+        .fetch_optional(&mut **transaction),
     )
-    .bind(conversation_id)
-    .fetch_optional(&mut **transaction)
     .await?;
     let (conversation_sequence, _conversation_version) = allocation.ok_or(StoreError::NotFound)?;
     let message_id = Uuid::now_v7();
@@ -330,56 +345,16 @@ pub(crate) async fn send_message_in_transaction(
             .await?;
         }
     }
-    fanout_message_sync_event(transaction, "message.created", &message).await?;
+    measure(
+        metrics,
+        SendStage::Fanout,
+        fanout_message_sync_event(transaction, "message.created", &message),
+    )
+    .await?;
     Ok(InsertOutcome {
         value: message,
         inserted: true,
     })
-}
-
-/// Replace the kind and content of a trusted server-authored message while
-/// keeping its original timeline position. Call lifecycle records use this to
-/// transition one durable message from `started` to `ended` for every member.
-pub(crate) async fn replace_server_message_in_transaction(
-    transaction: &mut Transaction<'_, Postgres>,
-    sender_account_id: &str,
-    client_message_id: Uuid,
-    message_kind: &str,
-    content: Value,
-) -> Result<Option<MessageSnapshot>, StoreError> {
-    let message_kind = message_kind.trim();
-    if message_kind.is_empty() || message_kind.chars().count() > 64 {
-        return Err(StoreError::InvalidInput("message kind is invalid"));
-    }
-    let row: Option<(Uuid, String, Value)> = query_as(
-        "SELECT message_id, message_kind, content \
-         FROM cloud_chat_messages \
-         WHERE sender_account_id = $1 AND client_message_id = $2 FOR UPDATE",
-    )
-    .bind(sender_account_id)
-    .bind(client_message_id)
-    .fetch_optional(&mut **transaction)
-    .await?;
-    let Some((message_id, stored_kind, stored_content)) = row else {
-        return Ok(None);
-    };
-    if stored_kind == message_kind && stored_content == content {
-        return Ok(Some(load_message(transaction, message_id).await?));
-    }
-
-    query(
-        "UPDATE cloud_chat_messages \
-         SET message_kind = $2, content = $3, version = version + 1, edited_at = now() \
-         WHERE message_id = $1",
-    )
-    .bind(message_id)
-    .bind(message_kind)
-    .bind(&content)
-    .execute(&mut **transaction)
-    .await?;
-    let message = load_message(transaction, message_id).await?;
-    fanout_message_sync_event(transaction, "message.updated", &message).await?;
-    Ok(Some(message))
 }
 
 /// Replace a trusted server-authored message snapshot without allocating a
@@ -419,7 +394,7 @@ pub async fn replace_message_snapshot(
     if stored_sender_account_id != sender_account_id {
         return Err(StoreError::Forbidden);
     }
-    require_active_member(&mut transaction, conversation_id, sender_account_id).await?;
+    require_active_writer(&mut transaction, conversation_id, sender_account_id).await?;
     if !normalized_attachments.is_empty() {
         let valid_attachments: (i64,) = query_as(
             "SELECT COUNT(*) FROM cloud_attachments \

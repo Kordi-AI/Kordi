@@ -80,21 +80,23 @@ pub async fn desktop_digest_reminders(
     }
     #[cfg(target_os = "macos")]
     {
-        use mac_usernotifications::{AuthorizationStatus, Notification};
+        use mac_usernotifications::Notification;
+        // Only a person's action asks macOS. Automatic runs read the status, so a prompt
+        // macOS refuses to show cannot turn into a request loop.
         if request_permission {
-            mac_usernotifications::request_auth()
-                .await
-                .map_err(|e| e.to_string())?;
+            tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                mac_usernotifications::request_auth(),
+            )
+            .await
+            .map_err(|_| "The notification permission request timed out.".to_string())?
+            .map_err(|e| e.to_string())?;
         }
         let settings = mac_usernotifications::get_notification_settings()
             .await
             .map_err(|e| e.to_string())?;
-        let granted = matches!(
-            settings.authorization_status,
-            AuthorizationStatus::Authorized
-                | AuthorizationStatus::Provisional
-                | AuthorizationStatus::Ephemeral
-        );
+        let state = reminder_permission_state(settings.authorization_status);
+        let granted = state == "granted";
         let prefix = format!(
             "kordi-calendar:{}:",
             hex::encode(Sha256::digest(account_id.as_bytes()))
@@ -133,7 +135,7 @@ pub async fn desktop_digest_reminders(
             }
         }
         if !granted {
-            return Ok("denied".into());
+            return Ok(state.into());
         }
         for (id, delay) in future {
             if !pending.contains(&id) {
@@ -156,6 +158,20 @@ pub async fn desktop_digest_reminders(
         Ok("unavailable".into())
     }
 }
+/// "default" means macOS has not asked yet, so the page can offer Allow; "denied" means the
+/// person turned notifications off and only System Settings can turn them back on.
+#[cfg(target_os = "macos")]
+fn reminder_permission_state(status: mac_usernotifications::AuthorizationStatus) -> &'static str {
+    use mac_usernotifications::AuthorizationStatus;
+    match status {
+        AuthorizationStatus::Authorized
+        | AuthorizationStatus::Provisional
+        | AuthorizationStatus::Ephemeral => "granted",
+        AuthorizationStatus::NotDetermined => "default",
+        AuthorizationStatus::Denied | AuthorizationStatus::Unknown => "denied",
+    }
+}
+
 pub async fn clear_reminders(account_id: Option<String>) {
     #[cfg(target_os = "macos")]
     {
@@ -184,7 +200,7 @@ pub async fn clear_reminders(account_id: Option<String>) {
 #[cfg(target_os = "macos")]
 pub(crate) mod native {
     use super::*;
-    pub(crate) use crate::mac_local::eventkit::store;
+    pub(crate) use crate::mac_local::eventkit::with_store;
     use objc2_event_kit::{EKAuthorizationStatus, EKEntityType, EKEvent, EKEventStore};
     use objc2_foundation::{NSArray, NSDate};
     /// Stable identity for a device event. Occurrences of a repeating event share the item
@@ -268,26 +284,27 @@ pub(crate) mod native {
             })
         }
     }
-    pub(crate) fn access(store: &EKEventStore) -> Result<(), String> {
-        if !crate::mac_local::eventkit::request_full_access(store, EKEntityType::Event)? {
+    pub(crate) fn access() -> Result<(), String> {
+        if !crate::mac_local::eventkit::request_full_access(EKEntityType::Event)? {
             return Err("Calendar access is off. Allow Kordi in Privacy & Security → Calendars, or import ICS.".into());
         }
         Ok(())
     }
     pub fn calendars() -> Result<Vec<DeviceCalendar>, String> {
-        let store = store();
-        access(&store)?;
-        // EventKit objects stay on this blocking thread; only owned strings cross the boundary.
-        Ok(unsafe { store.calendarsForEntityType(EKEntityType::Event) }
-            .iter()
-            .map(|c| unsafe {
-                DeviceCalendar {
-                    id: c.calendarIdentifier().to_string(),
-                    title: c.title().to_string(),
-                    allows_modifications: c.allowsContentModifications(),
-                }
-            })
-            .collect())
+        access()?;
+        // EventKit objects stay inside the store call; only owned strings leave it.
+        Ok(with_store(|store| {
+            unsafe { store.calendarsForEntityType(EKEntityType::Event) }
+                .iter()
+                .map(|c| unsafe {
+                    DeviceCalendar {
+                        id: c.calendarIdentifier().to_string(),
+                        title: c.title().to_string(),
+                        allows_modifications: c.allowsContentModifications(),
+                    }
+                })
+                .collect()
+        }))
     }
     pub fn events(
         ids: Vec<String>,
@@ -303,12 +320,19 @@ pub(crate) mod native {
         if end <= start || end.signed_duration_since(start) > chrono::Duration::days(366) {
             return Err("Choose a range of up to one year.".into());
         }
-        let store = store();
         if unsafe { EKEventStore::authorizationStatusForEntityType(EKEntityType::Event) }
             != EKAuthorizationStatus::FullAccess
         {
             return Err("Calendar permission was revoked.".into());
         }
+        with_store(|store| selected_events(store, &ids, start, end))
+    }
+    fn selected_events(
+        store: &EKEventStore,
+        ids: &[String],
+        start: chrono::DateTime<chrono::FixedOffset>,
+        end: chrono::DateTime<chrono::FixedOffset>,
+    ) -> Result<Vec<CalendarEvent>, String> {
         let selected: Vec<_> = unsafe { store.calendarsForEntityType(EKEntityType::Event) }
             .iter()
             .filter(|c| ids.contains(&unsafe { c.calendarIdentifier() }.to_string()))
@@ -369,4 +393,33 @@ pub async fn desktop_digest_fetch_ics(url: String) -> Result<String, String> {
         bytes.extend_from_slice(&chunk);
     }
     String::from_utf8(bytes).map_err(|_| "The calendar is not UTF-8 text.".into())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod reminder_permission_tests {
+    use super::reminder_permission_state;
+    use mac_usernotifications::AuthorizationStatus;
+
+    #[test]
+    fn undetermined_is_reported_apart_from_denied() {
+        assert_eq!(
+            reminder_permission_state(AuthorizationStatus::NotDetermined),
+            "default"
+        );
+        assert_eq!(
+            reminder_permission_state(AuthorizationStatus::Denied),
+            "denied"
+        );
+        assert_eq!(
+            reminder_permission_state(AuthorizationStatus::Unknown),
+            "denied"
+        );
+        for status in [
+            AuthorizationStatus::Authorized,
+            AuthorizationStatus::Provisional,
+            AuthorizationStatus::Ephemeral,
+        ] {
+            assert_eq!(reminder_permission_state(status), "granted");
+        }
+    }
 }

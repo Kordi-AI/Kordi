@@ -121,7 +121,7 @@ test('profiles: the Share sheet preselects the room kind, and people show a prof
   assert.equal(personTitle({ name: 'Nadia' }), 'Nadia');
 });
 
-test('profiles: Home shows Your card with a Build row for an unbuilt profile; version 1 shows no profiles', async () => {
+test('profiles: Home opens Build in place for an unbuilt profile; version 1 shows no profiles', async () => {
   const { client } = mockServer({
     'GET profiles': { status: 200, body: { profiles: [work, health] } },
     'GET card?profile=cgp_health': { status: 200, body: owner({ card: null }) },
@@ -131,10 +131,14 @@ test('profiles: Home shows Your card with a Build row for an unbuilt profile; ve
   const store = new CommonGroundStore(client, { profiles: true, memory: memory('cgp_health').store });
   await store.loadHome();
   const html = renderToStaticMarkup(createElement(HomeScreen, { state: store.getSnapshot(), store, host: selfHost }));
-  assert.match(html, /Your card/);
-  assert.match(html, />Health</);
-  assert.match(html, /Not built/);
+  assert.match(html, /Build your Health profile/);
+  assert.match(html, /aria-label="Notes"/);
   assert.match(html, />Build</);
+  assert.doesNotMatch(html, /Your card|Not built|>Back</);
+  store.set({ owner: { ...store.getSnapshot().owner!, card: owner().card }, profiles: [work, { ...health, hasCard: true }] });
+  const built = renderToStaticMarkup(createElement(HomeScreen, { state: store.getSnapshot(), store, host: selfHost }));
+  assert.match(built, /Your card/);
+  assert.doesNotMatch(built, /Build your Health profile/);
   assert.doesNotMatch(html, /aria-label="Profiles"|New profile/);
   const { calls, client: oldClient } = mockServer({ 'GET card': { status: 200, body: owner() }, 'GET recent': { status: 200, body: { people: [] } } });
   const old = new CommonGroundStore(oldClient);
@@ -146,4 +150,39 @@ test('profiles: Home shows Your card with a Build row for an unbuilt profile; ve
   const missing = new CommonGroundStore(mockServer({ 'GET card': { status: 200, body: owner() } }).client, { profiles: true });
   await missing.loadHome();
   assert.equal(missing.getSnapshot().profilesOn, false);
+});
+
+test('rapid card switches ignore an older response for the same selected card', async () => {
+  const { client } = mockServer({});
+  const store = new CommonGroundStore(client, { profiles: true });
+  const workOwner = owner({ profile: { ...work, focus: null } });
+  const healthOwner = owner({ profile: { ...health, focus: null }, card: { ...workOwner.card!, workingOn: ['Running'] } });
+  store.set({ profiles: [work, { ...health, hasCard: true }], profileId: work.profileId, owner: workOwner, loaded: true });
+  const pending: Array<(value: typeof workOwner) => void> = [];
+  client.card = () => new Promise((resolve) => { pending.push(resolve); });
+  const toHealth = store.selectProfile(health.profileId);
+  const toWork = store.selectProfile(work.profileId);
+  const backToHealth = store.selectProfile(health.profileId);
+  pending[2](owner({ ...healthOwner, card: { ...healthOwner.card!, workingOn: ['Updated running plan'] } }));
+  await backToHealth;
+  pending[1](workOwner);
+  await toWork;
+  pending[0](healthOwner);
+  await toHealth;
+  assert.deepEqual(store.getSnapshot().owner?.card?.workingOn, ['Updated running plan']);
+});
+
+test('a build finished on Home stays on Home and loads recent people', async () => {
+  const { calls, client } = mockServer({
+    'GET card?profile=cgp_health': { status: 200, body: owner({ profile: health }) },
+    'GET recent': { status: 200, body: { people: [] } },
+    'GET profiles': { status: 200, body: { profiles: [work, { ...health, hasCard: true }] } },
+  });
+  const store = new CommonGroundStore(client, { profiles: true });
+  store.set({ profiles: [work, health], profileId: health.profileId, owner: owner({ card: null, profile: health, build: { status: 'building', errorCode: null } }), loaded: true });
+  await store.poll();
+  await tick();
+  assert.equal(store.top().name, 'home');
+  assert.ok(store.getSnapshot().owner?.card);
+  assert.equal(calls.some((call) => call.url.includes('recent')), true);
 });

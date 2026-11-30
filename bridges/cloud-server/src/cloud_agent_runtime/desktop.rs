@@ -20,10 +20,14 @@ use sqlx_postgres::PgPool;
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[path = "desktop_context.rs"]
+mod context;
+use context::context_scope_response;
+
 #[path = "desktop_claim.rs"]
 mod claim;
 pub(crate) use claim::agent_desktop_ready;
-pub(super) use claim::claim;
+pub(super) use claim::{claim, prefer_ready_desktop};
 #[path = "desktop_ready.rs"]
 mod ready;
 pub(super) use ready::ready;
@@ -35,16 +39,6 @@ mod release;
 #[path = "desktop_reply_row.rs"]
 mod reply_row;
 pub(super) use release::release;
-
-pub(super) async fn prefer_ready_desktop(
-    pool: &PgPool,
-    input: &ClaimRunRequest,
-) -> super::runs::RunResult<bool> {
-    // A ready owner Mac executes regardless of where the selected provider
-    // account is stored. Hosted credentials are resolved for its claimed run.
-    let agent = execution_agent_id(pool, input).await?;
-    Ok(agent_desktop_ready(pool, &input.owner_account_id, &agent).await?)
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,6 +115,13 @@ pub(super) async fn provider_auth(
     Path(run_id): Path<String>,
     Json(input): Json<RenewalInput>,
 ) -> Response {
+    if super::factory_runs::is_factory_run(&run_id)
+        && super::factory_runs::expire_stale(state.db_pool(), Some(&session.account_id))
+            .await
+            .is_err()
+    {
+        return expired();
+    }
     let owner = executor(&session, input.claim_id);
     let route = match desktop_provider_route(state.db_pool(), &session, &run_id, &owner).await {
         Ok(Some(route)) => route,
@@ -252,6 +253,13 @@ pub(super) async fn renew(
     Path(run_id): Path<String>,
     Json(input): Json<RenewalInput>,
 ) -> Response {
+    if super::factory_runs::is_factory_run(&run_id)
+        && super::factory_runs::expire_stale(state.db_pool(), Some(&session.account_id))
+            .await
+            .is_err()
+    {
+        return expired();
+    }
     if !matches!(
         super::subsession_execution::revalidate(state.db_pool(), &run_id).await,
         Ok(true)
@@ -261,11 +269,14 @@ pub(super) async fn renew(
     // A desktop still renewing well after a stop request ignores it, so its
     // lease is refused and the run ends when the lease lapses.
     let result = query_as::<_, (bool,)>("UPDATE cloud_agent_fallback_runs SET lease_expires_at=$3, updated_at=$4 WHERE run_id=$1 AND claimed_by=$2 AND execution_backend='desktop' AND status IN ('leased','running') AND lease_expires_at::timestamptz>now() AND (cancel_requested_at IS NULL OR cancel_requested_at>now()-interval '30 seconds') RETURNING cancel_requested_at IS NOT NULL")
-        .bind(run_id).bind(executor(&session,input.claim_id)).bind((Utc::now()+chrono::Duration::seconds(45)).to_rfc3339()).bind(Utc::now().to_rfc3339()).fetch_optional(state.db_pool()).await;
+        .bind(run_id).bind(executor(&session,input.claim_id)).bind((Utc::now()+chrono::Duration::seconds(super::DESKTOP_LEASE_SECONDS)).to_rfc3339()).bind(Utc::now().to_rfc3339()).fetch_optional(state.db_pool()).await;
     match result {
-        Ok(Some((cancel_requested,))) => {
-            Json(json!({"ok":true,"cancelRequested":cancel_requested})).into_response()
-        }
+        Ok(Some((cancel_requested,))) => Json(json!({
+            "ok": true,
+            "cancelRequested": cancel_requested,
+            "leaseSeconds": super::DESKTOP_LEASE_SECONDS,
+        }))
+        .into_response(),
         Ok(None) => expired(),
         Err(e) => run_error_response("desktop lease", "Could not renew execution.", e.into()),
     }
@@ -390,6 +401,28 @@ async fn publish_progress(
         Err(super::runs::RunError::NotFound) => return expired(),
         Err(e) => return run_error_response("comment reply", "Could not post the reply.", e),
     }
+    let mut input = input;
+    if phase == "completed" {
+        input.body = match super::runs::exchanges::parent_completion_body(
+            state.db_pool(),
+            &run_id,
+            envelope.clone().unwrap(),
+            group,
+        )
+        .await
+        {
+            Ok(body) => body,
+            Err(error) => {
+                return run_error_response(
+                    "agent completion",
+                    "Could not finish the request.",
+                    error,
+                )
+            }
+        };
+    } else if super::runs::exchanges::is_control_progress(&response) {
+        input.body = super::runs::exchanges::control_safe_body(envelope.clone().unwrap(), group);
+    }
     let result = async {
         let mut tx = state.db_pool().begin().await?;
         let row: Option<(String,String,String,String)> = query_as("SELECT session_id,request_message_id,requester_account_id,execution_agent_id FROM cloud_agent_fallback_runs WHERE run_id=$1 AND owner_account_id=$2 AND claimed_by=$3 AND execution_backend='desktop' AND ((status IN ('leased','running') AND lease_expires_at::timestamptz>now()) OR (status=$4 AND status IN ('completed','failed','cancelled') AND EXISTS(SELECT 1 FROM cloud_chat_messages WHERE sender_account_id=$2 AND (client_message_id=$5 OR message_id::text=response_message_id)))) FOR UPDATE")
@@ -405,7 +438,13 @@ async fn publish_progress(
             .bind(&session_id).bind(&session.account_id).bind(&requester).fetch_one(&mut *tx).await?;
         let reply = crate::chat_sync::models::SendMessageRequest { client_message_id: input.client_message_id, kind: "text".into(), content: json!({"schema":1,"blocks":[{"type":"text","text":input.body}]}), reply_to_message_id: None, attachment_ids:vec![] };
         let reply = if phase == "completed" { crate::document_shares::agents::create::reply::attach_run_documents(&mut tx, &run_id, reply).await? } else { reply }; // A completed reply carries the run's documents (issue 1808).
-        let message = if group { crate::chat_sync::store::send_message_in_transaction(&mut tx, &session.account_id, conversation.0, reply).await?.value }
+        // The run's processing row stays its one visible row (#2416): a yield
+        // keeps it, and the end of the run replaces it in place.
+        let slot = if group && matches!(phase, "completed" | "failed" | "cancelled") && reply.attachment_ids.is_empty() {
+            reply_row::publish_into_group_slot(&mut tx, &run_id, &session.account_id, conversation.0, &input.body).await?
+        } else { None };
+        let message = if let Some(slot) = slot { slot }
+            else if group { crate::chat_sync::store::send_message_in_transaction(&mut tx, &session.account_id, conversation.0, reply).await?.value }
             else { reply_row::publish_into_reply_row(&mut tx, &run_id, &session.account_id, conversation.0, reply).await? };
         query("UPDATE cloud_agent_fallback_runs SET status=$2, response_message_id=$3, updated_at=$4, completed_at=CASE WHEN $2 IN ('completed','failed','cancelled') THEN $4 ELSE NULL END WHERE run_id=$1")
             .bind(&run_id).bind(phase).bind(message.id.to_string()).bind(Utc::now().to_rfc3339()).execute(&mut *tx).await?;
@@ -418,6 +457,9 @@ async fn publish_progress(
     }.await;
     match result {
         Ok(Some(value)) => {
+            if phase == "completed" {
+                let _ = super::runs::exchanges::show_waiting(state.db_pool(), &run_id).await;
+            }
             if matches!(phase, "completed" | "failed" | "cancelled") {
                 super::routes::notify_run_response(
                     &state,
@@ -434,45 +476,6 @@ async fn publish_progress(
             StatusCode::INTERNAL_SERVER_ERROR,
         ),
     }
-}
-
-async fn context_scope_response(state: &ServerState, mut value: Value) -> Response {
-    let pool = state.db_pool();
-    if value["acquired"] == true {
-        let run_id = value["runId"].as_str().unwrap_or_default().to_string();
-        match query_as::<_, (String, String, String)>(
-            "SELECT session_id, run_trigger, connector_audience FROM cloud_agent_fallback_runs WHERE run_id=$1",
-        )
-        .bind(&run_id)
-        .fetch_one(pool)
-        .await
-        {
-            Ok((scope, trigger, audience)) => {
-                value["contextSessionId"] = json!(scope);
-                // The desktop lease carries the same connector descriptors
-                // as a cloud lease; the broker checks calls against them.
-                value["trigger"] = json!(crate::connectors::models::RunTrigger::parse(&trigger));
-                value["connectorAudience"] =
-                    json!(crate::connectors::models::ConnectorAudience::parse(&audience));
-                value["connectorTools"] = json!(
-                    crate::connectors::delivery::deliver_to_run(
-                        pool,
-                        &state.connectors().providers,
-                        &run_id,
-                    )
-                    .await
-                );
-            }
-            Err(error) => {
-                return run_error_response(
-                    "desktop context scope",
-                    "Could not resolve conversation context.",
-                    error.into(),
-                )
-            }
-        }
-    }
-    Json(value).into_response()
 }
 
 // Owner-authorized history reads are separate from execution admission.

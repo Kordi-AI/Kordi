@@ -81,11 +81,18 @@ async fn full_lifecycle_over_real_http() {
     let jordan = format!("jordan-{suffix}");
     let maya = format!("maya-{suffix}");
     let riya = format!("riya-{suffix}");
-    for account in [&jordan, &maya, &riya] {
+    let system_account = format!("system-agent-{suffix}");
+    for account in [&jordan, &maya, &riya, &system_account] {
         seed_account(&pool, account).await;
     }
     let conversation_id = Uuid::new_v4();
-    seed_conversation(&pool, conversation_id, &jordan, &[&jordan, &maya, &riya]).await;
+    seed_conversation(
+        &pool,
+        conversation_id,
+        &jordan,
+        &[&jordan, &maya, &riya, &system_account],
+    )
+    .await;
 
     let jordan_token = bearer_token_for(&pool, &jordan).await;
     let riya_token = bearer_token_for(&pool, &riya).await;
@@ -112,7 +119,8 @@ async fn full_lifecycle_over_real_http() {
         .unwrap();
     assert_eq!(unauthenticated.status(), 401);
 
-    // Members never propose over HTTP: only PiP opens and revises cards.
+    // Members never propose over HTTP: only the System agent opens and revises
+    // cards.
     let propose_body = json!({
         "action": "propose",
         "conversationId": conversation_id.to_string(),
@@ -136,16 +144,18 @@ async fn full_lifecycle_over_real_http() {
         .unwrap();
     assert_eq!(response.status(), 403, "members cannot propose cards");
 
-    // PiP proposes through the same request shape inside its own chat.
+    // The System agent proposes through the same request shape inside its own
+    // chat.
     let request: super::wire::Request = serde_json::from_value(propose_body).unwrap();
-    let pip = super::routes::Actor {
-        account_id: jordan.clone(),
+    let system_agent = super::routes::Actor {
+        account_id: system_account,
         on_behalf_of_conversation: Some(conversation_id),
         represented_accounts: std::collections::BTreeSet::new(),
+        source_message_ids: Vec::new(),
     };
-    let card = super::routes::dispatch_row(&pool, &pip, request)
+    let card = super::routes::dispatch_row(&pool, &system_agent, request)
         .await
-        .unwrap_or_else(|_| panic!("PiP's propose should succeed"));
+        .unwrap_or_else(|_| panic!("The System agent's propose should succeed"));
     let card = serde_json::to_value(card).unwrap();
     assert_eq!(card["state"], "polling");
     assert_eq!(card["revision"], 1);

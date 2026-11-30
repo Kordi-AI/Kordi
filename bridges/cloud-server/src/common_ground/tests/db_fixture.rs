@@ -40,8 +40,9 @@ pub(crate) async fn account(pool: &PgPool, label: &str) -> String {
     query(
         "INSERT INTO cloud_accounts \
          (account_id, display_name, primary_email, created_at, updated_at, avatar_source, \
-          avatar_style, avatar_seed, avatar_renderer_version, avatar_version, avatar_updated_at) \
-         VALUES ($1, $2, $3, $4, $4, 'generated', 'lorelei', $1, 'fixture', 1, $4)",
+          avatar_style, avatar_seed, avatar_renderer_version, avatar_version, avatar_updated_at, \
+          ai_consent_status) \
+         VALUES ($1, $2, $3, $4, $4, 'generated', 'lorelei', $1, 'fixture', 1, $4, 'allowed')",
     )
     .bind(&account_id)
     .bind(label)
@@ -75,13 +76,14 @@ pub(crate) async fn signed_in(pool: &PgPool, label: &str) -> (String, String) {
     (account_id, session.plaintext_token)
 }
 
-/// The router with PiP configured as `service`, so card builds can queue.
+/// The router with the System agent configured as `service`, so card builds can
+/// queue.
 pub(crate) fn app(pool: &PgPool, service: Option<&str>) -> Router {
     let mut state = ServerState::new(pool.clone(), EventBus::noop());
     if let Some(service) = service {
-        state = state.with_pip(crate::pip::PipService::new(crate::pip::test_config(
-            service,
-        )));
+        state = state.with_system_agent(crate::system_agent::SystemAgentService::new(
+            crate::system_agent::test_config(service),
+        ));
     }
     crate::server::router(Arc::new(state))
 }

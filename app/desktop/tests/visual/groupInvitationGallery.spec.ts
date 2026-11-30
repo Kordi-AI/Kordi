@@ -23,9 +23,10 @@ test('group invitation admin and recipient previews', async ({ page }, testInfo)
   await expect(page.getByRole('button', { name: 'Video chat', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('group-management-members-desktop.png') });
   await page.locator('.app-group-profile-actions').getByRole('button', { name: 'Add people' }).click();
-  await page.getByRole('tab', { name: 'Share link' }).click();
-  await page.getByRole('button', { name: 'Create invitation link' }).click();
+  await page.getByRole('tab', { name: 'Invite with a link' }).click();
+  await page.getByRole('button', { name: 'Create link' }).click();
   await expect(page.getByLabel('Group invitation link')).toHaveValue(`https://kordi.ai/g/${token}`);
+  await expect(page.getByRole('button', { name: 'Reset link' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('group-invitation-admin-desktop.png') });
 
   await page.setViewportSize({ width: 430, height: 820 });
@@ -33,28 +34,28 @@ test('group invitation admin and recipient previews', async ({ page }, testInfo)
 
   await page.goto('/tests/visual/groupInvitationGallery.html?theme=light&mode=active');
   await page.locator('.app-group-profile-actions').getByRole('button', { name: 'Add people' }).click();
-  await page.getByRole('tab', { name: 'Share link' }).click();
-  await expect(page.getByRole('button', { name: 'Create new share link' })).toBeVisible();
-  await expect(page.getByText('Revoke it before creating another link')).toHaveCount(0);
+  await page.getByRole('tab', { name: 'Invite with a link' }).click();
+  await expect(page.getByLabel('Group invitation link')).toHaveValue(`https://kordi.ai/g/kordi_gi_${'b'.repeat(43)}`);
+  await expect(page.getByRole('button', { name: 'Create link' })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('group-invitation-active-narrow.png') });
-  await page.getByRole('button', { name: 'Create new share link' }).click();
+  await page.getByRole('button', { name: 'Reset link' }).click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.getByLabel('Group invitation link')).toHaveValue(`https://kordi.ai/g/${token}`);
 
   await page.goto('/tests/visual/groupInvitationGallery.html?theme=light&mode=nonadmin');
   await page.locator('.app-group-profile-actions').getByRole('button', { name: 'Add people' }).click();
-  await page.getByRole('tab', { name: 'Share link' }).click();
-  await expect(page.getByText('Only group admins can create invitation links')).toBeVisible();
+  await page.getByRole('tab', { name: 'Invite with a link' }).click();
+  await expect(page.getByText('Only group admins can share a link')).toBeVisible();
   await expect(page.getByText('Ask Maya Chen to share a link or make you an admin.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Create invitation link' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Create link' })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('group-invitation-nonadmin-narrow.png') });
 
   await page.goto('/tests/visual/groupInvitationGallery.html?theme=light&mode=recipient');
-  await expect(page.getByRole('button', { name: 'Join group' })).toBeVisible();
-  await expect(page.getByText('will not add this person', { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('group-invitation-recipient-narrow.png') });
 
   await page.goto('/tests/visual/groupInvitationGallery.html?theme=dark&mode=recipient');
-  await expect(page.getByRole('button', { name: 'Join group' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Join', exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('group-invitation-recipient-dark.png') });
 });
 
@@ -69,7 +70,7 @@ test('contact info sheet preview', async ({ page }, testInfo) => {
   await expect(profile.getByRole('button', { name: 'Video', exact: true })).toBeVisible();
   await expect(profile.getByRole('button', { name: 'Copy ID' })).toBeVisible();
   await expect(profile.getByRole('button', { name: /^Photos\s*7$/ })).toBeVisible();
-  await expect(profile.getByRole('button', { name: /^Files\s*2$/ })).toBeVisible();
+  await expect(profile.getByRole('button', { name: /^Files\s*3$/ })).toBeVisible();
   await profile.getByRole('button', { name: /^Links\s*3$/ }).click();
   await expect(profile.getByRole('region', { name: 'Links' })).toBeVisible();
   await profile.getByRole('button', { name: 'Back to profile' }).click();

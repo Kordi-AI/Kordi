@@ -1,3 +1,4 @@
+import './previewChatTheme';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GroupAvatar } from '../../src/kordi-app/components/GroupAvatar';
@@ -11,6 +12,10 @@ const portrait = (name: string, color: string) => 'data:image/svg+xml;base64,' +
   `<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="${color}"/><circle cx="50" cy="37" r="20" fill="#f9ebd4"/><path d="M16 100v-12a34 34 0 0 1 68 0v12" fill="#55627b"/><text x="50" y="88" text-anchor="middle" font-family="sans-serif" font-size="19" fill="white">${name[0]}</text></svg>`
 );
 const avatars = names.map((name, i) => ({ kind: 'human' as const, seed: name, imageUrl: portrait(name, colors[i]) }));
+
+// Menus portal to the body, so it carries the theme as the app shell does.
+const galleryTheme = new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light';
+document.body.classList.add(`theme-${galleryTheme}`);
 
 function Gallery() {
   const [image, setImage] = useState<string | null>(null);

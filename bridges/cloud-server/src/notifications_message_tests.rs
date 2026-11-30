@@ -192,6 +192,21 @@ fn agent_notifications_use_the_agent_display_name() {
         "Kordi"
     );
 
+    let personal_agent = encoded_envelope(
+        CLOUD_AGENT_RESPONSE_PREFIX,
+        json!({ "kind": "agent-response", "text": "Sam wrote", "agentName": "Scout" }),
+    );
+    assert_eq!(
+        notification_sender_display_name(
+            &message(
+                json!({ "schema": 1, "blocks": [{ "type": "text", "text": personal_agent }] }),
+                0,
+            ),
+            "Alex".to_string(),
+        ),
+        "Scout"
+    );
+
     let group_agent = encoded_envelope(
         CLOUD_GROUP_PREFIX,
         json!({
@@ -267,4 +282,23 @@ fn message_payload_uses_absolute_badge_thread_and_opaque_routing_fields() {
     assert_eq!(value["notification_type"], "message");
     assert_eq!(value["message_id"], message_id);
     assert_eq!(value["message_sequence"], 8);
+}
+
+#[test]
+fn exchange_control_completions_do_not_notify_or_count_as_unread() {
+    for group in [false, true] {
+        let response = json!({"kind":"agent-response","senderKind":"agent","deliveryState":"complete","text":r#"{"agentExchangeOutcome":"waiting"}"#});
+        let (prefix, envelope) = if group {
+            (
+                CLOUD_GROUP_PREFIX,
+                json!({"kind":"group-message","message":response}),
+            )
+        } else {
+            (CLOUD_AGENT_RESPONSE_PREFIX, response)
+        };
+        let wire = encoded_envelope(prefix, envelope);
+        let row = message(json!({"blocks":[{"type":"text","text":wire}]}), 0);
+        assert!(!is_frontend_visible_message(&row));
+        assert!(!is_notifiable_message(&row));
+    }
 }

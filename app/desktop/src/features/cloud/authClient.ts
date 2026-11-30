@@ -1,4 +1,4 @@
-import type { CloudAuthCapabilities, CloudOAuthProvider } from './cloudAuthCapabilityTypes';
+import type { CloudAuthCapabilities } from './cloudAuthCapabilityTypes';
 export type { CloudAuthCapabilities, CloudOAuthProvider } from './cloudAuthCapabilityTypes';
 import { CloudPinClient } from './cloudPinClient';
 import { uploadCloudAvatarAsset } from './avatarAssetClient';
@@ -36,8 +36,7 @@ import type {
 import { CloudDeviceClient } from './cloudDeviceClient';
 import { CloudExpressiveMediaClient } from './cloudExpressiveMediaClient';
 import { CloudIdentityAuthClient } from './cloudIdentityAuthClient';
-import type { CloudSignupInput, CloudSignupCodeChallenge } from './signupEmailTypes';
-export type { CloudAccountEmailVerificationInput, CloudSignupInput, CloudSignupCodeChallenge } from './signupEmailTypes';
+export type { CloudAccountEmailVerificationInput, CloudSignupCodeChallenge } from './signupEmailTypes';
 import type {
   CloudAccount,
   CloudAppInvitation,
@@ -52,12 +51,8 @@ import {
   installationDeviceRegistration,
   type CloudDeviceRegistration,
 } from './deviceIdentity';
-import {
-  acceptCloudGroupInvitation,
-  createCloudGroupInvitation,
-  resolveCloudGroupInvitation,
-  revokeCloudGroupInvitation,
-} from './groupInvitationClient';
+import { acceptCloudGroupInvitation, acceptCloudPendingGroupInvitation, claimCloudGroupInvitation, createCloudGroupInvitation,
+  dismissCloudPendingGroupInvitation, listCloudPendingGroupInvitations, resolveCloudGroupInvitation, revokeCloudGroupInvitation } from './groupInvitationClient';
 import type { CloudPresenceAccount,CloudPresenceContactsResponse } from './presence';
 export { chatSyncSessionTitle,cloudMessageFromChatSync,cloudOperationUuid } from './chatSyncMapping';
 export type {
@@ -75,7 +70,6 @@ export {
   cloudApiBaseUrl,
   cloudRealtimeWebSocketEnabled,
   cloudWebSocketUrl,
-  DEFAULT_CLOUD_API_BASE_URL,
   operatorCloudOAuthProviderFallback
 } from './cloudApiEnvironment';
 export type { CloudApiEnvironment } from './cloudApiEnvironment';
@@ -94,9 +88,9 @@ export type {
   CloudAppInvitation,
   CloudGroupInvitation,
   CloudGroupInvitationAcceptance,
-  CloudGroupInvitationCreateInput,CloudGroupInvitationPreview,CloudGroupInvitationSummary,CloudPublicProfile
+  CloudGroupInvitationClaim,CloudGroupInvitationCreateInput,CloudGroupInvitationPreview,CloudGroupInvitationSummary,
+  CloudPendingGroupInvitation,CloudPendingGroupInvitationAcceptance,CloudPublicProfile
 } from './cloudIdentityTypes';
-export { parseCloudOAuthHashResult } from './cloudOAuthResult';
 export type { CloudSessionVisibility } from './cloudSessionListClient';
 export type { CloudSessionPin } from './cloudSessionPinTypes';
 export type { CloudPresenceAccount,CloudPresenceContactsResponse,CloudPresenceStatus } from './presence';
@@ -110,11 +104,6 @@ export type CloudSession = {
 export type CloudAuthResult = {
   account: CloudAccount;
   session: CloudSession;
-  avatarUploadWarning?: string;
-};
-
-export type CloudOAuthStartResponse = {
-  authUrl: string;
 };
 
 export type CloudProfileUpdateInput = import('./cloudIdentityTypes').CloudProfileFieldsInput & {
@@ -125,7 +114,7 @@ export type CloudProfileUpdateInput = import('./cloudIdentityTypes').CloudProfil
 import type { CloudContactRequest, CloudContactAcceptResult } from './cloudContactRequestTypes';
 export type { CloudContactRequestDirection, CloudContactRequestStatus, CloudContactRequest, CloudContactAcceptResult } from './cloudContactRequestTypes';
 
-export type SendCloudMessageOptions = {
+export type SendCloudMessageOptions = Pick<ChatSyncConversationInput, 'sourceGroupSpaceId'> & {
   sessionId?: string | null;
   attachments?: SendCloudMessageAttachmentInput[];
   clientCreatedAt?: string | null;
@@ -136,6 +125,7 @@ export type SendCloudMessageOptions = {
   conversationKind?: ChatSyncConversation['kind'];
   memberAccountIds?: string[];
   sharedTitle?: string | null;
+  /** Sent once, without the durable outbox: the caller undoes its own work when it fails. */ transient?: boolean;
 };
 
 export type { CloudMessage, CloudMessageDirection } from './cloudMessageTypes';
@@ -229,7 +219,6 @@ export class CloudAuthClient {
     this.identity = new CloudIdentityAuthClient(
       (path, init, fallbackMessage) => this.send(path, init, fallbackMessage),
       this.baseUrl,
-      deviceRegistration,
     );
     this.expressiveMedia = new CloudExpressiveMediaClient(
       (path, init, fallbackMessage) => this.send(path, init, fallbackMessage),
@@ -249,12 +238,12 @@ export class CloudAuthClient {
   private async send<TResponse>(
     path: string,
     init: RequestInit,
-    fallbackMessage: string,
+    fallbackMessage: string, timeoutMs = this.requestTimeoutMs,
   ): Promise<TResponse> {
     let response: Response;
     const timeoutController = init.signal ? null : new AbortController();
     const timeout = timeoutController
-      ? setTimeout(() => timeoutController.abort(), this.requestTimeoutMs)
+      ? setTimeout(() => timeoutController.abort(), timeoutMs)
       : null;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
@@ -275,7 +264,7 @@ export class CloudAuthClient {
     }
     const body = await readJsonSafe(response);
     if (!response.ok) {
-      throw buildCloudAuthError(response.status, body, fallbackMessage, response.headers.get('retry-after'));
+      throw buildCloudAuthError(response.status, body, fallbackMessage, response.headers.get('retry-after'), init.headers);
     }
     return body as TResponse;
   }
@@ -285,31 +274,14 @@ export class CloudAuthClient {
   }
 
   knownChatSessionIds(accountId: string): string[] { return this.chat.knownSessionIds(accountId); }
-  async signup(input: CloudSignupInput): Promise<CloudAuthResult> {
-    const result = await this.identity.signup(input);
-    this.activeAccountId = result.account.accountId;
-    return result;
-  }
   async capabilities(): Promise<CloudAuthCapabilities> {
     return this.identity.capabilities();
-  }
-
-  requestSignupCode(email: string): Promise<CloudSignupCodeChallenge> { return this.identity.requestSignupCode(email); }
-
-  async login(input: { email: string; password: string }): Promise<CloudAuthResult> {
-    const result = await this.identity.login(input);
-    this.activeAccountId = result.account.accountId;
-    return result;
   }
 
   async me(token: string): Promise<CloudAccount> {
     const account = await this.identity.me(token);
     this.activeAccountId = account.accountId;
     return account;
-  }
-
-  async startOAuth(provider: CloudOAuthProvider, redirectAfter: string): Promise<CloudOAuthStartResponse> {
-    return this.identity.startOAuth(provider, redirectAfter);
   }
 
   async uploadGroupAvatarAsset(token: string, dataUrl: string, accountId = this.activeAccountId): Promise<string> {
@@ -482,20 +454,13 @@ export class CloudAuthClient {
     return response.invitations;
   }
 
-  async resolveGroupInvitation(invitationToken: string) {
-    return resolveCloudGroupInvitation(this, invitationToken);
-  }
-
-  async acceptGroupInvitation(
-    token: string,
-    invitationToken: string,
-  ) {
-    return acceptCloudGroupInvitation(this, token, invitationToken);
-  }
-
-  async revokeGroupInvitation(token: string, invitationId: string): Promise<void> {
-    await revokeCloudGroupInvitation(this, token, invitationId);
-  }
+  async resolveGroupInvitation(invitationToken: string) { return resolveCloudGroupInvitation(this, invitationToken); }
+  async acceptGroupInvitation(token: string, invitationToken: string) { return acceptCloudGroupInvitation(this, token, invitationToken); }
+  async revokeGroupInvitation(token: string, invitationId: string): Promise<void> { await revokeCloudGroupInvitation(this, token, invitationId); }
+  async claimGroupInvitation(token: string, invitationToken: string) { return claimCloudGroupInvitation(this, token, invitationToken); }
+  async listPendingGroupInvitations(token: string) { return listCloudPendingGroupInvitations(this, token); }
+  async acceptPendingGroupInvitation(token: string, pendingId: string) { return acceptCloudPendingGroupInvitation(this, token, pendingId); }
+  async dismissPendingGroupInvitation(token: string, pendingId: string): Promise<void> { await dismissCloudPendingGroupInvitation(this, token, pendingId); }
 
   async addContact(token: string, peerAccountId: string): Promise<void> {
     await this.send<void>(
@@ -587,11 +552,11 @@ export class CloudAuthClient {
     );
   }
 
-  async desktopAgentExecution<T>(token: string, action: string, input: unknown): Promise<T> {
+  async desktopAgentExecution<T>(token: string, action: string, input: unknown, options: { timeoutMs?: number /* e.g. a lease renewal on a slow server */ } = {}): Promise<T> {
     return this.send<T>(`/v1/cloud/agent-runs/desktop/${action}`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
       body: JSON.stringify(input),
-    }, 'Could not coordinate desktop agent execution.');
+    }, 'Could not coordinate desktop agent execution.', options.timeoutMs);
   }
 
   /** Asks whoever executes the request's agent run to stop it. */
@@ -608,16 +573,14 @@ export class CloudAuthClient {
     const encoded = encodeURIComponent(requestMessageId.trim());
     const response = await this.send<CloudAgentRunLookup>(
       `/v1/cloud/agent-runs/request/${encoded}`,
-      {
-        method: 'GET',
-        headers: { authorization: `Bearer ${token}` },
-      },
+      { method: 'GET', headers: { authorization: `Bearer ${token}` } },
       'Could not load Kordi fallback status.',
     );
     return response?.run ?? null;
   }
 
   async ensureChatConversation(token: string, input: ChatSyncConversationInput): Promise<ChatSyncConversation> { return this.chat.ensureConversation(token, input); }
+  dissolveGroup(token: string, groupSpaceId: string): Promise<void> { return this.chat.dissolveGroup(token, groupSpaceId); } dissolveGroupChannel(token: string, groupSpaceId: string, channelSessionId: string): Promise<void> { return this.chat.dissolveGroupChannel(token, groupSpaceId, channelSessionId); } leaveGroup(token: string, groupSpaceId: string): Promise<void> { return this.chat.leaveGroup(token, groupSpaceId); }
 
   async sendMessage(token: string, peerAccountId: string, body: string, options: SendCloudMessageOptions = {}): Promise<CloudMessage> {
     return this.chat.sendMessage(token, peerAccountId, body, options);
@@ -847,8 +810,8 @@ export class CloudAuthClient {
     return this.chat.listMessageSnapshot(token, peerAccountId, limit, viewerAccountId);
   }
 
-  async listChatConversationHistoryPage(token: string, conversationId: string, beforeSequence?: number, limit = 200): Promise<{ messages: ChatSyncMessage[]; nextBeforeSequence: number | null; hasMore: boolean }> {
-    return this.chat.listHistoryPage(token, conversationId, beforeSequence, limit);
+  async listChatConversationHistoryPage(token: string, conversationId: string, beforeSequence?: number, limit = 200, options?: { signal?: AbortSignal; aroundMessageId?: string }): Promise<{ messages: ChatSyncMessage[]; anchorMessageId?: string; nextBeforeSequence: number | null; hasMore: boolean }> {
+    return this.chat.listHistoryPage(token, conversationId, beforeSequence, limit, options);
   }
 
   async bootstrapChatSync(token: string): Promise<ChatSyncBootstrapResponse> { return this.chat.bootstrap(token); }

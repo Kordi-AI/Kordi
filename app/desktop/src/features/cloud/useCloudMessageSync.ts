@@ -2,7 +2,7 @@ import { mergePinSyncSnapshot } from './cloudPinHistory';
 import { applyCloudSyncEventsToSessionPins } from './cloudDiffSync';
 import { cloudMessageDeletions } from './cloudMessageDeletions';
 import { useCloudRepairPolling } from './useCloudRepairPolling';
-import { createCloudHistoryRepair } from './cloudHistoryRepair';
+import { createCloudHistoryRepair, hydrateCloudHistory } from './cloudHistoryRepair';
 import {
   useCallback,
   useEffect,
@@ -13,6 +13,7 @@ import { cloudCachedSessionTitles } from './cloudCachedSessionTitles';
 import { cloudMessageFromChatSync } from './authClient';
 import type { CloudMessage } from './authClient';
 import { publishCloudGroupCatalog } from './cloudGroupCatalogSync';
+import { publishCloudDeletedDirectConversations } from './cloudDeletedDirectCatalog';
 import { chatEventsRequireDirectoryBootstrap, publishCloudDeviceEvents } from './cloudDeviceEvents';
 import { cloudMessageMetadataOnly } from './cloudMessageCache';
 import { compareCloudMessages } from './cloudMessageMerge';
@@ -41,8 +42,6 @@ export type {
 import { loadSession } from './session';
 import {
   applyChatSyncLocalBatch,
-  loadChatSyncConversations,
-  loadChatSyncCoverage,
   loadChatSyncCursor,
   loadChatSyncLocalState,
 } from '@/lib/desktopChatSync';
@@ -69,33 +68,18 @@ export function useCloudMessageSync({
     : null;
   const storesRef = useRef(stores);
   useEffect(() => { storesRef.current = stores; }, [stores]);
-  const {
-    stateRef: messagesRef,
-    setState: setMessages,
-  } = stores.messages;
+  const { stateRef: messagesRef, setState: setMessages } = stores.messages;
   const { stateRef: activityRef, setState: setActivity } = stores.activity;
   const { stateRef: forksRef, setState: setForks } = stores.forks;
   const { stateRef: pinsRef, setState: setPins } = stores.pins;
   const { stateRef: titlesRef, setState: setTitles } = stores.titles;
   const { stateRef: agentsRef, setState: setAgents } = stores.agents;
-  const {
-    stateRef: hiddenSessionIdsRef,
-  } = stores.hiddenSessionIds;
-  const {
-    stateRef: deletedSessionIdsRef,
-  } = stores.deletedSessionIds;
-  const {
-    stateRef: unreadSessionIdsRef,
-  } = stores.unreadSessionIds;
-  const {
-    stateRef: pinnedSessionIdsRef,
-  } = stores.pinnedSessionIds;
-  const {
-    stateRef: mutedSessionIdsRef,
-  } = stores.mutedSessionIds;
-  const {
-    stateRef: pinnedGroupSpaceIdsRef,
-  } = stores.pinnedGroupSpaceIds;
+  const { stateRef: hiddenSessionIdsRef } = stores.hiddenSessionIds;
+  const { stateRef: deletedSessionIdsRef } = stores.deletedSessionIds;
+  const { stateRef: unreadSessionIdsRef } = stores.unreadSessionIds;
+  const { stateRef: pinnedSessionIdsRef } = stores.pinnedSessionIds;
+  const { stateRef: mutedSessionIdsRef } = stores.mutedSessionIds;
+  const { stateRef: pinnedGroupSpaceIdsRef } = stores.pinnedGroupSpaceIds;
   const pendingRequestRef = useRef<PendingCloudSyncRequest | null>(null);
   const startupSnapshotContextRef = useRef<string | null>(null);
   const historyRepairRef = useRef(createCloudHistoryRepair());
@@ -150,73 +134,85 @@ export function useCloudMessageSync({
     let cursorOverride = forceBootstrap ? '0' : null;
     let bootstrapRecoveryAttempted = forceBootstrap;
     const deletedMessageIds = new Set<string>();
+    let catchUpError: Error | null = null;
     // A bootstrap cursor can be many pages behind the server (especially on a
     // fresh install). Keep the accumulated state private until the cursor is
     // exhausted so the sidebar never publishes a succession of partial
     // session catalogs and message counts.
     while (true) {
-      const result = await syncCloudDiffOnce({
-        accountId: account.accountId,
-        messagesByPeer,
-        sessionActivity,
-        sessionForksById,
-        sessionPinsById,
-        sessionTitlesById,
-        cloudAgentsById,
-        hiddenSessionIds,
-        deletedSessionIds,
-        unreadSessionIds,
-        pinnedSessionIds,
-        mutedSessionIds,
-        pinnedGroupSpaceIds,
-        shouldSaveCursor: () => coordinator.isCurrentGeneration(generation),
-        loadCursor: async () => {
-          if (cursorOverride) {
-            const value = cursorOverride;
-            cursorOverride = null;
-            return value;
-          }
-          const local = await loadChatSyncCursor(account.accountId);
-          return local?.cursor ?? '0';
-        },
-        commitResponse: async (response) => {
-          if (!coordinator.isCurrentGeneration(generation)) throw new Error('Chat account changed during sync.');
-          if (!response.chat) {
-            throw new Error('Reliable chat sync returned a legacy response.');
-          }
-          commitCloudVisibility(account.accountId, storesRef.current, response.events);
-          const local = await applyChatSyncLocalBatch({
-            accountId: account.accountId,
-            bootstrap: response.chat.bootstrap,
-            cursor: response.chat.nextCursor,
-            lastStreamSeq: response.chat.lastStreamSeq,
-            conversations: response.chat.conversations,
-            messages: response.chat.messages,
-            events: response.chat.events,
-          });
-          if (!coordinator.isCurrentGeneration(generation)) return;
-          if (response.chat.bootstrap || response.chat.conversations.length > 0
-            || response.chat.messages.length > 0 || response.chat.events.length > 0) historyRepairRef.current.invalidate();
-          publishCloudGroupCatalog(account.accountId, response.chat.conversations);
-          publishCloudDeviceEvents(response.chat.events, account.accountId, session.deviceId, response.events);
-          for (const event of response.events) if (event.eventType === 'message.deleted' && event.messageId) deletedMessageIds.add(event.messageId);
-          directoryBootstrapPending ||= chatEventsRequireDirectoryBootstrap(response.chat.events);
-          if (local) {
-            await Promise.allSettled(local.changedConversationHeads.map((conversation) => (
-              client.acknowledgeChatDelivery(
-                session.token,
-                conversation.conversationId,
-                conversation.latestMessageSequence,
-              )
-            )));
-          }
-        },
-        fetchEvents: (cursor) => client.syncCloudEvents(
-          session.token,
-          cursor,
-          CLOUD_SYNC_EVENT_PAGE_LIMIT,
-        ),
-      });
+      let result: Awaited<ReturnType<typeof syncCloudDiffOnce>>;
+      try {
+        result = await syncCloudDiffOnce({
+          accountId: account.accountId,
+          messagesByPeer,
+          sessionActivity,
+          sessionForksById,
+          sessionPinsById,
+          sessionTitlesById,
+          cloudAgentsById,
+          hiddenSessionIds,
+          deletedSessionIds,
+          unreadSessionIds,
+          pinnedSessionIds,
+          mutedSessionIds,
+          pinnedGroupSpaceIds,
+          shouldSaveCursor: () => coordinator.isCurrentGeneration(generation),
+          loadCursor: async () => {
+            if (cursorOverride) {
+              const value = cursorOverride;
+              cursorOverride = null;
+              return value;
+            }
+            const local = await loadChatSyncCursor(account.accountId);
+            return local?.cursor ?? '0';
+          },
+          commitResponse: async (response) => {
+            if (!coordinator.isCurrentGeneration(generation)) throw new Error('Chat account changed during sync.');
+            if (!response.chat) {
+              throw new Error('Reliable chat sync returned a legacy response.');
+            }
+            const local = await applyChatSyncLocalBatch({
+              accountId: account.accountId,
+              expectedOrganizationId: session.organizationId ?? null,
+              bootstrap: response.chat.bootstrap,
+              cursor: response.chat.nextCursor,
+              lastStreamSeq: response.chat.lastStreamSeq,
+              conversations: response.chat.conversations,
+              messages: response.chat.messages,
+              events: response.chat.events,
+            });
+            if (!coordinator.isCurrentGeneration(generation)) return;
+            commitCloudVisibility(account.accountId, storesRef.current, response.events);
+            if (response.chat.bootstrap || response.chat.conversations.length > 0
+              || response.chat.messages.length > 0 || response.chat.events.length > 0) historyRepairRef.current.invalidate();
+            publishCloudGroupCatalog(account.accountId, response.chat.conversations);
+            publishCloudDeletedDirectConversations(account.accountId, response.chat.conversations, {
+              complete: response.chat.bootstrap, events: response.chat.events,
+            });
+            publishCloudDeviceEvents(response.chat.events, account.accountId, session.deviceId, response.events);
+            for (const event of response.events) if (event.eventType === 'message.deleted' && event.messageId) deletedMessageIds.add(event.messageId);
+            directoryBootstrapPending ||= chatEventsRequireDirectoryBootstrap(response.chat.events);
+            if (local) {
+              await Promise.allSettled(local.changedConversationHeads.map((conversation) => (
+                client.acknowledgeChatDelivery(
+                  session.token,
+                  conversation.conversationId,
+                  conversation.latestMessageSequence,
+                )
+              )));
+            }
+          },
+          fetchEvents: (cursor) => client.syncCloudEvents(
+            session.token,
+            cursor,
+            CLOUD_SYNC_EVENT_PAGE_LIMIT,
+          ),
+        });
+      } catch (error) {
+        // Publish the pages already committed; the next catch-up resumes after them.
+        catchUpError = error instanceof Error ? error : new Error(String(error));
+        break;
+      }
       if (!coordinator.isCurrentGeneration(generation)) return;
       if (result.fallbackRequired) {
         if (bootstrapRecoveryAttempted) {
@@ -270,6 +266,7 @@ export function useCloudMessageSync({
       JSON.stringify(current) === JSON.stringify(cloudAgentsById) ? current : cloudAgentsById
     ));
     if (deletedMessageIds.size > 0) await onMessagesDeleted?.([...deletedMessageIds]);
+    if (catchUpError) throw catchUpError;
   }, [
     account,
     activityRef,
@@ -311,6 +308,7 @@ export function useCloudMessageSync({
     const conversationById = new Map(
       local.conversations.map((conversation) => [conversation.id, conversation]),
     );
+    publishCloudDeletedDirectConversations(account.accountId, local.conversations, { complete: true });
     const hydratedMessages: Record<string, CloudMessage[]> = {};
     for (const snapshot of local.messages) {
       const conversation = conversationById.get(snapshot.conversation_id);
@@ -337,51 +335,12 @@ export function useCloudMessageSync({
     if (!account || !coordinator.isCurrentGeneration(generation)) return;
     const session = await loadSession();
     if (!session?.token || session.accountId !== account.accountId || !coordinator.isCurrentGeneration(generation)) return;
-    const [conversations, coverage] = await Promise.all([
-      loadChatSyncConversations(account.accountId),
-      loadChatSyncCoverage(account.accountId),
-    ]);
+    await hydrateCloudHistory({
+      session, client, accountId: account.accountId,
+      isCurrent: () => coordinator.isCurrentGeneration(generation),
+    });
     if (!coordinator.isCurrentGeneration(generation)) return;
-    const coverageByConversation = new Map(coverage.map((value) => [value.conversationId, value]));
-    for (const conversation of conversations) {
-      if (!coordinator.isCurrentGeneration(generation)) return;
-      if (conversation.latest_message_sequence <= 0) continue;
-      const stored = coverageByConversation.get(conversation.id);
-      const earliestSequence = stored?.earliestSequence;
-      const hasLatest = stored?.latestSequence === conversation.latest_message_sequence;
-      const hasContiguousSuffix = Boolean(
-        hasLatest
-        && earliestSequence
-        && stored?.messageCount === stored.latestSequence - earliestSequence + 1,
-      );
-      if (hasContiguousSuffix && earliestSequence === 1) continue;
-      // A clean bootstrap contains a contiguous suffix ending at the current
-      // head, so page from its first item. If the local projection itself has
-      // a middle gap, re-read the whole conversation instead of trusting the
-      // presence of sequence one.
-      let beforeSequence = hasContiguousSuffix ? earliestSequence : undefined;
-      while (true) {
-        const page = await client.listChatConversationHistoryPage(
-          session.token,
-          conversation.id,
-          beforeSequence,
-        );
-        if (!coordinator.isCurrentGeneration(generation)) return;
-        await applyChatSyncLocalBatch({
-          accountId: account.accountId,
-          bootstrap: false,
-          messages: page.messages,
-        });
-        if (!page.hasMore) break;
-        const next = page.nextBeforeSequence;
-        if (!next || (beforeSequence !== undefined && next >= beforeSequence)) {
-          throw new Error('Reliable chat history did not advance its sequence cursor.');
-        }
-        beforeSequence = next;
-      }
-    }
-    if (!coordinator.isCurrentGeneration(generation)) return;
-    const prunedMessageIds = await pruneMissingCanonicalCloudMessages(account.accountId); // Full hydration above makes absence authoritative.
+    const prunedMessageIds = await pruneMissingCanonicalCloudMessages(account.accountId);
     if (!coordinator.isCurrentGeneration(generation)) return;
     if (prunedMessageIds.length > 0) await onCanonicalMessagesPruned?.(prunedMessageIds);
   }, [account, client, coordinator, onCanonicalMessagesPruned]);

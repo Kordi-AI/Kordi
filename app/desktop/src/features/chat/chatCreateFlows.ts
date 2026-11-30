@@ -420,7 +420,7 @@ export function existingBlankSessionIdForAgentStart(agent: Agent, conversations:
   const agentKeys = agentMatchKeys(agent);
   const blankConversation = conversations
     .filter((conversation) => {
-      if (conversation.type !== 'owned-agent') return false;
+      if (conversation.type !== 'owned-agent' || metadataRecord(conversation.metadata).personalAgent) return false; // A personal session is never reused.
       if (conversationHasUserContent(conversation)) return false;
       return conversationAgentMatchKeys(conversation).some((key) => agentKeys.has(normalizedMatchKey(key)));
     })
@@ -439,16 +439,6 @@ export function existingSessionIdForPersonStart(contact: Contact, conversations:
     .sort((left, right) => conversationUpdatedAtMs(right) - conversationUpdatedAtMs(left))[0];
 
   return existingConversation?.canonicalSessionId ?? existingConversation?.id ?? null;
-}
-
-export function canCreateGroup(selectedContactIds: string[]) {
-  return uniqueNonEmpty(selectedContactIds).length >= 2;
-}
-
-export function groupDefaultName(names: string[]) {
-  const clean = uniqueNonEmpty(names);
-  if (clean.length <= 2) return clean.join(', ');
-  return `${clean.slice(0, 2).join(', ')} +${clean.length - 2} more`;
 }
 
 export type ChatCreateGroupCollaborationInviteTarget = {

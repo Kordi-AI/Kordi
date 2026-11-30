@@ -94,7 +94,7 @@ test('cloud settings modal uses the flat main-app palette instead of nested tran
   assert.doesNotMatch(shellPages, /\.app-cloud-account-profile\s*\{[^}]*border-(?:top|bottom)/s);
   assert.doesNotMatch(modal, /app-cloud-account-theme[^\n]*border-y/);
   assert.doesNotMatch(providerGlyph, /bg-\[linear-gradient|rounded-\[14px\] border|shadow-\[inset/);
-  assert.match(providerGlyph, /src=\{`\/provider-logos\/\$\{logo\}\.svg`\}/);
+  assert.match(providerGlyph, /src=\{publicAssetPath\(`provider-logos\/\$\{logo\}\.svg`\)\}/);
   assert.doesNotMatch(themeOverrides, /\.kordi-app\.theme-light \.app-auth-provider-glyph\s*\{[^}]*background:/s);
   assert.doesNotMatch(modalPaletteBlock, /rgba\(147, 128, 109|rgba\(138, 118, 98|rgba\(126,111,64/);
 });
@@ -117,7 +117,8 @@ test('cloud authentication tab suppresses nested auth chrome and stays readable'
   assert.match(providerList, /app-auth-provider-index-row/);
   assert.match(providerList, /aria-label="Provider index"/);
   assert.doesNotMatch(providerList, /rounded-2xl border border-white\/\[0\.08\]/);
-  assert.match(providerList, /rounded-xl border-0 bg-white\/\[0\.045\]/);
+  // Provider search uses the shared surface and neutral focus border.
+  assert.match(providerList, /aria-label="Search providers"[\s\S]*?className="[^"]*\bapp-input-shell app-flat-input\b/);
   assert.doesNotMatch(providerList, /divide-y|border-b border-white/);
   assert.doesNotMatch(shellPages, /app-auth-provider-count\s*\{[^}]*(?:background|border)/s);
 });
@@ -150,26 +151,30 @@ test('profile editor groups identity controls without resizing the settings dial
 
 test('profile rows use borderless accent values with per-row errors', () => {
   const panel = readSource('pages/CloudProfilePanel.tsx');
+  const autoRows = readSource('pages/CloudProfileAutoRows.tsx');
   const row = readSource('kordi-app/cloud/CloudProfileFieldRow.tsx');
   const profileCss = readSource('styles/cloud-profile-editor.css');
 
   for (const label of ['Name', 'Kordi ID', 'About', 'Location', 'Time zone', 'Website', 'Birthday']) {
-    assert.match(panel, new RegExp(`["']${label}["']`), label);
+    assert.match(panel + autoRows, new RegExp(`["']${label}["']`), label);
   }
   assert.match(panel, /layout="profile"/);
-  assert.doesNotMatch(panel, /app-input-shell/);
-  assert.match(panel, /<option value="">Automatic<\/option>/);
+  assert.doesNotMatch(panel + autoRows, /app-input-shell/);
+  // Automatic leads the time zone menu and names this device's zone.
+  assert.match(autoRows, /<option value="">\{`Automatic · \$\{timeZoneOptionLabel\(deviceZone\)\}`\}<\/option>/);
   assert.match(panel, /type="date"[\s\S]*min=\{BIRTHDAY_MIN\}[\s\S]*max=\{today\}/);
   assert.match(panel, /aria-label="Clear birthday"/);
   assert.match(panel, /disabled=\{editor\.isSaving \|\| !editor\.isDirty\}/);
   assert.doesNotMatch(panel, /Your name and avatar are shown to your contacts/);
   // Email ends the table: the Save row sits outside the divided section, after a 24px gap.
   assert.match(panel, /<\/SettingsSection>\s*\{\/\*[^*]*\*\/\}\s*<div className="app-cloud-profile-save pt-6">\s*<SettingsRow/);
-  assert.match(row, /app-error-text app-cloud-profile-row-error/);
+  assert.match(row, /<ErrorLine id=\{errorId\}[^>]*>\{error\}<\/ErrorLine>/);
   assert.match(profileCss, /\.app-cloud-profile-input\s*\{[^}]*border:\s*0;[^}]*color:\s*var\(--app-palette-accent\);/s);
   assert.match(profileCss, /\.app-cloud-profile-input\[aria-invalid='true'\]\s*\{[^}]*var\(--app-transient-danger-text\)/s);
-  assert.match(profileCss, /\.app-cloud-profile-input:disabled\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*cursor:\s*default;/s);
-  assert.match(profileCss, /\.app-cloud-profile-row-value:focus-within\s*\{[^}]*outline:\s*2px solid/s);
+  assert.match(profileCss, /\.app-cloud-profile-input:disabled,\s*\.app-cloud-account-profile input\.app-cloud-profile-input\[readonly\]\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*cursor:\s*default;/s);
+  assert.doesNotMatch(profileCss, /outline:\s*2px solid/);
+  assert.match(profileCss, /\.app-cloud-profile-row-value:focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 1px[^}]*var\(--app-transient-muted-text\)/s);
+  assert.match(profileCss, /\.app-cloud-profile-input:focus-visible\s*\{[^}]*outline:\s*none/s);
 });
 
 test('account popover shows the public handle directly and copies invites without another card', () => {
@@ -195,13 +200,13 @@ test('account popover variants share compact responsive geometry and shell typog
   const profileControl = readSource('pages/workspaceSidebar.profile.tsx');
   const shellCss = readDesktopShellCss();
 
-  assert.equal((profileControl.match(/app-profile-popover app-account-popover/g) ?? []).length, 2);
+  // Both variants are Help-style dense menus: one surface, a header row, dense rows.
+  assert.equal((profileControl.match(/app-transient-surface app-dense-menu app-account-popover/g) ?? []).length, 2);
   assert.doesNotMatch(profileControl, /w-\[(?:22rem|21\.25rem)\]/);
-  assert.match(shellCss, /\.app-account-popover\s*\{[^}]*width:\s*min\(17\.75rem, calc\(100vw - 1rem\)\);[^}]*font-family:\s*inherit;/s);
-  assert.match(shellCss, /\.app-account-popover \.app-transient-identity-title\s*\{[^}]*font-size:\s*0\.8125rem;[^}]*line-height:\s*1\.125rem;/s);
-  assert.match(shellCss, /\.app-account-popover \.app-transient-action-row,[^}]*font-size:\s*0\.75rem;[^}]*line-height:\s*1rem;/s);
-  assert.match(shellCss, /\.app-account-popover \.app-transient-metadata\s*\{[^}]*font-size:\s*0\.6875rem;[^}]*line-height:\s*0\.9375rem;/s);
-  assert.match(profileControl, /grid-cols-\[0\.875rem_minmax\(0,1fr\)_1\.75rem\]/);
+  assert.match(shellCss, /\.app-account-popover\.app-dense-menu\s*\{[^}]*width:\s*min\(16\.25rem, calc\(100vw - 1rem\)\);[^}]*font-family:\s*inherit;/s);
+  assert.match(shellCss, /\.app-account-identity-name\s*\{[^}]*font-size:\s*13px;[^}]*font-weight:\s*600;/s);
+  assert.match(profileControl, /app-dense-menu-header app-account-identity/);
+  assert.match(profileControl, /className="app-dense-menu-row"/);
 });
 
 test('account popover stays within the compact window safe area', () => {
@@ -210,11 +215,12 @@ test('account popover stays within the compact window safe area', () => {
     viewportWidth: 1200,
     rootFontSize: 16,
   }), 62);
+  // The 260px menu fits a 300px window beside the rail by moving left, inside the safe inset.
   assert.equal(accountPopoverLeft({
     triggerRight: 54,
     viewportWidth: 300,
     rootFontSize: 16,
-  }), 8);
+  }), 32);
   assert.equal(accountPopoverLeft({
     triggerRight: 54,
     viewportWidth: 220,
@@ -261,14 +267,17 @@ test('profile save sends only the optional fields that changed', () => {
     avatar: { entityType: 'human', entityId: 'acct_1', source: 'generated', style: 'lorelei', seed: 's', rendererVersion: 'v', uploadedAsset: null, version: 1, updatedAt: '' },
     about: 'Climber', location: 'Lisbon', timeZone: null, website: null, birthday: '1996-03-04', nodeId: null, passwordSet: false,
   });
-  assert.deepEqual(saved, { kordiId: '', about: 'Climber', location: 'Lisbon', timeZone: '', website: '', birthday: '1996-03-04' });
+  assert.deepEqual(saved, {
+    kordiId: '', about: 'Climber', location: 'Lisbon', timeZone: '', website: '', birthday: '1996-03-04',
+    locationMode: 'manual', timeZoneMode: 'automatic',
+  });
 
   assert.deepEqual(cloudProfileSaveInput({
     displayNameDraft: ' Maya ',
     avatarMutationDraft: null,
-    fieldDraft: { ...saved, kordiId: 'shuyhere', location: '', timeZone: 'Europe/Lisbon', about: 'Climber ' },
+    fieldDraft: { ...saved, kordiId: 'shuyhere', location: '', timeZone: 'Europe/Lisbon', timeZoneMode: 'manual', about: 'Climber ' },
     savedFields: saved,
-  }), { displayName: 'Maya', kordiId: 'shuyhere', location: '', timeZone: 'Europe/Lisbon' });
+  }), { displayName: 'Maya', kordiId: 'shuyhere', location: '', timeZone: 'Europe/Lisbon', timeZoneMode: 'manual' });
 });
 
 test('profile Kordi ID field keeps handles and routes server errors to their rows', () => {
@@ -305,26 +314,30 @@ test('profile editor does not reset avatar drafts while open for same account sy
 });
 
 test('cloud profile updates publish owner snapshots and viewer-safe invalidations', () => {
-  const profileHandlers = readFileSync(
-    new URL('../../../bridges/cloud-server/src/auth/routes/profile_handlers.rs', import.meta.url),
+  const source = (path: string) => readFileSync(
+    new URL(`../../../bridges/cloud-server/src/auth/routes/${path}`, import.meta.url),
     'utf8',
   );
+  // Profile edits and device reports share one publisher.
+  const profileHandlers = source('profile_handlers.rs');
+  const deviceProfile = source('profile_handlers/device_profile.rs');
+  const sync = source('profile_handlers/sync.rs');
+  assert.match(profileHandlers, /sync::publish_profile_change\(&state, tx, &session\.account_id, &account\)/);
+  assert.match(deviceProfile, /sync::publish_profile_change\(&state, tx, &session\.account_id, &account\)/);
 
-  assert.match(profileHandlers, /identity_sync_recipient_ids/);
-  assert.match(profileHandlers, /std::slice::from_ref\(&session\.account_id\)[\s\S]*"account\.profile\.updated"/);
-  assert.match(profileHandlers, /&viewer_recipients,[\s\S]*"account\.directory\.changed"/);
-  assert.match(profileHandlers, /for observer_account_id in observer_account_ids/);
+  assert.match(sync, /identity_sync_recipient_ids/);
+  assert.match(sync, /std::slice::from_ref\(&owner\)[\s\S]*"account\.profile\.updated"/);
+  assert.match(sync, /&viewer_recipients,[\s\S]*"account\.directory\.changed"/);
+  assert.match(sync, /for observer_account_id in observer_account_ids/);
 });
 
-test('auth notice opens the cloud account settings authentication panel', () => {
+test('provider tray opens the cloud account settings authentication panel', () => {
   const chatsPage = readSource('pages/chatsPage.mainWorkspace.tsx');
   const builders = readSource('app/mainContentShellBuilders.ts');
   const types = readSource('app/kordiShellSlots.types.ts');
 
-  assert.match(chatsPage, /actionLabel="Open authentication"/);
-  assert.match(chatsPage, /description=\{auth\.onOpenAccountAuthentication[\s\S]*Connect a provider,[\s\S]*Connect a cloud provider,/);
   assert.match(chatsPage, /auth\.onOpenAccountAuthentication \?\? auth\.onOpenAuthSettings/);
-  assert.match(chatsPage, /onAction=\{openAuthentication\}/);
+  assert.match(chatsPage, /<ProviderConnectTray needsProvider=\{needsProvider\} onConnect=\{openAuthentication\} \/>/);
   assert.match(builders, /onOpenAccountAuthentication: args\.openCloudAccountAuthentication/);
   assert.match(types, /openCloudAccountAuthentication\?: \(\) => void/);
 });

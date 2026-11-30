@@ -6,8 +6,8 @@ use sqlx_postgres::{PgConnection, PgPool, Postgres};
 use uuid::Uuid;
 
 use super::models::{
-    PlanCardOption, PlanCardParticipantStatus, PlanCardProposeArgs, PlanCardRow, PlanCardRsvp,
-    PlanCardState, PlanCardStoreError,
+    PlanCardAgent, PlanCardOption, PlanCardParticipantStatus, PlanCardProposeArgs, PlanCardRow,
+    PlanCardRsvp, PlanCardState, PlanCardStoreError,
 };
 use super::revise::{carry_votes, keeps_answers, revised_rsvp};
 
@@ -46,6 +46,9 @@ type PlanCardRowTuple = (
     serde_json::Value,
     Option<String>,
     serde_json::Value,
+    String,
+    Option<String>,
+    Option<String>,
 );
 
 pub(super) fn options_from_json(value: serde_json::Value) -> Vec<PlanCardOption> {
@@ -87,7 +90,8 @@ pub(super) async fn fetch_row(
     let card: Option<PlanCardRowTuple> = query_as(
         "SELECT event_id, conversation_id, revision, state, title, \
                 start_at::text, end_at::text, location, \
-                unresolved_fields, source_message_ids, note, options \
+                unresolved_fields, source_message_ids, note, options, \
+                created_by_account_id, created_by_agent_id, created_by_agent_name \
          FROM cloud_plan_cards WHERE event_id = $1",
     )
     .bind(event_id)
@@ -106,6 +110,9 @@ pub(super) async fn fetch_row(
         source_message_ids,
         note,
         options,
+        created_by,
+        agent_id,
+        agent_name,
     )) = card
     else {
         return Ok(None);
@@ -164,6 +171,18 @@ pub(super) async fn fetch_row(
         manager_ids: managers.into_iter().map(|(id,)| id).collect(),
         options: options_from_json(options),
         note,
+        agent: match agent_id {
+            Some(agent_id) => Some(
+                super::agent_proposal::planner(
+                    conn,
+                    agent_id,
+                    created_by,
+                    agent_name.unwrap_or_default(),
+                )
+                .await?,
+            ),
+            None => None,
+        },
     }))
 }
 
@@ -200,6 +219,54 @@ pub async fn propose(
     acting_account_id: &str,
     args: PlanCardProposeArgs,
 ) -> Result<PlanCardRow, PlanCardStoreError> {
+    propose_inner(pool, acting_account_id, args, None, None).await
+}
+
+/// A person's agent opens a card for its owner, who is the acting account,
+/// and the card records the agent and the task. An update through here never
+/// replaces a confirmed plan.
+pub(super) async fn propose_for_agent(
+    pool: &PgPool,
+    args: PlanCardProposeArgs,
+    author: &PlanCardAgent,
+    task_run_id: &str,
+) -> Result<PlanCardRow, PlanCardStoreError> {
+    propose_inner(
+        pool,
+        &author.owner_account_id,
+        args,
+        None,
+        Some((author, task_run_id)),
+    )
+    .await
+}
+
+/// A scoped System agent proposal replaces a confirmed plan atomically. A
+/// rejected replacement leaves its revision and calendar projection untouched.
+pub(super) async fn propose_for_system_agent(
+    pool: &PgPool,
+    acting_account_id: &str,
+    args: PlanCardProposeArgs,
+    source_message_ids: &[String],
+) -> Result<PlanCardRow, PlanCardStoreError> {
+    propose_inner(
+        pool,
+        acting_account_id,
+        args,
+        Some(source_message_ids),
+        None,
+    )
+    .await
+}
+
+async fn propose_inner(
+    pool: &PgPool,
+    acting_account_id: &str,
+    args: PlanCardProposeArgs,
+    source_message_ids: Option<&[String]>,
+    agent: Option<(&PlanCardAgent, &str)>,
+) -> Result<PlanCardRow, PlanCardStoreError> {
+    let allow_confirmed = source_message_ids.is_some();
     if !matches!(
         args.state,
         PlanCardState::Polling | PlanCardState::AwaitingConfirmation
@@ -215,6 +282,11 @@ pub async fn propose(
         .execute(&mut *tx)
         .await?;
     require_active_member(&mut *tx, args.conversation_id, acting_account_id).await?;
+    if crate::chat_sync::store::conversation_closed_with(&mut *tx, args.conversation_id).await? {
+        return Err(PlanCardStoreError::InvalidTransition(
+            "This group was closed.".into(),
+        ));
+    }
     // Only the conversation's own members can be on its card: a plan writes to
     // every attending participant's calendar and digest.
     let mut participant_ids: Vec<String> = args
@@ -248,6 +320,19 @@ pub async fn propose(
         let previous = fetch_row(&mut tx, &existing_event_id)
             .await?
             .filter(|row| row.conversation_id == args.conversation_id.to_string());
+        if previous.as_ref().is_some_and(|row| {
+            row.state == PlanCardState::Confirmed && row.revision == existing_revision
+        }) {
+            if let Some(sources) = source_message_ids {
+                super::transitions::require_newer_instruction(
+                    &mut tx,
+                    &existing_event_id,
+                    acting_account_id,
+                    sources,
+                )
+                .await?;
+            }
+        }
         let options = match &previous {
             Some(row) => carry_votes(&row.options, args.options.clone(), &participant_ids),
             None => args.options.clone(),
@@ -258,7 +343,7 @@ pub async fn propose(
                 location = $6, state = $7, unresolved_fields = $8, \
                 source_message_ids = $9, options = $11, revision = revision + 1, updated_at = now() \
              WHERE event_id = $1 AND revision = $2 AND conversation_id = $10 \
-               AND state NOT IN ('confirmed', 'canceled') \
+               AND state <> 'canceled' AND (state <> 'confirmed' OR $12) \
              RETURNING event_id",
         )
         .bind(&existing_event_id)
@@ -284,6 +369,7 @@ pub async fn propose(
         ))
         .bind(args.conversation_id)
         .bind(options_to_json(&options))
+        .bind(allow_confirmed)
         .fetch_optional(&mut *tx)
         .await?;
 
@@ -301,7 +387,9 @@ pub async fn propose(
             .await?;
             return Err(match current {
                 None => PlanCardStoreError::NotFound,
-                Some((state, _)) if state == "confirmed" || state == "canceled" => {
+                Some((state, _))
+                    if state == "canceled" || (state == "confirmed" && !allow_confirmed) =>
+                {
                     PlanCardStoreError::InvalidTransition(format!(
                         "cannot update a plan card that is already {state}"
                     ))
@@ -323,8 +411,10 @@ pub async fn propose(
         query(
             "INSERT INTO cloud_plan_cards ( \
                 event_id, conversation_id, state, title, start_at, end_at, location, \
-                unresolved_fields, source_message_ids, revision, created_by_account_id, options \
-             ) VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7, $8, $9, 1, $10, $11)",
+                unresolved_fields, source_message_ids, revision, created_by_account_id, options, \
+                created_by_agent_id, created_by_agent_name, created_by_task_run_id \
+             ) VALUES ($1, $2, $3, $4, $5::timestamptz, $6::timestamptz, $7, $8, $9, 1, $10, $11, \
+                       $12, $13, $14)",
         )
         .bind(&event_id)
         .bind(args.conversation_id)
@@ -349,6 +439,9 @@ pub async fn propose(
         ))
         .bind(acting_account_id)
         .bind(options_to_json(&args.options))
+        .bind(agent.map(|(author, _)| author.agent_id.as_str()))
+        .bind(agent.map(|(author, _)| author.name.as_str()))
+        .bind(agent.map(|(_, task)| task))
         .execute(&mut *tx)
         .await?;
         (event_id, None)

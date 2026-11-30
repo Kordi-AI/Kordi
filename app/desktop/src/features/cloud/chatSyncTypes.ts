@@ -10,6 +10,8 @@ export type ChatSyncMember = {
   version: number;
   last_delivered_sequence: number;
   last_read_sequence: number;
+  /** Highest sequence of this member's own messages another member has read. Absent on older servers. */
+  read_outbox_sequence?: number;
   joined_at: string;
   left_at: string | null;
 };
@@ -33,6 +35,12 @@ export type ChatSyncConversation = {
   group_avatar?: import('@/features/chat/groupAvatar').GroupAvatarSnapshot | null;
   /** `grounding` for a group started from a Grounding room. */
   origin?: 'grounding' | null;
+  /** Set once an owner or admin closed this conversation: history stays readable, writes fail. */
+  closed?: { closed_at: string; closed_by_account_id?: string | null } | null;
+  /** Set on an owned agent's personal session (`kind: 'ai'`), naming that agent. */
+  personal_agent?: { agent_id: string } | null;
+  /** The owning team organization; absent for personal conversations and on older servers. */
+  organization?: { organization_id: string; name: string } | null;
   forked_from_session_id?: string | null;
   forked_from_message_id?: string | null;
   latest_message_sequence: number;
@@ -118,6 +126,9 @@ export type ChatSyncConversationInput = {
   memberAccountIds?: string[];
   sharedTitle?: string | null;
   accountId?: string | null;
-  replaceMembers?: boolean;
+  /** A group membership control's changes to an existing group: add the listed members and remove
+   * these. Without it an existing group keeps its members; only owners and admins change them. */
+  memberChanges?: { removeAccountIds: string[] };
+  sourceGroupSpaceId?: string;
 };
 export type CloudThreadRead = { root_message_id: string; root_client_message_id: string; last_read_sequence: number };

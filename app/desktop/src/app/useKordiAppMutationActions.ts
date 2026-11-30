@@ -112,8 +112,12 @@ export function useKordiAppMutationActions({
     setGroupMuted: handleSetChatGroupMuted,
     setGroupArchived: handleSetChatGroupArchived,
     deleteSession: handleDeleteChatSession,
+    exportSession: handleExportChatSession,
+    dissolveGroup: handleDissolveChatGroup,
+    dissolveChannel: handleDissolveChatChannel,
   } = useKordiChatSessionActions({
     conversations: chatConversations,
+    contacts: displayedContacts,
     account: cloudSession.account,
     activeConversationId: activeConvId,
     canonicalState: canonicalSessionState,
@@ -307,6 +311,9 @@ export function useKordiAppMutationActions({
       handleSetChatGroupMuted,
       handleSetChatGroupArchived,
       handleDeleteChatSession,
+      handleExportChatSession,
+      handleDissolveChatGroup,
+      handleDissolveChatChannel,
     },
     project: {
       handleMoveChatSessionToProject,

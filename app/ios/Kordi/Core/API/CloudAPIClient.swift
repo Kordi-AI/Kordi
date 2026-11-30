@@ -10,6 +10,10 @@ struct CloudAPIError: LocalizedError, Equatable {
     var reason: String? = nil
     /// The server's `Retry-After` delay in seconds, when it sent one.
     var retryAfterSeconds: Int? = nil
+    /// Set only for an error read from a Kordi Cloud HTTP response. Errors
+    /// the app makes up itself and transport failures leave it false, so
+    /// they can never end the session (`ServerSessionEnd`).
+    var fromServer = false
 
     var errorDescription: String? { message }
 }
@@ -46,7 +50,6 @@ struct CloudConversationMessagePage {
 }
 
 actor CloudAPIClient {
-    static let productionBaseURL = KordiAppEnvironment.productionBaseURL
     static var configuredBaseURL: URL { KordiAppEnvironment.current.cloudBaseURL }
     private static let sharedAgentOwnerBatchSize = 50
 
@@ -69,7 +72,9 @@ actor CloudAPIClient {
     private let decoder = JSONDecoder()
     private let deviceIdentityStore: KeychainSessionStore
     private var livePhotoUploads: [String: CloudMessageAttachment] = [:]
-    private var activeAccountId: String?
+    private(set) var activeAccountId: String?
+    var newConversationOrganization: (accountId: String, organizationId: String)?
+    var organizationContext = CloudRequestOrganizationContext()
     private var chatConversationsById: [String: CloudChatConversation] = [:]
     private var chatConversationsBySessionId: [String: CloudChatConversation] = [:]
     private var chatMessagesById: [String: CloudChatMessage] = [:]
@@ -249,37 +254,6 @@ actor CloudAPIClient {
         return account
     }
 
-    func updateProfile(
-        token: String,
-        displayName: String,
-        avatarMutation: CanonicalAvatarMutation?,
-        kordiId: String? = nil,
-        details: CloudProfileDetailsUpdate = CloudProfileDetailsUpdate()
-    ) async throws -> CloudAccount {
-        let avatarMutation = try await referenceBackedAvatarMutation(
-            token: token,
-            entityType: "human",
-            entityId: try requireActiveAccountId(),
-            mutation: avatarMutation
-        )
-        return try await send(
-            path: "/v1/cloud/auth/me",
-            method: "PATCH",
-            token: token,
-            body: UpdateProfileRequest(
-                displayName: displayName,
-                avatarMutation: avatarMutation,
-                kordiId: kordiId,
-                about: details.about,
-                location: details.location,
-                timeZone: details.timeZone,
-                website: details.website,
-                birthday: details.birthday
-            ),
-            fallback: "Could not update your profile."
-        )
-    }
-
     func logout(token: String) async throws {
         defer {
             activeAccountId = nil
@@ -326,6 +300,19 @@ actor CloudAPIClient {
 
     func memorySettings(token: String) async throws -> CloudMemorySettings {
         try await send(path: "/v1/cloud/memory/settings", method: "GET", token: token, fallback: "Could not load memory settings.")
+    }
+
+    func accountUsage(token: String) async throws -> CloudAccountUsage {
+        try await send(path: "/v1/cloud/account/usage", method: "GET", token: token, fallback: "Could not load usage.")
+    }
+
+    func organizationUsage(token: String, organizationId: String) async throws -> CloudOrganizationUsage {
+        try await send(
+            path: "/v1/cloud/organizations/\(escapedPath(organizationId))/usage",
+            method: "GET",
+            token: token,
+            fallback: "Could not load usage."
+        )
     }
 
     func updateMemorySettings(token: String, memoryEnabled: Bool? = nil, excludeSensitive: Bool? = nil) async throws -> CloudMemorySettings {
@@ -415,7 +402,7 @@ actor CloudAPIClient {
         )
     }
 
-    private func deviceRegistration() async throws -> CloudDeviceRegistration {
+    func deviceRegistration() async throws -> CloudDeviceRegistration {
         let publicKey = try deviceIdentityStore.loadOrCreateDevicePublicKey()
             .base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
@@ -454,6 +441,13 @@ actor CloudAPIClient {
             resetChatCache()
         }
         activeAccountId = accountId
+    }
+
+    /// Drops the account and its chat state without the logout request, for
+    /// a session the server already ended.
+    func forgetActiveAccount() {
+        activeAccountId = nil
+        resetChatCache()
     }
 
     private func resetChatCache() {
@@ -654,12 +648,61 @@ actor CloudAPIClient {
         return Array(agentsByID.values)
     }
 
+    /// The default agents of `ownerAccountIds` the viewer may mention as a
+    /// group co-member; contacts' default agents come with the contacts.
+    func listGroupMemberDefaultAgents(
+        token: String,
+        ownerAccountIds: [String]
+    ) async throws -> [CloudGroupMemberDefaultAgent] {
+        try await listDefaultAgentDirectory(token: token, ownerAccountIds: ownerAccountIds).agents
+    }
+
+    /// The default agents the viewer may mention as a group co-member, and
+    /// the owners whose default agent the viewer may not use.
+    func listDefaultAgentDirectory(
+        token: String,
+        ownerAccountIds: [String]
+    ) async throws -> CloudDefaultAgentDirectory {
+        let owners = Array(Set(ownerAccountIds.filter { !$0.isEmpty })).sorted()
+        guard !owners.isEmpty else { return CloudDefaultAgentDirectory(agents: [], unavailableOwnerIds: []) }
+        var agentsByOwner: [String: CloudGroupMemberDefaultAgent] = [:]
+        var unavailable: Set<String>? = nil
+        for startIndex in stride(
+            from: owners.startIndex,
+            to: owners.endIndex,
+            by: Self.sharedAgentOwnerBatchSize
+        ) {
+            let endIndex = min(startIndex + Self.sharedAgentOwnerBatchSize, owners.endIndex)
+            let ownerBatch = owners[startIndex..<endIndex]
+            let response: GroupMemberDefaultAgentsResponse = try await send(
+                path: "/v1/cloud/agents/shared",
+                method: "GET",
+                token: token,
+                query: [
+                    URLQueryItem(name: "ownerAccountIds", value: ownerBatch.joined(separator: ",")),
+                    URLQueryItem(name: "includeDefaultAgents", value: "true"),
+                ],
+                fallback: "Could not load shared agents."
+            )
+            for agent in response.agents where agent.isDefaultAgent == true {
+                agentsByOwner[agent.ownerAccountId] = agent
+            }
+            if let owners = response.unavailableDefaultAgentOwnerIds {
+                unavailable = (unavailable ?? []).union(owners)
+            }
+        }
+        return CloudDefaultAgentDirectory(
+            agents: agentsByOwner.values.sorted { $0.ownerAccountId < $1.ownerAccountId },
+            unavailableOwnerIds: unavailable.map { $0.sorted() }
+        )
+    }
+
     func createAgent(token: String, draft: CloudAgentDraft) async throws -> CloudAgent {
         let response: AgentResponse = try await send(
             path: "/v1/cloud/agents",
             method: "POST",
             token: token,
-            body: CloudAgentDefinitionRequest(draft: draft),
+            body: CloudAgentDefinitionRequest(draft: draft, organizationId: organizationIdForNewConversation(kind: "ai")),
             fallback: "Could not create this agent."
         )
         return response.agent
@@ -697,7 +740,7 @@ actor CloudAPIClient {
         return response.agent
     }
 
-    private func referenceBackedAvatarMutation(
+    func referenceBackedAvatarMutation(
         token: String,
         entityType: String,
         entityId: String,
@@ -885,10 +928,9 @@ actor CloudAPIClient {
             query: query,
             fallback: "Could not load reliable message history."
         )
-        response.messages.forEach { chatMessagesById[$0.id] = $0 }
         var messages: [CloudMessageDTO] = []
         messages.reserveCapacity(response.messages.count)
-        for message in response.messages {
+        for message in response.messages.map(remember) {
             messages.append(legacyMessage(
                 from: message,
                 conversation: conversation,
@@ -1107,6 +1149,19 @@ actor CloudAPIClient {
             path: "/v1/cloud/agent-subsessions/\(escapedPath(id))/stop", method: "POST", token: token,
             body: StopRequest(expectedStartedAtMs: expectedStartedAtMs),
             fallback: "Could not stop this task. Try again."
+        )
+    }
+
+    /// `DELETE /v2/chat/group-spaces/{groupSpaceId}/channels/{conversationId}`:
+    /// closes one channel other than the group's first, keeping its members
+    /// and history. Admins only.
+    func dissolveGroupChannel(token: String, groupSpaceId: String, sessionId: String) async throws {
+        let conversation = try await threadReadConversation(token: token, sessionId: sessionId)
+        try await sendWithoutResponse(
+            path: "/v2/chat/group-spaces/\(escapedPath(groupSpaceId))/channels/\(escapedPath(conversation.id))",
+            method: "DELETE",
+            token: token,
+            fallback: "Could not close the channel."
         )
     }
 
@@ -1388,6 +1443,9 @@ actor CloudAPIClient {
             sessionId: sessionId,
             kind: kind,
             memberAccountIds: members,
+            // A membership control adds the people it lists. A message changes nothing: its
+            // list is this device's view, which can miss someone who just joined on the server.
+            addsMembers: groupEnvelope.map { $0.kind != "group-message" } ?? false,
             sharedTitle: sharedTitle
         )
         let response: ChatMessageResponse = try await send(
@@ -1421,14 +1479,25 @@ actor CloudAPIClient {
             )
         } catch let error as CloudAPIError where error.code == "plan_card_revision_conflict" {
             // Refresh without replaying a decision against details the user has not seen.
-            let eventID = action.eventId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? action.eventId
+            return try await planCard(token: token, eventID: action.eventId, fallback: "Could not refresh the plan card. Try again.")
+        }
+    }
+
+    /// Reads the live card; the server answers only for active members of its chat.
+    func planCard(token: String, eventID: String, fallback: String = "Could not load the plan.") async throws -> PlanCard {
+        let path = eventID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? eventID
+        return try await send(path: "/v1/cloud/plan_cards/\(path)", method: "GET", token: token, fallback: fallback)
+    }
+
+    func facilitatorCard(token: String, id: UUID, action: FacilitatorCardAction? = nil) async throws -> FacilitatorCard {
+        let path = "/v1/cloud/facilitator/cards/\(id.uuidString.lowercased())"
+        if let action {
             return try await send(
-                path: "/v1/cloud/plan_cards/\(eventID)",
-                method: "GET",
-                token: token,
-                fallback: "Could not refresh the plan card. Try again."
+                path: path, method: "POST", token: token, body: action,
+                fallback: "Could not update the Facilitator card."
             )
         }
+        return try await send(path: path, method: "GET", token: token, fallback: "Could not load the Facilitator card.")
     }
 
     func setReaction(
@@ -2359,7 +2428,7 @@ actor CloudAPIClient {
         throw CloudAPIError(code: "title_sync_failed", message: "Could not synchronize the session title.", statusCode: 0)
     }
 
-    private func requireActiveAccountId() throws -> String {
+    func requireActiveAccountId() throws -> String {
         guard let accountId = activeAccountId?.nonEmpty else {
             throw CloudAPIError(code: "account_missing", message: "Your Kordi account session is unavailable.", statusCode: 401)
         }
@@ -2392,7 +2461,7 @@ actor CloudAPIClient {
             chatBootstrapTask = nil
             lastChatBootstrap = response
             response.conversations.forEach(remember)
-            response.latestMessages.forEach { chatMessagesById[$0.id] = $0 }
+            response.latestMessages.forEach { _ = remember($0) }
             return response
         } catch {
             if chatBootstrapGeneration == expectedGeneration { chatBootstrapTask = nil }
@@ -2405,11 +2474,15 @@ actor CloudAPIClient {
         _ = try await ensureChatConversation(token: token, sessionId: sessionID, kind: "ai", memberAccountIds: [accountID])
     }
 
+    /// The conversation for `sessionId`, created when this device has none. An existing group
+    /// keeps its members unless `addsMembers` asks to add the listed people, which only owners
+    /// and admins may do: nobody is removed here, since a device's list can lag the server.
     private func ensureChatConversation(
         token: String,
         sessionId: String,
         kind: String,
         memberAccountIds: [String],
+        addsMembers: Bool = false,
         sharedTitle: String? = nil
     ) async throws -> CloudChatConversation {
         let accountId = try requireActiveAccountId()
@@ -2420,21 +2493,25 @@ actor CloudAPIClient {
             memberAccountIds.compactMap(\.nonEmpty).filter { !KordiSystemIdentity.isServiceAccount($0) }
         ).union([accountId])
         if var cached = chatConversationsBySessionId[sessionId] {
-            if cached.kind == "group" {
+            let role = cached.members.first {
+                $0.accountId == accountId && $0.membershipState == "active"
+            }?.role
+            if cached.kind == "group", addsMembers, role == "owner" || role == "admin" {
                 let activeMembers = Set(cached.members.filter {
                     $0.membershipState == "active" && !KordiSystemIdentity.isServiceAccount($0.accountId)
                 }.map(\.accountId))
-                if activeMembers != desiredMembers {
+                let missing = desiredMembers.subtracting(activeMembers)
+                if !missing.isEmpty {
                     let response: ChatConversationResponse = try await send(
                         path: "/v2/chat/conversations/\(escapedPath(cached.id))/members",
                         method: "PUT",
                         token: token,
                         body: ChatUpdateMembersRequest(
                             clientOperationId: operationUUID(
-                                "members:\(cached.id):\(desiredMembers.sorted().joined(separator: ":"))"
+                                "members:\(cached.id):\(missing.sorted().joined(separator: ":"))"
                             ),
-                            memberAccountIds: desiredMembers.filter { $0 != accountId }.sorted(),
-                            replace: true
+                            memberAccountIds: missing.sorted(),
+                            replace: false
                         ),
                         fallback: "Could not synchronize group membership."
                     )
@@ -2455,7 +2532,8 @@ actor CloudAPIClient {
                 kind: kind,
                 sharedTitle: sharedTitle?.nonEmpty,
                 clientSessionId: sessionId,
-                memberAccountIds: desiredMembers.filter { $0 != accountId }.sorted()
+                memberAccountIds: desiredMembers.filter { $0 != accountId }.sorted(),
+                organizationId: organizationIdForNewConversation(kind: kind)
             ),
             fallback: "Could not open the reliable chat conversation."
         )
@@ -2486,8 +2564,15 @@ actor CloudAPIClient {
         remember(conversation.withCursor(response.cursor))
     }
 
+    /// Keeps the newest snapshot of each conversation. Every membership change
+    /// bumps the conversation's version, and events can carry a snapshot
+    /// taken before a newer one this client already holds (two members
+    /// deleted at nearly the same moment): an older snapshot never brings a
+    /// member back.
     private func remember(_ conversation: CloudChatConversation) {
         activateAccount(conversation.preferences.accountId)
+        if let cached = chatConversationsById[conversation.id], cached.version > conversation.version { return }
+        let conversation = conversation.keepingReadOutbox(from: chatConversationsById[conversation.id])
         let previousSessionId = chatConversationsById[conversation.id]?.legacySessionId?.nonEmpty
         if previousSessionId != conversation.legacySessionId?.nonEmpty,
            let previousSessionId {
@@ -2500,6 +2585,14 @@ actor CloudAPIClient {
         }
     }
 
+    private func remember(_ message: CloudChatMessage) -> CloudChatMessage {
+        if let cached = chatMessagesById[message.id], cached.version > message.version {
+            return cached
+        }
+        chatMessagesById[message.id] = message
+        return message
+    }
+
     func legacyMessage(
         from message: CloudChatMessage,
         conversation: CloudChatConversation,
@@ -2510,20 +2603,22 @@ actor CloudAPIClient {
             $0.accountId != viewerAccountId && $0.membershipState == "active"
                 && !KordiSystemIdentity.isServiceAccount($0.accountId)
         }
-        let peerAccountId = message.senderAccountId != viewerAccountId
+        // A kept direct conversation stays the chat with the deleted account its
+        // session id names, and the stand-in speaks for that account, so both
+        // sides' messages stay keyed by the same peer.
+        let deletedPeer = KordiDeletedAccount.peerAccountId(in: conversation, viewerAccountId: viewerAccountId)
+        let senderAccountId = deletedPeer.map {
+            KordiDeletedAccount.isStandIn(message.senderAccountId) ? $0 : message.senderAccountId
+        } ?? message.senderAccountId
+        let peerAccountId = deletedPeer ?? (message.senderAccountId != viewerAccountId
             ? message.senderAccountId
-            : otherMembers.first?.accountId ?? viewerAccountId
-        let delivered = outgoing
-            ? !otherMembers.isEmpty && otherMembers.allSatisfy {
-                $0.lastDeliveredSequence >= message.conversationSequence
-            }
-            : true
+            : otherMembers.first?.accountId ?? viewerAccountId)
         let readByAccountIds = otherMembers
             .filter { $0.lastReadSequence >= message.conversationSequence }
             .map(\.accountId)
             .sorted()
         let read = outgoing
-            ? !readByAccountIds.isEmpty
+            ? CloudReadReceiptRule.isRead(sequence: message.conversationSequence, in: conversation, viewerAccountId: viewerAccountId)
             : conversation.members.contains {
                 $0.accountId == viewerAccountId && $0.lastReadSequence >= message.conversationSequence
             }
@@ -2532,20 +2627,28 @@ actor CloudAPIClient {
         return CloudMessageDTO(
             messageId: message.id,
             clientMessageId: message.clientMessageId,
-            fromAccountId: message.senderAccountId,
+            fromAccountId: senderAccountId,
             toAccountId: outgoing ? peerAccountId : viewerAccountId,
             body: message.deletedAt == nil ? message.content.body : "",
             createdAt: createdAt,
             editedAt: message.editedAt,
-            deliveredAt: delivered ? message.createdAt : nil,
+            // The server has every message it returns; there is no delivered state (#2455).
+            deliveredAt: message.createdAt,
             readAt: read ? message.createdAt : nil,
             readByAccountIds: outgoing && conversation.kind == "group" ? readByAccountIds : nil,
             direction: outgoing ? "outgoing" : "incoming",
             sessionId: conversation.legacySessionId ?? conversation.id,
             attachments: message.content.legacyAttachments,
-            messageKind: message.kind,
+            messageKind: KordiSystemIdentity.timelineMessageKind(
+                kind: message.kind,
+                hasGroupEvent: message.content.groupEvent != nil
+            ),
             voiceMessage: message.content.voiceMessage,
             planCard: message.content.planCard,
+            facilitatorCard: KordiSystemAgentIdentity.isSystemAgent(accountId: message.senderAccountId)
+                ? message.content.facilitatorCard : nil,
+            groupJoinRequest: KordiSystemIdentity.isSystem(accountId: message.senderAccountId)
+                ? message.content.groupJoinRequest : nil,
             conversationId: conversation.id,
             conversationSequence: message.conversationSequence,
             version: message.version,
@@ -2585,7 +2688,11 @@ actor CloudAPIClient {
     private func projectedEvents(from event: CloudChatEvent) throws -> [CloudSyncEvent] {
         var conversation = event.payload.conversation
             ?? event.conversationId.flatMap { chatConversationsById[$0] }
-        if let conversation { remember(conversation) }
+        if let incoming = conversation {
+            remember(incoming)
+            // Project against the newest snapshot, not an older one the event carried.
+            conversation = chatConversationsById[incoming.id] ?? incoming
+        }
         if ["message.deleted", "message.hidden"].contains(event.eventType),
            let messageId = event.entityId?.nonEmpty {
             chatMessagesById.removeValue(forKey: messageId)
@@ -2613,8 +2720,9 @@ actor CloudAPIClient {
         if messageTypes.contains(event.eventType),
            let message = event.payload.message,
            let conversation {
-            chatMessagesById[message.id] = message
-            return [messageEvent(id: event.eventId, message: message, conversation: conversation, occurredAt: event.occurredAt)]
+            let latest = remember(message)
+            guard latest.version == message.version else { return [] }
+            return [messageEvent(id: event.eventId, message: latest, conversation: conversation, occurredAt: event.occurredAt)]
         }
         if ["conversation.created", "conversation.updated", "membership.updated"].contains(event.eventType),
            let conversation {
@@ -2629,13 +2737,15 @@ actor CloudAPIClient {
         }
         if ["delivery_cursor.updated", "read_cursor.updated"].contains(event.eventType),
            let current = conversation,
-           let cursor = event.payload.cursor {
-            let affectedMessages = cloudChatMessagesAffectedByCursor(
-                chatMessagesById.values,
-                conversation: current,
-                cursor: cursor
+           event.payload.cursor != nil || event.payload.readOutbox != nil {
+            let viewer = current.preferences.accountId
+            let updated = current.applyingReceipts(
+                cursor: event.payload.cursor, readOutbox: event.payload.readOutbox, viewerAccountId: viewer
             )
-            let updated = current.withCursor(cursor)
+            let affectedMessages = cloudChatMessagesAffectedByReceipts(
+                chatMessagesById.values, before: current, after: updated,
+                cursor: event.payload.cursor, viewerAccountId: viewer
+            )
             remember(updated)
             conversation = updated
             return affectedMessages
@@ -2771,6 +2881,7 @@ actor CloudAPIClient {
                 occurredAt: event.occurredAt
             )]
         }
+        if CommonGroundSyncHint.eventTypes.contains(event.eventType) { CommonGroundSyncHint.publish(event); return [] }
         if knownNonChatEvents.contains(event.eventType) { CloudDocumentEvents.publish(event); return [] }
         if event.critical {
             throw CloudAPIError(code: "CLIENT_UPDATE_REQUIRED", message: "Update Kordi to continue reliable chat sync.", statusCode: 0)
@@ -2873,9 +2984,9 @@ actor CloudAPIClient {
                 query: [URLQueryItem(name: "cursor", value: cursor)],
                 fallback: "Could not sync reliable chat changes."
             )
-        } catch let error as CloudAPIError where error.code == "SYNC_CURSOR_EXPIRED" {
+        } catch let error as CloudAPIError where CloudSyncReloadPolicy.requiresFullReload(error) {
             resetChatCache()
-            return try await sync(token: token, cursor: "0")
+            return try await sync(token: token, cursor: "0").markingFullReload()
         }
         guard response.protocolVersion == 2 else {
             throw CloudAPIError(code: "unsupported_protocol", message: "This Kordi version cannot read the reliable chat stream.", statusCode: 0)
@@ -3039,8 +3150,19 @@ actor CloudAPIClient {
         fallback: String
     ) async throws {
         let request = try makeRequest(path: path, method: method, token: token, query: query, body: bodyData)
-        let (data, response) = try await transportData(for: request, fallback: fallback)
-        try validate(response: response, data: data, fallback: fallback)
+        do {
+            _ = try await validatedData(for: request, fallback: fallback)
+        } catch let error as CloudAPIError {
+            throw keptDirectRefusal(error, path: path)
+        }
+    }
+
+    /// A refused write to a direct conversation kept after the other account
+    /// was deleted says so, instead of the closed group's wording.
+    private func keptDirectRefusal(_ error: CloudAPIError, path: String) -> CloudAPIError {
+        guard error.code == GroupClosedState.errorCode,
+              let conversationId = KordiDeletedAccount.conversationId(inRequestPath: path) else { return error }
+        return KordiDeletedAccount.refusal(error, in: chatConversationsById[conversationId])
     }
 
     private func perform<Response: Decodable>(
@@ -3053,15 +3175,14 @@ actor CloudAPIClient {
     ) async throws -> Response {
         let request = try makeRequest(path: path, method: method, token: token, query: query, body: body)
         do {
-            let (data, response) = try await transportData(for: request, fallback: fallback)
-            try validate(response: response, data: data, fallback: fallback)
+            let data = try await validatedData(for: request, fallback: fallback)
             do {
                 return try decoder.decode(Response.self, from: data)
             } catch {
                 throw CloudAPIError(code: "invalid_response", message: "Kordi Cloud returned an unexpected response.", statusCode: 0)
             }
         } catch let error as CloudAPIError {
-            throw error
+            throw keptDirectRefusal(error, path: path)
         } catch {
             if CloudTransportErrorPolicy.isCancellation(error) {
                 throw CancellationError()
@@ -3095,6 +3216,7 @@ actor CloudAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        applyOrganizationHeader(to: &request)
         return request
     }
 
@@ -3111,7 +3233,8 @@ actor CloudAPIClient {
                 reason: server?.reason,
                 retryAfterSeconds: http.value(forHTTPHeaderField: "Retry-After")
                     .flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-                    .flatMap { $0 >= 0 ? $0 : nil }
+                    .flatMap { $0 >= 0 ? $0 : nil },
+                fromServer: server?.errorCode != nil
             )
         }
     }
@@ -3146,16 +3269,6 @@ private struct LoginRequest: Encodable {
     let email: String
     let password: String
     let device: CloudDeviceRegistration
-}
-private struct UpdateProfileRequest: Encodable {
-    let displayName: String
-    let avatarMutation: CanonicalAvatarMutation?
-    let kordiId: String?
-    let about: String?
-    let location: String?
-    let timeZone: String?
-    let website: String?
-    let birthday: String?
 }
 private struct SignupRequest: Encodable {
     let email: String
@@ -3213,6 +3326,31 @@ private struct ContactRequestsResponse: Decodable { let requests: [CloudContactR
 private struct ContactRequestResponse: Decodable { let request: CloudContactRequest }
 private struct SendContactRequest: Encodable { let peerAccountId: String; let message: String? }
 private struct AgentsResponse: Decodable { let agents: [CloudAgent] }
+private struct GroupMemberDefaultAgentsResponse: Decodable {
+    let agents: [CloudGroupMemberDefaultAgent]
+    let unavailableDefaultAgentOwnerIds: [String]?
+
+    private enum CodingKeys: String, CodingKey { case agents, unavailableDefaultAgentOwnerIds }
+
+    /// Factory agents in the same list may not decode as default agents;
+    /// they are skipped, never a failed load.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        unavailableDefaultAgentOwnerIds = try? container.decodeIfPresent([String].self, forKey: .unavailableDefaultAgentOwnerIds)
+        var list = try container.nestedUnkeyedContainer(forKey: .agents)
+        var agents: [CloudGroupMemberDefaultAgent] = []
+        while !list.isAtEnd {
+            if let agent = try? list.decode(CloudGroupMemberDefaultAgent.self) {
+                agents.append(agent)
+            } else {
+                _ = try? list.decode(SkippedAgentEntry.self)
+            }
+        }
+        self.agents = agents
+    }
+
+    private struct SkippedAgentEntry: Decodable {}
+}
 private struct AgentResponse: Decodable { let agent: CloudAgent }
 private struct CloudAgentAvatarRequest: Encodable {
     let avatarMutation: CanonicalAvatarMutation
@@ -3229,8 +3367,11 @@ private struct CloudAgentDefinitionRequest: Encodable {
     let resources: [CloudAgentResource]
     let skills: [CloudAgentSkill]
     let modelRouting: CloudModelRouting
+    /// Sent only on creation; nil keeps the agent in the personal organization.
+    let organizationId: String?
 
-    init(draft: CloudAgentDraft) {
+    init(draft: CloudAgentDraft, organizationId: String? = nil) {
+        self.organizationId = organizationId
         accessScope = draft.accessScope.rawValue
         name = draft.name
         role = draft.role
@@ -3298,7 +3439,8 @@ private struct ServerError: Decodable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let nested = try container.decodeIfPresent(Nested.self, forKey: .error)
+        // OAuth-shaped bodies carry `error` as a string next to `errorCode`.
+        let nested = try? container.decodeIfPresent(Nested.self, forKey: .error)
         let topLevelErrorCode = try container.decodeIfPresent(String.self, forKey: .errorCode)
         let topLevelCode = try container.decodeIfPresent(String.self, forKey: .code)
         let topLevelMessage = try container.decodeIfPresent(String.self, forKey: .message)
@@ -3323,22 +3465,6 @@ private struct ChatHistoryResponse: Decodable {
         case messages
         case nextBeforeSequence = "next_before_sequence"
         case hasMore = "has_more"
-    }
-}
-
-private struct ChatCreateConversationRequest: Encodable {
-    let clientOperationId: String
-    let kind: String
-    let sharedTitle: String?
-    let clientSessionId: String
-    let memberAccountIds: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case clientOperationId = "client_operation_id"
-        case kind
-        case sharedTitle = "shared_title"
-        case clientSessionId = "client_session_id"
-        case memberAccountIds = "member_account_ids"
     }
 }
 
@@ -3465,6 +3591,9 @@ private extension CloudChatConversation {
             version: version + (sequence > latestMessageSequence ? 1 : 0),
             createdByAccountId: createdByAccountId,
             legacySessionId: legacySessionId,
+            personalAgent: personalAgent,
+            organization: organization,
+            closed: closed,
             forkedFromSessionId: forkedFromSessionId,
             forkedFromMessageId: forkedFromMessageId,
             latestMessageSequence: max(latestMessageSequence, sequence),
@@ -3483,6 +3612,9 @@ private extension CloudChatConversation {
             version: version,
             createdByAccountId: createdByAccountId,
             legacySessionId: legacySessionId,
+            personalAgent: personalAgent,
+            organization: organization,
+            closed: closed,
             forkedFromSessionId: forkedFromSessionId,
             forkedFromMessageId: forkedFromMessageId,
             latestMessageSequence: latestMessageSequence,
@@ -3490,47 +3622,6 @@ private extension CloudChatConversation {
             updatedAt: updatedAt,
             members: members,
             preferences: value
-        )
-    }
-
-    func withCursor(_ cursor: CloudChatCursor) -> Self {
-        Self(
-            id: id,
-            kind: kind,
-            sharedTitle: sharedTitle,
-            version: version,
-            createdByAccountId: createdByAccountId,
-            legacySessionId: legacySessionId,
-            forkedFromSessionId: forkedFromSessionId,
-            forkedFromMessageId: forkedFromMessageId,
-            latestMessageSequence: latestMessageSequence,
-            createdAt: createdAt,
-            updatedAt: updatedAt,
-            members: members.map { member in
-                guard member.accountId == cursor.accountId else { return member }
-                return CloudChatMember(
-                    accountId: member.accountId,
-                    displayName: member.displayName,
-                    avatarUrl: member.avatarUrl,
-                    defaultAgentId: member.defaultAgentId,
-                    defaultAgentDisplayName: member.defaultAgentDisplayName,
-                    defaultAgentAvatarUrl: member.defaultAgentAvatarUrl,
-                    role: member.role,
-                    membershipState: member.membershipState,
-                    version: member.version,
-                    lastDeliveredSequence: max(
-                        member.lastDeliveredSequence,
-                        cursor.lastDeliveredSequence
-                    ),
-                    lastReadSequence: max(
-                        member.lastReadSequence,
-                        cursor.lastReadSequence
-                    ),
-                    joinedAt: member.joinedAt,
-                    leftAt: member.leftAt
-                )
-            },
-            preferences: preferences
         )
     }
 }

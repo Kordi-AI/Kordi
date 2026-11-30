@@ -1,4 +1,7 @@
+import { KORDI_DELETED_ACCOUNT_ID } from '@/features/systemAgent/systemAgentIdentity';
 import type { CloudMessage, CloudSyncEvent } from './authClient';
+import { normalizeFacilitatorCard } from './facilitatorCard';
+import { normalizeGroupJoinRequestCard } from './groupJoinRequest';
 import { normalizePlanCardSnapshot } from './planCardSnapshot';
 import { cloudMessageMetadataOnly } from './cloudMessageCache';
 import { cloudVoiceMessageMetadataOnly } from './cloudVoiceMessage';
@@ -34,6 +37,8 @@ function normalizeCloudMessage(value: unknown): CloudMessage | null {
     : undefined;
   const voiceMessage = cloudVoiceMessageMetadataOnly(record.voiceMessage);
   const planCard = normalizePlanCardSnapshot(record.planCard);
+  const facilitatorCard = normalizeFacilitatorCard(record.facilitatorCard);
+  const groupJoinRequest = normalizeGroupJoinRequestCard(record.groupJoinRequest);
   const conversationSequence = Number.isSafeInteger(record.conversationSequence)
     && Number(record.conversationSequence) > 0
     ? Number(record.conversationSequence)
@@ -65,6 +70,8 @@ function normalizeCloudMessage(value: unknown): CloudMessage | null {
     ...(attachments ? { attachments } : {}),
     ...(voiceMessage ? { voiceMessage } : {}),
     ...(planCard ? { planCard } : {}),
+    ...(facilitatorCard ? { facilitatorCard } : {}),
+    ...(groupJoinRequest ? { groupJoinRequest } : {}),
     ...(reactions ? { reactions } : {}),
   });
 }
@@ -235,6 +242,13 @@ export function applyCloudSyncEventsToMessagesByPeer(
       const peerId = messagePeerId(accountId, message, event.peerAccountId);
       if (!peerId) continue;
       const indexed = indexedPeerMessages(peerId);
+      // A deleted account's group message now comes from the stand-in, as the server sent it:
+      // it moves out of the deleted account's list, so no stale copy of it stays behind.
+      if (message.fromAccountId === KORDI_DELETED_ACCOUNT_ID && !indexed.has(message.messageId)) {
+        for (const otherPeerId of new Set([...Object.keys(currentMessagesByPeer), ...indexedMessagesByPeer.keys()])) {
+          if (otherPeerId !== peerId && indexedPeerMessages(otherPeerId).delete(message.messageId)) changedPeerIds.add(otherPeerId);
+        }
+      }
       const existing = indexed.get(message.messageId);
       const merged = existing
         ? mergeCloudMessageMonotonicState(existing, message, {

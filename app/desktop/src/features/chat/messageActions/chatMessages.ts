@@ -1,8 +1,10 @@
+import { activeLocalTurnShouldDelayChatSend, localChatTargetSessionIdForActiveConversation, chatDraftSessionIdsToClearForSend } from './chatSendTargetSelection';
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { chatSendShouldAutoFollowMain, composerQuoteFromMessageAction } from './chatSendState';
 export { chatSendShouldAutoFollowMain, chatSendIsBusy } from './chatSendState';
 import { mergeBackgroundDesktopChatState } from '../desktopChatStateReducers';
 import { appendCanonicalRequestToLocalState, mergeCanonicalSessionState } from './canonicalSendState';
-import { ensureLocalChatSessionInCanonicalState, materializeLocalChatSession } from './localChatSessionCreation';
+import { ensureLocalChatSessionInCanonicalState, materializeLocalChatSession, withSessionOrganization } from './localChatSessionCreation';
 import { beginChatPerformanceSpan, finishChatPerformanceSpan } from '@/features/performance/chatPerformance';
 import { ConversationSendQueue } from './conversationSendQueue';
 import { mergeCanonicalMessageRow } from '@/features/canonical/canonicalStateReducers';
@@ -10,8 +12,8 @@ import { resolvedPublishedAgentRuntimeRoute } from '@/features/chat/agentSession
 import { cloudAgentContextMessagesFromConversation } from '@/features/chat/chatCreateFlows';
 import { persistQueuedDesktopMessage } from '@/features/chat/queuedDesktopMessages';
 import { restoredSelfAgentContextMessages } from './restoredSelfAgentContext';
-import { cloudAgentNoProviderNoticeText,cloudAgentProviderFailureNotice,isCloudAgentNoProviderConfiguredError } from '@/features/cloud/cloudAgentMessages'; import { isCloudAgentProviderFailureNoticeText } from '@/features/cloud/cloudAgentReplyText';
-import { isCloudCollaborationConversationId } from '@/features/cloud/cloudCollaborationState';
+import { cloudAgentNoProviderNoticeText,isCloudAgentNoProviderConfiguredError } from '@/features/cloud/cloudAgentMessages'; import { cloudAgentProviderFailureNotice } from '@/features/cloud/cloudAgentFailureNotices'; import { isCloudAgentProviderFailureNoticeText } from '@/features/cloud/cloudAgentReplyText';
+import { isCloudCollaborationConversationId } from '@/features/cloud/cloudCollaborationState'; import { KORDI_SUPPORT_NAME } from '@/features/support/supportIdentity';
 import { encodeCloudDirectMessageEnvelope } from '@/features/cloud/cloudDirectMessages';
 import {
 cloudGroupMessageSessionId,
@@ -50,7 +52,7 @@ initialCloudAgentSessionTitle,
 noProviderPendingLiveTurn,
 ownedAgentIdentityId,
 } from './agentMessageLifecycle';
-import { cloudAgentMentionIdentity,cloudGroupSendPlan,resolveCloudAgentMentionTargetIds,resolvePreferredAgentMentionTarget,selectedComposerAgentMentionTarget } from './cloudAgentMentionTarget';
+import { cloudAgentMentionIdentity,cloudGroupSendPlan,resolveCloudAgentMentionTargetIds,resolveLeadingAgentMentionTarget,resolvePreferredAgentMentionTarget,selectedComposerAgentMentionTarget,typedAgentMentionIsAmbiguous } from './cloudAgentMentionTarget';
 import { prefetchNativeVideoRetry,terminalCollaborationRetryFailure } from './collaborationRetry';
 import {
 collaborationDirectSessionParticipants,
@@ -61,7 +63,7 @@ isCollaborationGroupSession,
 shouldUseCollaborationConversationRouting,
 } from './collaborationRouting';
 import {
-collaborationSendFailureDetail,
+collaborationSendFailureDetail,markGroupSendFailed,
 createCloudCollaborationClientMessageId,
 failedCanonicalGroupMessageRequest,
 shouldAppendOptimisticCollaborationMessage,
@@ -88,7 +90,7 @@ import {
   markLocalAgentMessageDelivered,
   appendOptimisticAgentRequest, releaseLocalChatSend, routeRunsOnKordiCloud, startLocalAgentTurn,
 } from './localAgentTurnDispatch';
-import { localChatSendDelayReason,localChatTargetHasRunningTurn,queuedDesktopChatMessageFromDraft } from "./localChatQueue";
+import { localChatSendDelayReason,queuedDesktopChatMessageFromDraft } from "./localChatQueue";
 import { mentionsLocalAgent } from './mentions';
 import { useSessionQueueWaits } from './sessionQueueWaits';
 import { activeConversationMatchesSendScope,claimConversationSend,releaseConversationSend } from './messageSendScope';
@@ -134,54 +136,7 @@ async function persistCanonicalGroupMessageFailure(
 
 export { awaitRelayProgressBeforeTerminal,localAgentRelayFailureText,localAgentRelayTerminalDeliveryState,waitForCompletedDesktopTurn,type LocalAgentRelayTerminalDeliveryState,type LocalAgentRelayTurnResult } from './localAgentRelayTurns';
 export { collaborationConversationSendPlan } from './messageSendScope';
-export function activeLocalTurnShouldDelayChatSend({
-  activeConversationUsesCollaborationRouting,
-  activeConvId,
-  desktopLiveTurn,
-}: {
-  activeConversationUsesCollaborationRouting: boolean;
-  activeConvId: string;
-  desktopLiveTurn?: { sessionId?: string | null; completed?: boolean } | null;
-}) {
-  return !activeConversationUsesCollaborationRouting
-    && !activeConvId.startsWith('bridge:')
-    && !isLocalDraftChatConversationId(activeConvId)
-    && localChatTargetHasRunningTurn(desktopLiveTurn, activeConvId);
-}
-export function localChatTargetSessionIdForActiveConversation({
-  activeConvId,
-  activeConvCanonicalSessionId,
-  desktopActiveSessionId,
-}: {
-  activeConvId: string;
-  activeConvCanonicalSessionId?: string | null;
-  desktopActiveSessionId?: string | null;
-}) {
-  const activeSessionId = activeConvId.trim();
-  if (isLocalDraftChatConversationId(activeSessionId)) return null;
-
-  const canonicalSessionId = activeConvCanonicalSessionId?.trim() ?? '';
-  if (canonicalSessionId && !isLocalDraftChatConversationId(canonicalSessionId)) {
-    return canonicalSessionId;
-  }
-
-  if (activeSessionId && !activeSessionId.startsWith('bridge:')) {
-    return activeSessionId;
-  }
-
-  const desktopSessionId = desktopActiveSessionId?.trim() ?? '';
-  if (desktopSessionId && !isLocalDraftChatConversationId(desktopSessionId)) {
-    return desktopSessionId;
-  }
-
-  return null;
-}
-
-export function chatDraftSessionIdsToClearForSend(activeSessionId: string, resolvedSessionId: string) {
-  return [activeSessionId, resolvedSessionId]
-    .map((sessionId) => sessionId.trim())
-    .filter((sessionId, index, sessionIds) => Boolean(sessionId) && sessionIds.indexOf(sessionId) === index);
-}
+export { activeLocalTurnShouldDelayChatSend, localChatTargetSessionIdForActiveConversation, chatDraftSessionIdsToClearForSend } from './chatSendTargetSelection';
 
 export { restoredSelfAgentContextMessages } from './restoredSelfAgentContext';
 
@@ -614,7 +569,7 @@ export function useChatMessageActions({
   ]);
 
   const sendTargetedChatMessage = useCallback(async (targetSessionId: string, rawText: string, contextMessages: DesktopChatContextMessage[] = [], attachments: AttachmentItem[] = []) => {
-    if (!isNativeShell) return;
+    if (!isNativeShell && !isBrowserAppRuntime()) return;
     const text = rawText.trim();
     if (!text && attachments.length === 0) return;
 
@@ -697,7 +652,7 @@ export function useChatMessageActions({
       } catch (error) {
         const failureDetail = collaborationSendFailureDetail(error, 'Unable to send group message');
         setDesktopChatError(failureDetail);
-        setCanonicalSessionState((current) => markOptimisticCanonicalMessageFailed(
+        setCanonicalSessionState((current) => markGroupSendFailed(error,
           current,
           canonicalSessionId,
           preparedCanonicalMessage?.messageId ?? null,
@@ -847,7 +802,7 @@ export function useChatMessageActions({
     quoteOverride?: ComposerQuoteState | null,
     retryMessage?: Message,
   ) => {
-    if (!isNativeShell) return;
+    if (!isNativeShell && !isBrowserAppRuntime()) return;
     if (sideTargetSessionId && sideTargetSessionId !== activeConvId) {
       await sendTargetedChatMessage(sideTargetSessionId, draftOverride ?? '', contextMessages, attachmentOverride);
       return;
@@ -879,9 +834,9 @@ export function useChatMessageActions({
     };
     const activeGroupSessionIsGroup = isCollaborationGroupSession(activeGroupSessionScope);
     const localAgentMentioned = mentionsLocalAgent(text, desktopChatState, desktopCollaborationState);
-    const selectedMentionTarget = selectedComposerAgentMentionTarget(text, selectedChatAgentMentionRef.current, desktopCollaborationState); selectedChatAgentMentionRef.current = null;
-    const mentionedTarget = selectedMentionTarget
-      ?? await resolvePreferredAgentMentionTarget(text, desktopChatState, desktopCollaborationState, activeConvMentionScope, sharedCloudAgents, resolveSharedCloudAgentsForMention, isTransientDraftConversation, activeGroupSessionIsGroup || activeConvCollaborationTarget?.runtime === 'person');
+    const selectedMentionTarget = selectedComposerAgentMentionTarget(text, selectedChatAgentMentionRef.current, desktopCollaborationState); selectedChatAgentMentionRef.current = null; if (!selectedMentionTarget && typedAgentMentionIsAmbiguous(text, desktopChatState, desktopCollaborationState, activeConvMentionScope, sharedCloudAgents)) { setDesktopChatError('Pick which agent'); return; } // A typed handle naming several agents never guesses.
+    const mentionedTarget = await resolveLeadingAgentMentionTarget(text, selectedMentionTarget, () => resolvePreferredAgentMentionTarget(
+      text, desktopChatState, desktopCollaborationState, activeConvMentionScope, sharedCloudAgents, resolveSharedCloudAgentsForMention, isTransientDraftConversation, activeGroupSessionIsGroup || activeConvCollaborationTarget?.runtime === 'person'));
     if (!hasConfiguredProviderAuth && retryMessage?.messageAction?.kind !== 'forward' && isOwnedAgentMention(mentionedTarget, text.startsWith('@') && localAgentMentioned)) {
       setDesktopChatError(cloudAgentNoProviderNoticeText());
       if (openAgentAuthentication) openAgentAuthentication(); else await handleLocalSlashCommand('/login');
@@ -967,16 +922,18 @@ export function useChatMessageActions({
             message: {
               id: retryMessageId,
               senderAccountId: '',
-              text,
+              text, mentions: messageMentions,
               createdAtMs: Date.now(),
               messageAction: retryMessage.messageAction ?? null, ...voiceFields,
+              // A retry is the same agent request as the failed send, not plain text.
+              targetCloudAgentId, targetCloudAgentName, targetCloudAgentOwnerAccountId: mentionedCloudSharedAgentOwnerAccountId, targetCloudAgentOwnerName: targetCloudAgentId ? mentionedTarget?.peer.ownerName ?? null : null,
             },
             attachments: retryAttachments,
             retryFailed: true,
           });
         } catch (error) {
           const failureDetail = collaborationSendFailureDetail(error, 'Unable to retry group message');
-          setCanonicalSessionState((current) => markOptimisticCanonicalMessageFailed(
+          setCanonicalSessionState((current) => markGroupSendFailed(error,
             current,
             activeConvCanonicalSessionId,
             retryMessageId,
@@ -1014,20 +971,18 @@ export function useChatMessageActions({
             retryMessageId,
           ));
           const retryDirectHostedAgentTarget = resolveDirectHostedAgentTarget({
-            mentionedAgentId: null,
-            mentionedTarget: null,
+            mentionedAgentId: targetCloudAgentId,
+            mentionedTarget,
             activeTarget: activeConvCollaborationTarget,
             lockedTarget: lockedSupportAgentTarget,
           });
-          const retryAgentVoice = agentVoiceSend(Boolean(retryDirectHostedAgentTarget), retryAttachments);
-          const retryCloudBody = retryDirectHostedAgentTarget
+          const retryAgentVoice = agentVoiceSend(Boolean(retryDirectHostedAgentTarget) || messageMentions.some((mention) => mention.targetKind === 'agent'), retryAttachments);
+          const retryCloudBody = retryDirectHostedAgentTarget || messageMentions.length
             ? encodeCloudDirectMessageEnvelope({
                 schemaVersion: 1,
                 kind: 'message',
-                text,
-                agentRuntimeRoute: resolveChatRuntimeRoute(
-                  activeConvCanonicalSessionId ?? activeConvId,
-                ),
+                text, mentions: messageMentions,
+                ...(retryDirectHostedAgentTarget ? { agentRuntimeRoute: resolveChatRuntimeRoute(activeConvCanonicalSessionId ?? activeConvId) } : {}),
                 ...retryDirectHostedAgentTarget,
               })
             : text;
@@ -1045,8 +1000,8 @@ export function useChatMessageActions({
             conversationId: activeCloudConversationId,
             messageId: retryMessageId,
           });
-          setCloudCollaborationState(failure.update);
-          setDesktopChatError(failure.detail);
+          if (failure) setCloudCollaborationState(failure.update);
+          if (failure) setDesktopChatError(failure.detail);
         } finally {
           setIsDesktopChatSending(false);
         }
@@ -1140,7 +1095,7 @@ export function useChatMessageActions({
       } catch (error) {
         const failureDetail = collaborationSendFailureDetail(error, 'Unable to send group mention');
         setDesktopChatError(failureDetail);
-        setCanonicalSessionState((current) => markOptimisticCanonicalMessageFailed(
+        setCanonicalSessionState((current) => markGroupSendFailed(error,
           current,
           activeConvCanonicalSessionId,
           preparedCanonicalMessage?.messageId ?? null,
@@ -1216,7 +1171,7 @@ export function useChatMessageActions({
       } catch (error) {
         const failureDetail = collaborationSendFailureDetail(error, 'Unable to send group message');
         setDesktopChatError(failureDetail);
-        setCanonicalSessionState((current) => markOptimisticCanonicalMessageFailed(
+        setCanonicalSessionState((current) => markGroupSendFailed(error,
           current,
           activeConvCanonicalSessionId,
           preparedCanonicalMessage?.messageId ?? null,
@@ -1301,7 +1256,7 @@ export function useChatMessageActions({
     }
 
     if (lockedSupportAgentTarget) {
-      setDesktopChatError('Kordi Support is still loading. Try again in a moment.');
+      setDesktopChatError(`${KORDI_SUPPORT_NAME} is still loading. Try again in a moment.`);
       return;
     }
 
@@ -1381,7 +1336,7 @@ export function useChatMessageActions({
         if (primaryIdentityId) {
           const sessionTitle = optimisticSessionTitleFromMessage(text, attachmentsToSend, 'New chat');
           try {
-            canonicalBaseState = await openOrCreateCanonicalSession({
+            canonicalBaseState = await openOrCreateCanonicalSession(withSessionOrganization({
               id: noProviderShortcutSessionId,
               kind: 'self-agent',
               title: sessionTitle,
@@ -1393,7 +1348,7 @@ export function useChatMessageActions({
                 createdFrom: 'chat-create-flow',
                 ...sessionTitleMetadata(sessionTitle === 'New chat' ? 'placeholder' : 'auto'),
               },
-            });
+            }));
           } catch (error) {
             localChatSendInFlightRef.current = null;
             setIsDesktopChatSending(false);
@@ -1550,7 +1505,7 @@ export function useChatMessageActions({
           const primaryIdentityId = ownedAgentIdentityId(canonicalSessionState);
           if (primaryIdentityId) {
             const sessionTitle = optimisticSessionTitleFromMessage(text, attachmentsToSend, 'New chat');
-            canonicalBaseState = await openOrCreateCanonicalSession({
+            canonicalBaseState = await openOrCreateCanonicalSession(withSessionOrganization({
               id: canonicalSessionId,
               kind: 'self-agent',
               title: sessionTitle,
@@ -1562,7 +1517,7 @@ export function useChatMessageActions({
                 createdFrom: 'chat-create-flow',
                 ...sessionTitleMetadata(sessionTitle === 'New chat' ? 'placeholder' : 'auto'),
               },
-            });
+            }));
           }
         }
         const sentUserRequest = {

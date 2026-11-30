@@ -35,7 +35,8 @@ enum ContactProfilePreviewData {
                     isContact: true,
                     presence: .init(status: .offline, lastSeenAt: iso(-3 * 86_400)),
                     contactSince: iso(-2 * 86_400),
-                    shared: .init()
+                    shared: .init(),
+                    permissions: .init()
                 )
             }
             return CloudContactProfile(
@@ -54,7 +55,8 @@ enum ContactProfilePreviewData {
                     documentCount: 3,
                     groups: [
                         .init(groupId: "session:group:mobile", title: "Mobile builders", avatarUrl: nil),
-                        .init(groupId: "group_preview_reading", title: "Reading group", avatarUrl: nil)
+                        .init(groupId: "group_preview_reading", title: "Reading group", avatarUrl: nil),
+                        .init(groupId: "group_preview_design", title: "Design crit", avatarUrl: nil)
                     ]
                 ),
                 commonGround: .init(
@@ -73,7 +75,8 @@ enum ContactProfilePreviewData {
                         nextStep: "Ask Maya how she sets up her tabletop scenes.",
                         theirProfile: .init(profileId: "cgp_preview_maya", kind: "work", name: "Robotics lab", design: "research")
                     )
-                )
+                ),
+                permissions: .init(agentAccess: true, cardAccess: false)
             )
         }
     }

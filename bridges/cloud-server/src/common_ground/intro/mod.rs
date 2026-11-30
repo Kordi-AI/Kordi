@@ -1,6 +1,7 @@
-//! Group intros: a group started from a room opens with System introducing
-//! everyone, written by one plain completion on the Kordi key. Invited
-//! people who join later get a templated line instead, with no model call.
+//! Group intros: a group started from a room opens with the Facilitator
+//! introducing the people already in it, written by one plain completion on
+//! the Kordi key. Invited people are left out until they accept: each gets a
+//! templated line when they join, with no model call.
 
 mod mentions;
 mod prompt;
@@ -34,7 +35,6 @@ pub(super) struct NewIntro<'a> {
     pub topic: Option<&'a str>,
     pub creator: &'a str,
     pub added: &'a [String],
-    pub invited: &'a [String],
 }
 
 /// The (account, profile) pairs these accounts joined `room_id` with.
@@ -53,12 +53,28 @@ async fn room_profiles(
     .await
 }
 
-/// Display names and the cards `accounts` share in the room.
+/// Display names and the cards `accounts` share in the room. Everyone the
+/// intro names reads it, so it quotes cards only while all of them share
+/// theirs in the room and none stopped another from seeing it; otherwise it
+/// only names people.
 async fn introduced(
     pool: &PgPool,
     room_id: Uuid,
     accounts: &[(String, Role)],
 ) -> sqlx_core::Result<Vec<Introduced>> {
+    // The creator asked for the intro; anyone else is named or quoted only
+    // when they allowed AI (`crate::ai_consent`).
+    let others: Vec<String> = accounts
+        .iter()
+        .filter(|(_, role)| !matches!(role, Role::Creator))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let excluded = crate::ai_consent::not_allowed_among(pool, &others).await?;
+    let accounts: Vec<(String, Role)> = accounts
+        .iter()
+        .filter(|(id, _)| !excluded.contains(id))
+        .cloned()
+        .collect();
     let ids: Vec<String> = accounts.iter().map(|(id, _)| id.clone()).collect();
     let members = room_profiles(pool, room_id, &ids).await?;
     let mut cards: HashMap<String, Topics> = shared_cards(pool, &members)
@@ -66,6 +82,11 @@ async fn introduced(
         .into_iter()
         .map(|card| (card.account_id, card.topics))
         .collect();
+    if !ids.iter().all(|id| cards.contains_key(id))
+        || crate::contact_permissions::card_restricted_among(pool, &ids).await?
+    {
+        cards.clear();
+    }
     let names: HashMap<String, Option<String>> =
         query_as("SELECT account_id, display_name FROM cloud_accounts WHERE account_id = ANY($1)")
             .bind(&ids)
@@ -89,12 +110,11 @@ async fn introduced(
 /// Queues the intro run for a group that was just created.
 pub(super) async fn queue(
     pool: &PgPool,
-    service: &crate::pip::PipConfig,
+    service: &crate::system_agent::SystemAgentConfig,
     intro: NewIntro<'_>,
 ) -> sqlx_core::Result<()> {
     let accounts: Vec<(String, Role)> = std::iter::once((intro.creator.to_string(), Role::Creator))
         .chain(intro.added.iter().map(|id| (id.clone(), Role::Added)))
-        .chain(intro.invited.iter().map(|id| (id.clone(), Role::Invited)))
         .collect();
     let people = introduced(pool, intro.room_id, &accounts).await?;
     let run_id = runs::new_run_id(INTRO_PREFIX);
@@ -111,10 +131,15 @@ pub(super) async fn queue(
     let new_run = NewRun {
         run_id: &run_id,
         requester: intro.creator,
+        conversation_id: Some(intro.conversation_id),
+        organization_id: None,
         prompt: intro_prompt(intro.name, intro.topic, &people),
         system_prompt: INTRO_SYSTEM,
     };
-    runs::insert(&mut tx, service, new_run).await?;
+    // Without the pool's admission the group simply gets no intro.
+    if !runs::insert(&mut tx, service, new_run).await? {
+        return Ok(());
+    }
     tx.commit().await
 }
 
@@ -145,8 +170,9 @@ fn clean_reply(text: &str) -> String {
         .collect::<String>()
 }
 
-/// Everyone an intro names, as it names them: the creator, the people added
-/// and the people invited, without System or PiP.
+/// Everyone an intro may name, as it names them: the creator and the people
+/// in the group, without service accounts. Invited people who have not
+/// joined are never mentioned.
 async fn intro_members(
     pool: &PgPool,
     group_space_id: &str,
@@ -159,9 +185,6 @@ async fn intro_members(
              UNION ALL
              SELECT account_id, 1, joined_at FROM cloud_chat_conversation_members
              WHERE conversation_id = $2 AND membership_state = 'active'
-             UNION ALL
-             SELECT invitee_account_id, 2, created_at FROM cloud_common_ground_room_invitations
-             WHERE group_space_id = $1
          ) people
          JOIN cloud_accounts account ON account.account_id = people.account_id
          ORDER BY people.rank, people.at, people.account_id",
@@ -208,7 +231,7 @@ pub(super) async fn complete(
         eprintln!("[common-ground] Rejected run {run_id}: the intro is empty");
         return fail(pool, run_id, Some(runner_id), "invalid_output").await;
     }
-    // A group started before System posted notices has only PiP.
+    // A group started before System posted notices has only the System agent.
     if let Err(error) = system_account::join(pool, conversation_id).await {
         eprintln!("[common-ground] Could not add System for run {run_id}: {error}");
         return fail(pool, run_id, Some(runner_id), "post_failed").await;
@@ -262,18 +285,17 @@ pub(super) async fn fail(
 
 /// How `account` relates to the other people in the conversation, from the
 /// stored matches with `account`'s room card as viewer, in join order.
+/// Everyone in the group reads the line, so it quotes cards only while all
+/// of them share theirs in the room and none stopped another from seeing it.
 async fn related_people(
     pool: &PgPool,
-    pip_account: &str,
+    system_agent_account: &str,
     room_id: Uuid,
     conversation_id: Uuid,
     account: &str,
 ) -> sqlx_core::Result<(Option<Topics>, Vec<(Member, Relation)>)> {
-    let mut skip: Vec<String> = crate::pip::service_account_id()
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    skip.extend([pip_account.to_string(), account.to_string()]);
+    let mut skip = system_account::service_account_ids();
+    skip.extend([system_agent_account.to_string(), account.to_string()]);
     let others: Vec<(String,)> = query_as(
         "SELECT account_id FROM cloud_chat_conversation_members
          WHERE conversation_id = $1 AND membership_state = 'active'
@@ -296,6 +318,11 @@ async fn related_people(
         .filter_map(|id| Some((id.clone(), profiles.get(id)?.clone())))
         .collect();
     let mut cards = shared_cards(pool, &members).await?;
+    if cards.len() < ids.len()
+        || crate::contact_permissions::card_restricted_among(pool, &ids).await?
+    {
+        return Ok((None, Vec::new()));
+    }
     let Some(position) = cards.iter().position(|card| card.account_id == account) else {
         return Ok((None, Vec::new()));
     };

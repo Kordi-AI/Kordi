@@ -6,8 +6,6 @@ pub(in crate::auth::routes) async fn get_profile(
     State(state): State<Arc<ServerState>>,
     Extension(rate_limiter): Extension<Arc<CloudRateLimiter>>,
     Extension(session): Extension<CloudSession>,
-    connect_info: Option<ConnectInfo<SocketAddr>>,
-    headers: HeaderMap,
     axum::extract::Path(account_id): axum::extract::Path<String>,
 ) -> Response {
     let target = account_id.trim().to_string();
@@ -20,7 +18,7 @@ pub(in crate::auth::routes) async fn get_profile(
     }
 
     if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_ip(client_ip(&headers, connect_info.as_ref()))
+        .observe_account_limit(PROFILE_LOOKUP_LIMIT, &session.account_id)
         .await
     {
         return limited_response(retry_after);
@@ -82,6 +80,18 @@ pub(in crate::auth::routes) async fn get_profile(
     };
 
     let is_self = account_id == session.account_id;
+    // A block in either direction reads as an unknown Kordi ID.
+    if !is_self
+        && crate::safety::blocks::blocked_either_way(pool, &session.account_id, &account_id)
+            .await
+            .unwrap_or(true)
+    {
+        return err(
+            "account_missing",
+            "No account found with that Kordi ID.",
+            StatusCode::NOT_FOUND,
+        );
+    }
     let is_contact = if is_self {
         false
     } else {

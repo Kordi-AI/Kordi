@@ -1,17 +1,19 @@
 import { useChatProjects } from '@/features/projects/chatProjects';
 import { projectScopedSidebarSessions } from '@/features/projects/projectChatGroups';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { buildForkLineage } from '@/features/chat/forkLineage';
 import { filterParticipantSpaces } from '@/features/chat/participantSpaces';
+import { subscribeParticipantSpaceExpansion } from '@/features/chat/participantSpaceNavigation';
 import { spaceMatchesChannel } from '@/features/chat/participantSpaceFilters';
-import { effectiveSessionUnread, sessionsForGlobalAttention, totalVisibleUnread } from '@/features/chat/unreadCounts';
+import { effectiveSessionUnread, sessionsForGlobalAttention } from '@/features/chat/unreadCounts';
 import type { ChatChannel } from '@/kordi-app/types';
 import {
   buildChatSidebarRows,
   type ChatSidebarSessionInput,
 } from '@/pages/sidebar/chatSidebarRows';
 import { groupSpacePreferenceId, participantSpaceSessionPreferenceId } from '@/pages/workspaceSidebar.chatHelpers';
+import { sidebarSessionMatchesSearch } from '@/pages/sidebar/sidebarSessionSearch';
 import type {
   WorkspaceSidebarChats,
   WorkspaceSidebarParticipantSpace as ParticipantSpaceItem,
@@ -159,6 +161,10 @@ export function useWorkspaceChatSidebarModel(
     ));
   }, []);
 
+  useEffect(() => subscribeParticipantSpaceExpansion((spaceId) => {
+    setParticipantSpaceExpanded(spaceId, true);
+  }), [setParticipantSpaceExpanded]);
+
   const allSidebarSessions = useMemo(() => {
     const seen = new Set<string>();
     const out: Array<{
@@ -271,12 +277,7 @@ export function useWorkspaceChatSidebarModel(
         .flatMap((space) =>
           space.sessions.map((session) => ({ session, space })),
         ), projects?.projects ?? [])
-        .filter(({ session, space }) => !chatSearch.trim() || [
-          session.title,
-          session.preview,
-          space.title,
-          ...space.participants.map((participant) => participant.name),
-        ].join(' ').toLowerCase().includes(chatSearch.trim().toLowerCase()))
+        .filter((row) => sidebarSessionMatchesSearch(row, chatSearch))
         .sort(
           (left, right) =>
             Number(pinnedSessionIds.has(participantSpaceSessionPreferenceId(right.session)))
@@ -399,6 +400,10 @@ export function useWorkspaceChatSidebarModel(
   ), [archivedParticipantSpaces]);
   const unreadByChannel = useMemo(() => {
     const counts = { contact: 0, agent: 0 };
+    // Count only agent chats the Agent list keeps; a hidden blank chat could never be read.
+    const listedAgentSessionIds = new Set(filterParticipantSpaces(participantSpaces, '', 'agent')
+      .flatMap((space) => space.sessions.flatMap((session) => [session.id, session.canonicalSessionId]))
+      .filter((id): id is string => Boolean(id)));
     const channels = new Map<string, ChatChannel>();
     for (const space of participantSpaces) {
       const channel = spaceMatchesChannel(space, 'agent') ? 'agent' : 'contact';
@@ -411,17 +416,18 @@ export function useWorkspaceChatSidebarModel(
       const channel = channels.get(session.canonicalSessionId ?? session.id)
         ?? channels.get(session.id)
         ?? (session.type === 'owned-agent' || session.type === 'external-agent' ? 'agent' : 'contact');
+      if (
+        channel === 'agent'
+        && !listedAgentSessionIds.has(session.canonicalSessionId ?? session.id)
+        && !listedAgentSessionIds.has(session.id)
+      ) continue;
       counts[channel] += effectiveSessionUnread(session, mutedSessionIds, unreadSessionIds);
     }
     return counts;
   }, [archivedSessionIds, chatConversations, mutedSessionIds, participantSpaces, unreadSessionIds]);
   const contactUnread = unreadByChannel.contact;
   const agentUnread = unreadByChannel.agent;
-  const totalUnread = totalVisibleUnread(
-    sessionsForGlobalAttention(chatConversations, archivedSessionIds),
-    mutedSessionIds,
-    unreadSessionIds,
-  );
+  const totalUnread = contactUnread + agentUnread;
   const collaborationSyncStatus: CollaborationSyncStatus =
     options.isCollaborationSyncUnavailable
       ? 'unavailable'

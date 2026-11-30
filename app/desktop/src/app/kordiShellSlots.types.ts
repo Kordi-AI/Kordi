@@ -105,7 +105,7 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   handleSelectChatSession: (sessionId: string) => Promise<void>;
   handleStartChatWithPerson: (contact: Contact) => Promise<void>;
   handleStartChatWithAgent: (agent: Agent) => Promise<void>;
-  handleCreateChatGroup: (request: CreateChatGroupRequest) => Promise<void>;
+  handleCreateChatGroup: (request: CreateChatGroupRequest) => Promise<string | void>;
   handleCreateChatSessionInParticipantSpace: (space: ParticipantSpaceViewModel) => Promise<void>;
   handleRenameChatGroup: (sessionIds: string[], name: string) => Promise<void>;
   handleUpdateChatGroupAvatar: (sessionIds: string[], dataUrl: string | null) => Promise<void>;
@@ -218,7 +218,7 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   setIsEditingDesktopSessionTitle: Dispatch<SetStateAction<boolean>>;
   handleRenameDesktopSession: (fallbackName?: string) => Promise<void>;
   chatTranscriptScrollRef: MutableRefObject<HTMLDivElement | null>;
-  canonicalHasOlderBySessionId: Record<string, boolean>;
+  canonicalHasOlderBySessionId: Record<string, boolean>; browserGroupHistory?: import('@/features/cloud/useBrowserGroupHistory').BrowserGroupHistoryActions;
   loadOlderCanonicalSessionMessages: (sessionId: string) => Promise<void>;
   onProjectTranscriptScroll: () => void;
   onChatTranscriptScroll: () => void;
@@ -245,7 +245,7 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   updateChatComposerDraft: (value: string, target: HTMLTextAreaElement | HTMLDivElement) => void;
   setProjectComposerText: (value: string) => void;
   setChatComposerText: (value: string) => void;
-  setChatComposerTextForSession: (sessionId: string, value: string) => void;
+  setChatComposerTextForSession: (sessionId: string, value: string, options?: { onlyIfEmpty?: boolean }) => void;
   activeChatQuote: ComposerQuoteState | null;
   onClearChatQuote: () => void;
   onReplyMessage: (message: Message, destination: 'conversation' | 'thread') => void;
@@ -266,7 +266,6 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   composerControlsRef: MutableRefObject<HTMLDivElement | null>;
   activeRuntimeSessionId?: string;
   activeRuntimeContextStatus?: DesktopChatState['activeSession']['contextWindowStatus'];
-  activeRuntimeCacheText?: string | null;
   composerSelectionProject: ComposerSelection;
   composerSelectionChat: ComposerSelection;
   openComposerSelector: ComposerSelectorState;
@@ -309,7 +308,7 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   startWindowResize: (direction: 'left' | 'right' | 'top' | 'bottom' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right') => (event: ReactMouseEvent<HTMLDivElement>) => void;
 };
 export type SidebarShellArgs = Pick<AssembleKordiShellSlotsArgs,
-  | 'isNativeShell' | 'defaultCloudAgentRuntimeRoute'
+  | 'isNativeShell' | 'defaultCloudAgentRuntimeRoute' | 'setActiveAgentId'
   | 'isSingleWorkspacePage'
   | 'collapseChatSessions'
   | 'showSessionRail'
@@ -396,7 +395,7 @@ export type MainContentShellArgs = Pick<AssembleKordiShellSlotsArgs,
   | 'handleCreateChatSession'
   | 'handleCreateSideAgentSession' | 'handlePrefetchChatSession'
   | 'handleSelectChatSession'
-  | 'handleRenameChatSession'
+  | 'handleRenameChatSession' | 'handleDeleteChatSession'
   | 'handleStartChatWithPerson'
   | 'handleStartChatWithAgent'
   | 'filteredGroupedContacts'
@@ -482,7 +481,7 @@ export type MainContentShellArgs = Pick<AssembleKordiShellSlotsArgs,
   | 'setIsEditingDesktopSessionTitle'
   | 'handleRenameDesktopSession'
   | 'chatTranscriptScrollRef'
-  | 'canonicalHasOlderBySessionId'
+  | 'canonicalHasOlderBySessionId' | 'browserGroupHistory'
   | 'loadOlderCanonicalSessionMessages'
   | 'onProjectTranscriptScroll'
   | 'setActiveSourcePreview'
@@ -507,7 +506,6 @@ export type MainContentShellArgs = Pick<AssembleKordiShellSlotsArgs,
   | 'composerControlsRef'
   | 'activeRuntimeSessionId'
   | 'activeRuntimeContextStatus'
-  | 'activeRuntimeCacheText'
   | 'composerSelectionProject'
   | 'openComposerSelector'
   | 'toggleComposerSelector'

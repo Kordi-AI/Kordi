@@ -1,3 +1,4 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import {
   useCallback,
   type Dispatch,
@@ -38,6 +39,8 @@ import {
   mergeCanonicalIdentity,
   mergeOpenCanonicalSessionResult,
 } from './canonicalSessionStateMutations';
+import { rememberSessionOrganization } from '@/features/organizations/sessionOrganization';
+import { KORDI_SUPPORT_NAME } from '@/features/support/supportIdentity';
 
 type CollaborationPersonTarget = {
   hostId: string;
@@ -117,7 +120,7 @@ export function useKordiChatStartActions({
       if (contact.systemContact && contact.sourceAgentId) {
         const accountId = cloudAccountId?.trim();
         if (!accountId) {
-          setDesktopError(`${contact.name || 'Kordi Support'} is still loading. Try again.`);
+          setDesktopError(`${contact.name || KORDI_SUPPORT_NAME} is still loading. Try again.`);
           return;
         }
         selectNewSession(cloudSystemAgentConversationId(
@@ -144,7 +147,7 @@ export function useKordiChatStartActions({
       return;
     }
 
-    if (!isNativeShell) return;
+    if (!isNativeShell && !isBrowserAppRuntime()) return;
     const existingSessionId = existingSessionIdForPersonStart(
       contact,
       conversations,
@@ -207,7 +210,7 @@ export function useKordiChatStartActions({
     setActiveNav('agent-chats');
 
     if (agent.isOwned) {
-      if (!isNativeShell) {
+      if (!isNativeShell && !isBrowserAppRuntime()) {
         await createOwnedAgentSession();
         return;
       }
@@ -242,7 +245,7 @@ export function useKordiChatStartActions({
       return;
     }
 
-    if (!isNativeShell) return;
+    if (!isNativeShell && !isBrowserAppRuntime()) return;
     const creatorIdentityId =
       canonicalState?.profile.humanIdentityId?.trim();
     if (!creatorIdentityId) {
@@ -308,6 +311,7 @@ async function startCanonicalAgentSession({
     participantIdentityIds: [targetIdentityId],
     metadata: buildChatAgentSessionMetadata(agent),
   });
+  rememberSessionOrganization(sessionId);
   setCanonicalState((current) => current
     ? mergeOpenCanonicalSessionResult(current, openResult)
     : current);

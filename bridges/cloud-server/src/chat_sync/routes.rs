@@ -1,3 +1,4 @@
+use crate::auth::session_metrics::send::{measure, SendStage};
 use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
@@ -9,15 +10,17 @@ use axum::{Extension, Json, Router};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::auth::rate_limit::{CloudRateLimiter, RateLimitDecision, MESSAGE_SEND_LIMIT};
+use crate::auth::rate_limit::{
+    CloudRateLimiter, RateLimitDecision, GROUP_LEAVE_LIMIT, MESSAGE_SEND_LIMIT,
+};
 use crate::auth::routes::{cloud_session_middleware, CloudSession};
+use crate::auth::session_cache::routes::preserve_session;
 use crate::chat_sync::cursor::CursorCodec;
 use crate::chat_sync::models::{
-    AddConversationMembersRequest, AdvanceConversationCursorRequest, BootstrapResponse,
-    ConversationPreferencesResponse, ConversationResponse, CreateConversationRequest,
-    CursorResponse, HistoryQuery, MessageResponse, RealtimeTicketResponse, SendMessageRequest,
-    SyncQuery, SyncResponse, UpdateConversationTitleRequest, UpdatePersonalTitleRequest,
-    UpdateReactionRequest,
+    AddConversationMembersRequest, BootstrapResponse, ConversationPreferencesResponse,
+    ConversationResponse, CreateConversationRequest, HistoryQuery, MessageResponse,
+    RealtimeTicketResponse, SendMessageRequest, SyncQuery, SyncResponse,
+    UpdateConversationTitleRequest, UpdatePersonalTitleRequest, UpdateReactionRequest,
 };
 use crate::chat_sync::realtime;
 use crate::chat_sync::store::{self, StoreError};
@@ -29,10 +32,15 @@ const MAX_ATTACHMENTS_PER_MESSAGE: usize = 32;
 const MAX_IMAGE_PIXEL_DIMENSION: u64 = 100_000;
 
 mod attachment_actions;
+mod channels;
+mod empty_message;
 mod group_envelope;
 mod http;
 mod message_mutations;
+mod message_sent;
+mod organization_check;
 mod reaction;
+mod receipts;
 mod thread_reads;
 
 use group_envelope::normalize_legacy_group_envelope;
@@ -59,6 +67,10 @@ fn routes_with_runtime(state: Arc<ServerState>, runtime: ChatSyncRuntime) -> Rou
     Router::new()
         .route("/v2/chat/conversations", post(create_conversation))
         .route(
+            "/v2/chat/group-spaces/:group_space_id/channels",
+            post(channels::create),
+        )
+        .route(
             "/v2/chat/conversations/:conversation_id",
             patch(update_shared_title),
         )
@@ -71,10 +83,15 @@ fn routes_with_runtime(state: Arc<ServerState>, runtime: ChatSyncRuntime) -> Rou
             put(add_conversation_members),
         )
         .route(
+            "/v2/chat/conversations/:conversation_id/owner",
+            put(transfer_group_owner),
+        )
+        .route(
             "/v2/chat/conversations/:conversation_id/messages",
-            get(history).post(send_message),
+            preserve_session(post(send_message)).get(history),
         )
         .merge(message_mutations::routes())
+        .merge(channels::dissolve_routes())
         .merge(attachment_actions::routes())
         .route("/v2/chat/attention", get(thread_reads::attention))
         .route(
@@ -87,16 +104,27 @@ fn routes_with_runtime(state: Arc<ServerState>, runtime: ChatSyncRuntime) -> Rou
         )
         .route(
             "/v2/chat/conversations/:conversation_id/delivered",
-            put(advance_delivery_cursor),
+            preserve_session(put(receipts::advance_delivery_cursor)),
         )
         .route(
             "/v2/chat/conversations/:conversation_id/read",
-            put(advance_read_cursor),
+            preserve_session(put(receipts::advance_read_cursor)),
+        )
+        .route(
+            "/v2/chat/conversations/:conversation_id/messages/:message_id/readers",
+            get(receipts::readers),
         )
         .route("/v2/chat/sync", get(sync))
         .route("/v2/chat/sync/bootstrap", get(bootstrap))
-        .route("/v2/chat/realtime/ticket", post(issue_realtime_ticket))
+        .route(
+            "/v2/chat/realtime/ticket",
+            preserve_session(post(issue_realtime_ticket)),
+        )
         .layer(Extension(Arc::new(runtime)))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            organization_check::scoped,
+        ))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             cloud_session_middleware,
@@ -107,8 +135,10 @@ fn routes_with_runtime(state: Arc<ServerState>, runtime: ChatSyncRuntime) -> Rou
 async fn create_conversation(
     State(state): State<Arc<ServerState>>,
     Extension(session): Extension<CloudSession>,
+    organization: Option<Extension<crate::organizations::requests::RequestOrganization>>,
     Json(request): Json<CreateConversationRequest>,
 ) -> Response {
+    organization_check::creation(&state, organization, &request).await;
     let trusted_support_owner = state.support().and_then(|support| {
         let config = support.config();
         let expected_session_id = format!(
@@ -133,15 +163,18 @@ async fn create_conversation(
     {
         Ok(outcome) => {
             if outcome.inserted {
-                if let Some(pip) = state.pip() {
-                    if let Err(error) = crate::pip::membership::join_conversation(
+                if let Some(system_agent) = state
+                    .system_agent()
+                    .filter(|agent| agent.config().group_chat_enabled)
+                {
+                    if let Err(error) = crate::system_agent::membership::join_conversation(
                         state.db_pool(),
-                        &pip.config().account_id,
+                        &system_agent.config().account_id,
                         outcome.value.id,
                     )
                     .await
                     {
-                        eprintln!("[pip] Could not join a new conversation: {error}");
+                        eprintln!("[system-agent] Could not join a new conversation: {error}");
                     }
                 }
             }
@@ -168,56 +201,65 @@ async fn send_message(
     Path(conversation_id): Path<Uuid>,
     Json(mut request): Json<SendMessageRequest>,
 ) -> Response {
-    if let Err(error) = normalize_legacy_group_envelope(&mut request) {
-        return error.into_response();
-    }
-    if let Err(error) = validate_message_request(&request) {
-        return error.into_response();
-    }
-    if let Some(Extension(rate_limiter)) = rate_limiter {
-        if let RateLimitDecision::Limited { retry_after } = rate_limiter
-            .observe_account_limit(MESSAGE_SEND_LIMIT, &session.account_id)
-            .await
-        {
-            return rate_limited_response(retry_after);
+    let metrics = &state.session_signals().lookup_cache().metrics().send;
+    measure(Some(metrics), SendStage::Handler, async {
+        if let Err(error) = normalize_legacy_group_envelope(&mut request) {
+            return error.into_response();
         }
-    }
-    match store::send_message(
-        state.db_pool(),
-        &session.account_id,
-        conversation_id,
-        request,
-    )
-    .await
-    {
-        Ok(outcome) => {
-            let message = match store::message_for_viewer(
+        if let Err(error) = validate_message_request(&request) {
+            return error.into_response();
+        }
+        if let Some(Extension(rate_limiter)) = rate_limiter {
+            if let RateLimitDecision::Limited { retry_after } = rate_limiter
+                .observe_account_limit(MESSAGE_SEND_LIMIT, &session.account_id)
+                .await
+            {
+                return rate_limited_response(retry_after);
+            }
+        }
+        match measure(
+            Some(metrics),
+            SendStage::Store,
+            store::send_message_measured(
                 state.db_pool(),
                 &session.account_id,
-                outcome.value.clone(),
-            )
-            .await
-            {
-                Ok(message) => message,
-                Err(error) => return store_error("project message", error),
-            };
-            if let Some(notifications) = state.notifications() {
-                notifications
-                    .send_message_attention(state.db_pool(), &outcome.value)
-                    .await;
+                conversation_id,
+                request,
+                metrics,
+            ),
+        )
+        .await
+        {
+            Ok(outcome) => {
+                let message = match measure(
+                    Some(metrics),
+                    SendStage::Projection,
+                    store::message_for_viewer(
+                        state.db_pool(),
+                        &session.account_id,
+                        outcome.value.clone(),
+                    ),
+                )
+                .await
+                {
+                    Ok(message) => message,
+                    Err(error) => return store_error("project message", error),
+                };
+                message_sent::message_sent(&state, &outcome.value).await;
+                (
+                    if outcome.inserted {
+                        StatusCode::CREATED
+                    } else {
+                        StatusCode::OK
+                    },
+                    Json(MessageResponse { message }),
+                )
+                    .into_response()
             }
-            (
-                if outcome.inserted {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                },
-                Json(MessageResponse { message }),
-            )
-                .into_response()
+            Err(error) => store_error("send message", error),
         }
-        Err(error) => store_error("send message", error),
-    }
+    })
+    .await
 }
 
 async fn update_shared_title(
@@ -236,6 +278,19 @@ async fn update_shared_title(
     {
         Ok(conversation) => Json(ConversationResponse { conversation }).into_response(),
         Err(error) => store_error("update shared title", error),
+    }
+}
+
+async fn transfer_group_owner(
+    State(state): State<Arc<ServerState>>,
+    Extension(session): Extension<CloudSession>,
+    Path(conversation_id): Path<Uuid>,
+    Json(request): Json<store::TransferGroupOwnerRequest>,
+) -> Response {
+    let pool = state.db_pool();
+    match store::transfer_group_owner(pool, &session.account_id, conversation_id, request).await {
+        Ok(conversation) => Json(ConversationResponse { conversation }).into_response(),
+        Err(error) => store_error("transfer group owner", error),
     }
 }
 
@@ -283,55 +338,18 @@ async fn history(
     Path(conversation_id): Path<Uuid>,
     Query(request): Query<HistoryQuery>,
 ) -> Response {
-    match store::history(
+    match store::history_page(
         state.db_pool(),
         &session.account_id,
         conversation_id,
         request.before_sequence,
+        request.around_message_id.as_deref(),
         request.limit,
     )
     .await
     {
         Ok(history) => Json(history).into_response(),
         Err(error) => store_error("load history", error),
-    }
-}
-
-async fn advance_delivery_cursor(
-    State(state): State<Arc<ServerState>>,
-    Extension(session): Extension<CloudSession>,
-    Path(conversation_id): Path<Uuid>,
-    Json(request): Json<AdvanceConversationCursorRequest>,
-) -> Response {
-    match store::advance_delivery_cursor(
-        state.db_pool(),
-        &session.account_id,
-        conversation_id,
-        request,
-    )
-    .await
-    {
-        Ok(cursor) => Json(CursorResponse { cursor }).into_response(),
-        Err(error) => store_error("advance delivery cursor", error),
-    }
-}
-
-async fn advance_read_cursor(
-    State(state): State<Arc<ServerState>>,
-    Extension(session): Extension<CloudSession>,
-    Path(conversation_id): Path<Uuid>,
-    Json(request): Json<AdvanceConversationCursorRequest>,
-) -> Response {
-    match store::advance_read_cursor(
-        state.db_pool(),
-        &session.account_id,
-        conversation_id,
-        request,
-    )
-    .await
-    {
-        Ok(cursor) => Json(CursorResponse { cursor }).into_response(),
-        Err(error) => store_error("advance read cursor", error),
     }
 }
 
@@ -411,6 +429,10 @@ async fn issue_realtime_ticket(
     Extension(session): Extension<CloudSession>,
     headers: HeaderMap,
 ) -> Response {
+    // Reconnect waves are admitted at a bounded rate per process.
+    if !state.realtime_tickets().try_admit() {
+        return realtime::ticket_refusal();
+    }
     if let Err(error) = require_cursor_codec(&runtime) {
         return runtime_requirement_error(error);
     }

@@ -133,6 +133,8 @@ impl CloudAgentRunClient for FakeClient {
 }
 pub(super) fn leased_run(run_id: &str, provider_auth_available: bool) -> CloudAgentRun {
     CloudAgentRun {
+        agent_communication: false,
+        plan_cards: false,
         turn_identity: None,
         history_messages: Vec::new(),
         subsession_id: None,
@@ -481,4 +483,14 @@ fn omp_is_default_and_bad_cloud_engine_configuration_fails_closed() {
         CloudModelEngine::Rust
     );
     assert!(cloud_model_engine_from_setting("other").is_err());
+}
+
+#[test]
+fn an_account_usage_limit_is_a_generic_provider_failure() {
+    for message in [
+        "provider error: This account reached its usage limit. It resets on Nov 16 at 14:01 UTC.",
+        "provider error: This account reached its usage limit. Wait for it to reset or choose another model.",
+    ] {
+        assert_eq!(model_failure_code(message), "model_provider_error", "{message}");
+    }
 }

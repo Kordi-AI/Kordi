@@ -17,11 +17,16 @@ struct CloudAuthCapabilities: Decodable, Equatable {
     let memoryVersion: Int?
     /// Present when the server serves `/v1/cloud/common-ground`.
     let commonGroundVersion: Int?
+    /// Present when the server serves `/v1/cloud/common-ground/nearby`.
+    let commonGroundNearbyVersion: Int?
     /// Present when the server serves `/v1/cloud/contacts/{id}/profile`.
     let contactProfileVersion: Int?
+    /// Present when the server serves `/v1/cloud/contacts/{id}/permissions`.
+    let contactPermissionsVersion: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case password, oauthProviders, connectorsVersion, memoryVersion, commonGroundVersion, contactProfileVersion
+        case password, oauthProviders, connectorsVersion, memoryVersion, commonGroundVersion, commonGroundNearbyVersion
+        case contactProfileVersion, contactPermissionsVersion
     }
 
     init(
@@ -30,14 +35,18 @@ struct CloudAuthCapabilities: Decodable, Equatable {
         connectorsVersion: Int? = nil,
         memoryVersion: Int? = nil,
         commonGroundVersion: Int? = nil,
-        contactProfileVersion: Int? = nil
+        commonGroundNearbyVersion: Int? = nil,
+        contactProfileVersion: Int? = nil,
+        contactPermissionsVersion: Int? = nil
     ) {
         self.password = password
         self.oauthProviders = oauthProviders
         self.connectorsVersion = connectorsVersion
         self.memoryVersion = memoryVersion
         self.commonGroundVersion = commonGroundVersion
+        self.commonGroundNearbyVersion = commonGroundNearbyVersion
         self.contactProfileVersion = contactProfileVersion
+        self.contactPermissionsVersion = contactPermissionsVersion
     }
 
     init(from decoder: Decoder) throws {
@@ -47,7 +56,9 @@ struct CloudAuthCapabilities: Decodable, Equatable {
         connectorsVersion = try? container.decodeIfPresent(Int.self, forKey: .connectorsVersion)
         memoryVersion = try? container.decodeIfPresent(Int.self, forKey: .memoryVersion)
         commonGroundVersion = try? container.decodeIfPresent(Int.self, forKey: .commonGroundVersion)
+        commonGroundNearbyVersion = try? container.decodeIfPresent(Int.self, forKey: .commonGroundNearbyVersion)
         contactProfileVersion = try? container.decodeIfPresent(Int.self, forKey: .contactProfileVersion)
+        contactPermissionsVersion = try? container.decodeIfPresent(Int.self, forKey: .contactPermissionsVersion)
     }
 }
 
@@ -73,10 +84,12 @@ struct CloudConnectorSummary: Decodable, Equatable {
     /// The granted scopes as catalog ids (`<provider>.<thing>.<access>`).
     /// Nil from servers that only report the native scopes above.
     let grantedScopeIds: [String]?
+    /// Provider settings; for Slack the chosen channels and their names.
+    let settings: CloudConnectorSettings?
 
     private enum CodingKeys: String, CodingKey {
         case connectorId, provider, status, readScopes, actScopes, actEnabled, agentIds
-        case createdAt, updatedAt, revokedAt, connectedAt, lastEventAt, grantedScopeIds
+        case createdAt, updatedAt, revokedAt, connectedAt, lastEventAt, grantedScopeIds, settings
     }
 
     init(
@@ -92,7 +105,8 @@ struct CloudConnectorSummary: Decodable, Equatable {
         revokedAt: String? = nil,
         connectedAt: String? = nil,
         lastEventAt: String? = nil,
-        grantedScopeIds: [String]? = nil
+        grantedScopeIds: [String]? = nil,
+        settings: CloudConnectorSettings? = nil
     ) {
         self.connectorId = connectorId
         self.provider = provider
@@ -107,6 +121,7 @@ struct CloudConnectorSummary: Decodable, Equatable {
         self.connectedAt = connectedAt
         self.lastEventAt = lastEventAt
         self.grantedScopeIds = grantedScopeIds
+        self.settings = settings
     }
 
     init(from decoder: Decoder) throws {
@@ -124,7 +139,32 @@ struct CloudConnectorSummary: Decodable, Equatable {
         connectedAt = try container.decodeIfPresent(String.self, forKey: .connectedAt)
         lastEventAt = try container.decodeIfPresent(String.self, forKey: .lastEventAt)
         grantedScopeIds = try container.decodeIfPresent([String].self, forKey: .grantedScopeIds)
+        settings = try? container.decodeIfPresent(CloudConnectorSettings.self, forKey: .settings)
     }
+}
+
+/// Connector settings the app reads and writes: Slack's chosen channel ids
+/// and their names. Other providers send an empty object.
+struct CloudConnectorSettings: Codable, Equatable {
+    let channels: [String]?
+    let channelNames: [String: String]?
+
+    init(channels: [String]? = nil, channelNames: [String: String]? = nil) {
+        self.channels = channels
+        self.channelNames = channelNames
+    }
+}
+
+/// `GET /v1/cloud/connectors/:id/settings/options`: the channels the person
+/// can choose.
+struct CloudConnectorSettingOptions: Decodable, Equatable {
+    struct Channel: Decodable, Equatable {
+        let id: String
+        let name: String
+        let isPrivate: Bool
+    }
+
+    let channels: [Channel]
 }
 
 /// An agent the server lists next to the connectors, when it does.
@@ -195,7 +235,7 @@ enum CloudConnectorGrant: String, Encodable {
 }
 
 private struct CloudConnectorOAuthStartRequest: Encodable {
-    let grant: CloudConnectorGrant
+    let grant: String
     let redirectAfter: String?
 }
 
@@ -251,7 +291,10 @@ extension CloudAPIClient {
             path: connectorPath(provider, "/oauth/start"),
             method: "POST",
             token: token,
-            body: CloudConnectorOAuthStartRequest(grant: grant, redirectAfter: redirectAfter?.absoluteString),
+            body: CloudConnectorOAuthStartRequest(
+                grant: provider == "google_calendar" && grant == .read ? "read_only" : grant.rawValue,
+                redirectAfter: redirectAfter?.absoluteString
+            ),
             fallback: "Could not start connecting."
         )
         guard let authURL = URL(string: response.authUrl), authURL.scheme?.lowercased() == "https" else {
@@ -295,6 +338,26 @@ extension CloudAPIClient {
             token: token,
             body: CloudConnectorSetAgentsRequest(agentIds: agentIds),
             fallback: "Could not update this connector."
+        )
+        return response.connector
+    }
+
+    func connectorSettingOptions(token: String, connectorId: String) async throws -> CloudConnectorSettingOptions {
+        try await send(
+            path: connectorPath(connectorId, "/settings/options"),
+            method: "GET",
+            token: token,
+            fallback: "Could not load channels."
+        )
+    }
+
+    func setConnectorSettings(token: String, connectorId: String, settings: CloudConnectorSettings) async throws -> CloudConnectorSummary {
+        let response: CloudConnectorResponse = try await send(
+            path: connectorPath(connectorId, "/settings"),
+            method: "PUT",
+            token: token,
+            body: settings,
+            fallback: "Could not save channels."
         )
         return response.connector
     }

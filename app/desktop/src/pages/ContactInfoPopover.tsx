@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Ban,
   Check,
   Copy,
   LoaderCircle,
@@ -12,13 +13,17 @@ import {
   X,
 } from 'lucide-react';
 
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import { isApprovedCollaborationContact } from '@/features/chat/chatCreateFlows';
 import { formatKordiHandle } from '@/features/cloud/kordiId';
 import type { CloudPresenceAccount } from '@/features/cloud/presence';
 import { useCloudCallContext } from '@/features/cloud/useCloudCallContext';
 import { useContactPresenceLabel } from '@/features/cloud/useCloudPresence';
+import { useSafetyActions } from '@/features/safety/safetyActions';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
 import { ContactCommonGroundLoader, type ContactProfileLoader } from '@/kordi-app/contacts/ContactCommonGround';
+import { ContactPermissionsCard } from '@/kordi-app/contacts/ContactPermissionsSection';
+import type { ContactPermissionsHost } from '@/kordi-app/contacts/contactProfileHost';
 import { ContactProfileSharedContent } from '@/pages/ContactProfileSharedContent';
 import { ContactProfileSharedPageView } from '@/pages/ContactProfileSharedPages';
 import {
@@ -53,6 +58,8 @@ type ContactInfoPopoverProps = {
   onOpenCommonGroup?: (space: ParticipantSpaceViewModel) => void;
   /** Loads the person's contact profile for the Common ground section; absent, the section stays hidden. */
   loadProfile?: ContactProfileLoader;
+  /** What the viewer allows this person; absent, the section stays hidden. */
+  permissionsHost?: ContactPermissionsHost;
   onClose: () => void;
 };
 
@@ -112,6 +119,7 @@ export function ContactInfoPopover({
   onMessageContact,
   onOpenCommonGroup,
   loadProfile,
+  permissionsHost,
 }: ContactInfoPopoverProps) {
   const calls = useCloudCallContext();
   const dialogRef = useRef<HTMLElement>(null);
@@ -152,7 +160,10 @@ export function ContactInfoPopover({
   const isExistingContact = Boolean(contact && isApprovedCollaborationContact(contact));
   const contactStatus = contact?.contactStatus?.trim().toLowerCase() ?? '';
   const requestPending = contactStatus === 'pending' || requestState === 'sent';
-  const canAddContact = Boolean(onAddContact && accountId && !isExistingContact && !requestPending);
+  const safety = useSafetyActions();
+  // A blocked person offers Unblock where Add contact was.
+  const isBlocked = Boolean(safety.available && accountId && safety.blockedAccountIds.has(accountId));
+  const canAddContact = Boolean(onAddContact && accountId && !isExistingContact && !requestPending && !isBlocked);
   const canMessage = Boolean(onMessageContact && contact && isExistingContact);
   const resolvedPresence = presence?.status
     ?? presenceStatus
@@ -371,7 +382,13 @@ export function ContactInfoPopover({
                   </>
                 )
               ) : null}
-              {canAddContact || requestPending ? (
+              {isBlocked ? (
+                <ProfileAction
+                  icon={<Ban className="h-4 w-4" />}
+                  label="Unblock"
+                  onClick={() => safety.openUnblock({ accountId, name: participant.name })}
+                />
+              ) : canAddContact || requestPending ? (
                 <ProfileAction
                   icon={requestState === 'sending'
                     ? <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" />
@@ -400,14 +417,17 @@ export function ContactInfoPopover({
                 onOpenCommonGroup={onOpenCommonGroup}
                 onOpenPage={setSharedPage}
               />
+              {permissionsHost && accountId && participant.kind !== 'agent'
+                ? <ContactPermissionsCard accountId={accountId} initial={null} host={permissionsHost} />
+                : null}
               {requestState === 'error' || messageState === 'error' || copyState === 'error' ? (
-                <p role="alert" className="app-transient-status mt-2 px-1 text-rose-500">
+                <ErrorLine className="mt-2 px-1">
                   {requestState === 'error'
                     ? 'Could not send the contact request.'
                     : messageState === 'error'
                       ? 'Could not open the conversation.'
                       : 'Could not copy the Kordi ID.'}
-                </p>
+                </ErrorLine>
               ) : null}
             </div>
           </>

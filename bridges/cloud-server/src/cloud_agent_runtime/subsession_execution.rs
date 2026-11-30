@@ -58,8 +58,8 @@ pub(super) async fn claim(
     let eligible:(bool,)=query_as("SELECT EXISTS(SELECT 1 FROM cloud_agent_subsessions s JOIN cloud_agent_subsession_chat c ON c.subsession_id=s.subsession_id JOIN cloud_agent_fallback_runs r ON r.run_id=c.run_id WHERE s.subsession_id=$1 AND c.message_id=$2 AND s.owner_account_id=$3 AND s.publisher_device_id=$4 AND s.execution_backend='desktop' AND r.status='queued' AND s.status<>'running' AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=c.sender_account_id AND m.membership_state='active') AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=s.owner_account_id AND m.membership_state='active') AND EXISTS(SELECT 1 FROM cloud_agent_desktop_capabilities ready WHERE ready.device_id=$4 AND ready.agent_id=s.agent_id AND ready.updated_at>now()-interval '35 seconds') AND NOT EXISTS(SELECT 1 FROM cloud_agent_subsession_chat earlier JOIN cloud_agent_fallback_runs e ON e.run_id=earlier.run_id WHERE earlier.subsession_id=s.subsession_id AND earlier.sequence<c.sequence AND e.status IN ('queued','leased','running')))")
         .bind(id).bind(message).bind(&session.account_id).bind(&session.device_id).fetch_one(&mut *tx).await?;
     if eligible.0 {
-        query("UPDATE cloud_agent_fallback_runs SET execution_backend='desktop',status='leased',claimed_by=$2,lease_expires_at=(now()+interval '45 seconds')::text,updated_at=now()::text WHERE run_id=$1 AND status='queued'")
-            .bind(&run).bind(executor).execute(&mut *tx).await?;
+        query("UPDATE cloud_agent_fallback_runs SET execution_backend='desktop',status='leased',claimed_by=$2,lease_expires_at=(now()+make_interval(secs=>$3))::text,updated_at=now()::text WHERE run_id=$1 AND status='queued'")
+            .bind(&run).bind(executor).bind(super::DESKTOP_LEASE_SECONDS as f64).execute(&mut *tx).await?;
     }
     tx.commit().await?;
     let identity = if eligible.0 {
@@ -68,23 +68,23 @@ pub(super) async fn claim(
         None
     };
     Ok(Some(
-        json!({"runId":run,"acquired":eligible.0,"leaseSeconds":45,"turnIdentity":identity}),
+        json!({"runId":run,"acquired":eligible.0,"leaseSeconds":super::DESKTOP_LEASE_SECONDS,"turnIdentity":identity}),
     ))
 }
 
 pub(super) async fn mark_active(pool: &PgPool, run: &str, backend: &str) -> RunResult<()> {
-    query("UPDATE cloud_agent_subsessions s SET status='running',execution_backend=$2,execution_started_at=CASE WHEN s.status<>'running' THEN now() ELSE COALESCE(s.execution_started_at,now()) END,execution_finished_at=NULL,heartbeat_at=now(),version=version+1,updated_at=now() FROM cloud_agent_fallback_runs r WHERE r.subsession_id=s.subsession_id AND r.run_id=$1 AND r.status='running' AND (s.status<>'running' OR s.execution_backend<>$2 OR s.execution_started_at IS NULL)")
+    query("UPDATE cloud_agent_subsessions s SET status='running',stop_reason=NULL,execution_backend=$2,execution_started_at=CASE WHEN s.status<>'running' THEN now() ELSE COALESCE(s.execution_started_at,now()) END,execution_finished_at=NULL,heartbeat_at=now(),version=version+1,updated_at=now() FROM cloud_agent_fallback_runs r WHERE r.subsession_id=s.subsession_id AND r.run_id=$1 AND r.status='running' AND (s.status<>'running' OR s.execution_backend<>$2 OR s.execution_started_at IS NULL)")
         .bind(run).bind(backend).execute(pool).await?;
     Ok(())
 }
 
 pub(crate) async fn revalidate(pool: &PgPool, run: &str) -> RunResult<bool> {
-    let valid: Option<(bool,)> = query_as("SELECT EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=r.owner_account_id AND m.membership_state='active') AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=r.requester_account_id AND m.membership_state='active') AND (s.agent_id='cloud-agent:'||s.owner_account_id OR EXISTS(SELECT 1 FROM cloud_agent_definitions d WHERE d.agent_id=s.agent_id AND d.owner_account_id=s.owner_account_id AND d.status='active' AND (d.access_scope='participant_conversations' OR s.owner_account_id=r.requester_account_id))) FROM cloud_agent_fallback_runs r JOIN cloud_agent_subsessions s ON s.subsession_id=r.subsession_id WHERE r.run_id=$1")
+    let valid: Option<(bool,)> = query_as(&format!("SELECT {permitted} AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=r.owner_account_id AND m.membership_state='active') AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=s.parent_conversation_id AND m.account_id=r.requester_account_id AND m.membership_state='active') AND ((s.agent_id='cloud-agent:'||s.owner_account_id AND {default_open}) OR EXISTS(SELECT 1 FROM cloud_agent_definitions d WHERE d.agent_id=s.agent_id AND d.owner_account_id=s.owner_account_id AND d.status='active' AND (d.access_scope='participant_conversations' OR s.owner_account_id=r.requester_account_id))) FROM cloud_agent_fallback_runs r JOIN cloud_agent_subsessions s ON s.subsession_id=r.subsession_id WHERE r.run_id=$1", permitted = crate::contact_permissions::agent_allowed_sql("s.owner_account_id", "r.requester_account_id"), default_open = crate::agent_access::default_agent_usable_sql("s.owner_account_id", "r.requester_account_id")))
         .bind(run).fetch_optional(pool).await?;
     if valid.is_some_and(|value| !value.0) {
         let mut tx = pool.begin().await?;
         super::run_locks::lock_run(&mut tx, run).await?;
-        query("UPDATE cloud_agent_subsessions s SET status='stopped',execution_finished_at=COALESCE(execution_finished_at,now()),version=version+1,updated_at=now() FROM cloud_agent_fallback_runs r WHERE r.run_id=$1 AND s.subsession_id=r.subsession_id AND r.status IN ('leased','running')")
+        query("UPDATE cloud_agent_subsessions s SET status='stopped',stop_reason=COALESCE(s.stop_reason,'{\"kind\":\"access_revoked\"}'::jsonb),execution_finished_at=COALESCE(execution_finished_at,now()),version=version+1,updated_at=now() FROM cloud_agent_fallback_runs r WHERE r.run_id=$1 AND s.subsession_id=r.subsession_id AND r.status IN ('leased','running')")
             .bind(run).execute(&mut *tx).await?;
         query("UPDATE cloud_agent_fallback_runs SET status='cancelled',completed_at=now()::text,updated_at=now()::text WHERE run_id=$1 AND status IN ('queued','leased','running')")
             .bind(run).execute(&mut *tx).await?;

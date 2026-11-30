@@ -1,13 +1,14 @@
+import { TRANSCRIPT_FOLLOW_TAIL_EVENT } from '@/features/chat/transcriptNavigation';
 import type { CompanionView } from './chatsPage.companionToolbar';
 import {useUnreadThreadNavigation} from './useUnreadThreadNavigation';
 import {ThreadShortcut} from '@/features/chat/ThreadShortcut';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
-import { localOwnedAgentSenderLabel, suppressLiveTurnEchoMessages } from '@/app/viewModels/helpers';
+import { suppressLiveTurnEchoMessages } from '@/app/viewModels/helpers';
 import type { Conversation, Message } from '@/kordi-app/types';
 import { relatedAgentSessionStatusById } from '@/features/chat/relatedAgentSessions';
-import { projectQueuedThreadMessages, threadRootSource } from '@/features/chat/messageThreads';
+import { projectQueuedThreadMessages } from '@/features/chat/messageThreads';
 import { useThreadMessageSummaries, useThreadTranscript, useActiveThread } from './useThreadMessageSummaries';
 import {useThreadReadStatus} from '@/features/cloud/useThreadReadStatus';
 import { collapseAdjacentSessionConfigNotices } from '@/features/chat/sessionConfigNotices';
@@ -17,7 +18,7 @@ import { useCloudPresence } from '@/features/cloud/useCloudPresence';
 import type { ChatsPageProps } from '@/pages/chatsPage.types';
 import { ChatCompanionWorkspace } from '@/pages/chatsPage.companionWorkspace';
 import { ChatMainWorkspace } from '@/pages/chatsPage.mainWorkspace';
-import { ChatThreadPanel } from '@/pages/ChatThreadPanel';
+import { chatDiscussionPane } from '@/pages/chatsPage.discussionPane';
 import { useChatThreadSelection } from '@/pages/useChatThreadSelection';
 import { useChatCollaborationRouting } from '@/pages/useChatCollaborationRouting';
 import { useChatCompanionLayout } from '@/pages/useChatCompanionLayout';
@@ -35,9 +36,9 @@ import {
 } from '@/pages/chatsPage.model';
 
 import { ChatCompanionLayout } from './chatsPage.companionLayout';
-import { CompanionDocumentPane } from './chatsPage.companionDocument';
+import { useCompanionPaneContent } from './useCompanionPaneContent';
+import { companionToolbarView, useCompanionPaneTabs } from './useCompanionPaneTabs';
 import { useCompanionDocument, useCompanionDocumentRequests } from '@/features/documents/useCompanionDocument';
-import { documentReaderHostForConversation } from '@/features/documents/documentReaderHost';
 
 export * from '@/pages/chatsPage.reexports';
 const EMPTY_CONVERSATIONS: Conversation[] = [];
@@ -112,7 +113,7 @@ export function ChatsPage({
     ? cloudCallTargetForConversation(cloudAccount, activeConv)
     : null;
   const activeContactPresence = activePresenceTarget?.kind === 'direct'
-    ? cloudPresence.snapshot[activePresenceTarget.peerAccountId] ?? null
+    ? cloudPresence.presenceForAccount(activePresenceTarget.peerAccountId)
     : undefined;
   const chatHeader = useChatHeaderModel({
     contactPresence: activeContactPresence,
@@ -165,24 +166,6 @@ export function ChatsPage({
     },
     companionConversationId: companionConversation?.id ?? null,
   });
-  const [panelState, setPanelState] = useState<{ conversationId: string; view: CompanionView }>({ conversationId: activeConv.id, view: 'chat' });
-  const companionDocument = useCompanionDocument(activeConv.id);
-  const requestedView = panelState.conversationId === activeConv.id ? panelState.view : 'chat';
-  const companionView = requestedView === 'document' && !companionDocument.document ? 'chat' : requestedView;
-  const setCompanionView = (view: CompanionView) => setPanelState({ conversationId: activeConv.id, view });
-  const companionLayout = useChatCompanionLayout({
-    pageConversationId: activeConv.id,
-    hasOverview: companionView !== 'chat',
-    onHide: companionSession.actions.cancelCreation,
-    activePaneKind,
-    companionConversation,
-  });
-  useCompanionDocumentRequests((document) => { companionDocument.open(document); setCompanionView('document'); companionLayout.placeCompanion('right'); companionLayout.setFolded(false); });
-  const {
-    containerRef: splitContainerRef,
-    side: companionSide,
-    isVisible: showCompanionPane,
-  } = companionLayout;
   const canOpenSideAgentPanel = companionSession.canOpen;
   const companionPaneKind = companionConversation ? conversationPaneKind(companionConversation) : null;
   const companionConversationUsesCollaborationTransport = companionConversation?.collaborationSources.some((source) => source.trim().toLowerCase() !== 'local') ?? false;
@@ -228,6 +211,9 @@ export function ChatsPage({
       setOpenSelector: setCompanionOpenComposerSelector,
     },
   });
+  // Opening a discussion selects its side panel tab; the layout is created below.
+  const revealDiscussionRef = useRef(() => {});
+  const revealDiscussion = useCallback(() => revealDiscussionRef.current(), []);
   const {
     activeThreadRootId,
     closeThread,
@@ -242,8 +228,9 @@ export function ChatsPage({
     isNativeShell,
     routeReplyMessage,
     clearReply: onClearChatQuote,
+    onOpen: revealDiscussion,
   });
-  const openUnreadRoot=useCallback((rootId:string)=>setOpenThreadState({conversationId:activeConv.id,rootId}),[activeConv.id,setOpenThreadState]);
+  const openUnreadRoot=useCallback((rootId:string)=>{setOpenThreadState({conversationId:activeConv.id,rootId});revealDiscussion();},[activeConv.id,revealDiscussion,setOpenThreadState]);
   const unreadThreads=useUnreadThreadNavigation(activeConv,cloudAccount?.accountId,openUnreadRoot,activeThreadRootId);
   // A stable ref keeps the shortcut's onClick identity fixed even though
   // `unreadThreads` is a fresh object every render, so the memoized element
@@ -270,7 +257,22 @@ export function ChatsPage({
   );
   const loadedThreadPage=unreadThreads.page;
   const notificationMessage=loadedThreadPage && !loadedThreadPage.isThread?loadedThreadPage.thread.root:undefined;
-  const {threadProjection,locatedLiveTurn}=useThreadTranscript(activeConv,activeTranscriptLiveTurn,notificationMessage,loadedThreadPage?.isThread?loadedThreadPage.thread:undefined);
+  const browserHistory = transcript.browserGroupHistory?.sessionId === activeSessionId ? transcript.browserGroupHistory : undefined;
+  const historyPage = browserHistory?.page;
+  const historyConversation = useMemo(() => historyPage ? {
+    ...activeConv,
+    messages: activeConv.messages.filter(({ conversationSequence }) => conversationSequence == null
+      || (conversationSequence >= (historyPage.firstSequence ?? 0) && conversationSequence <= (historyPage.throughSequence ?? Infinity))),
+  } : activeConv, [activeConv, historyPage]);
+  const pinnedHistory = historyPage?.throughSequence !== undefined;
+  const wasPinnedHistory = useRef(false);
+  useLayoutEffect(() => {
+    if (wasPinnedHistory.current && !pinnedHistory) {
+      transcript.chatTranscriptScrollRef.current?.dispatchEvent(new Event(TRANSCRIPT_FOLLOW_TAIL_EVENT));
+    }
+    wasPinnedHistory.current = pinnedHistory;
+  }, [pinnedHistory, transcript.chatTranscriptScrollRef]);
+  const {threadProjection,locatedLiveTurn}=useThreadTranscript(historyConversation,activeTranscriptLiveTurn,notificationMessage,loadedThreadPage?.isThread?loadedThreadPage.thread:undefined);
   const activeLiveTurnThreadRootId = locatedLiveTurn && !locatedLiveTurn.completed
     ? threadProjection.threadRootIdByMessageId.get(locatedLiveTurn.replyToMessageId?.trim() ?? '') ?? null
     : null;
@@ -278,7 +280,6 @@ export function ChatsPage({
   const attributedTranscriptMessages = useThreadMessageSummaries(
     threadProjection, threadReadStatus.reads, activeConv.id, activeLiveTurnThreadRootId, openThreadState,
   );
-  const [threadPanelWidth, setThreadPanelWidth] = useState(384);
   const localActiveThread=useActiveThread(activeThreadRootId,threadProjection,attributedTranscriptMessages);
   const remoteThread=loadedThreadPage?.isThread?loadedThreadPage.thread:undefined;
   const activeThread=unreadThreads.merge(localActiveThread) ?? (remoteThread?.root.id===activeThreadRootId?remoteThread:null);
@@ -288,6 +289,24 @@ export function ChatsPage({
   );
   const mainQueuedMessages = queuedThreadProjection.mainMessages;
   const activeThreadQueuedMessages = queuedThreadProjection.activeThreadMessages;
+  const companionDocument = useCompanionDocument(activeConv.id);
+  const paneTabs = useCompanionPaneTabs(activeConv.id, companionDocument, companionConversation, Boolean(activeThread));
+  const { view: companionView, setView: setCompanionView } = paneTabs;
+  const companionLayout = useChatCompanionLayout({
+    pageConversationId: activeConv.id,
+    hasOverview: companionView !== 'chat',
+    onHide: companionSession.actions.cancelCreation,
+    activePaneKind,
+    companionConversation,
+  });
+  useCompanionDocumentRequests((document) => { companionDocument.open(document); setCompanionView('document'); companionLayout.placeCompanion('right'); companionLayout.setFolded(false); });
+  const {
+    containerRef: splitContainerRef,
+    side: companionSide,
+    isVisible: showCompanionPane,
+  } = companionLayout;
+  const showDiscussionTab = () => { setCompanionView('discussion'); companionLayout.placeCompanion('right'); companionLayout.setFolded(false); };
+  useLayoutEffect(() => { revealDiscussionRef.current = showDiscussionTab; });
   const chatForkModel = useChatForkModel({
     conversation: activeConv,
     messages: attributedTranscriptMessages,
@@ -324,6 +343,7 @@ export function ChatsPage({
     cloudPin: cloudSessionPin,
     onUpdateCloudPin: onUpdateCloudSessionPin,
     onNavigateToMessage: transcriptNavigation.main.navigate,
+    loadBrowserPin: browserHistory?.loadPin,
   });
   const createSideAgentSession = async (initialPrompt = '') => {
     setCompanionView('chat');
@@ -383,7 +403,9 @@ export function ChatsPage({
       runtime={runtime}
     />
   ) : null;
-  const selectCompanionView = (view: CompanionView) => {
+  const selectCompanionView = (requested: CompanionView) => {
+    const view = companionToolbarView(requested, Boolean(activeThread));
+    if (view === 'discussion') return showDiscussionTab();
     if (view === 'chat' && (!companionConversation || companionConversation.agentSubsessionId)) {
       if (!companionSession.actions.openExisting()) {
         void openSideAgentPanel();
@@ -395,15 +417,18 @@ export function ChatsPage({
     companionLayout.placeCompanion('right');
     companionLayout.setFolded(false);
   };
-  const hideCompanion = () => { companionLayout.setFolded(true); if (companionView === 'document') companionDocument.close(); };
+  const paneContent = useCompanionPaneContent({ documents: companionDocument, tabs: paneTabs, layout: companionLayout, onSelect: selectCompanionView, onCloseDiscussion: closeThread,
+    host: { account: cloudAccount, conversation: activeConv, contacts: senderProfiles.contacts, isNativeShell, startChatWithPerson: onMessageContact, forwardMessage: composer.onForwardMessage } });
   return (
     <AgentSubsessionNavigationContext.Provider value={(id) => openRelatedAgentSession(id, true)}>
     <ChatSenderProfileContext.Provider value={senderProfiles.openParticipant}>
       <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
         <ChatCompanionLayout containerRef={splitContainerRef} layout={companionLayout} view={companionView}
-          accountId={cloudAccount?.accountId} companionPane={companionPane}
-          documentPane={companionDocument.document ? <CompanionDocumentPane tabs={companionDocument} onClose={hideCompanion} host={documentReaderHostForConversation({
-            account: cloudAccount, conversation: activeConv, contacts: senderProfiles.contacts, isNativeShell, startChatWithPerson: onMessageContact, forwardMessage: composer.onForwardMessage })} /> : null}>
+          accountId={cloudAccount?.accountId} companionPane={companionPane} openedViews={paneTabs.opened}
+          tabBar={paneContent.tabBar} documentPane={paneContent.documentPane} discussionPane={chatDiscussionPane({ activeConv, activeSessionId, activeThread,
+            activeThreadRootId, activeLiveTurnThreadRootId, locatedLiveTurn, activeThreadQueuedMessages, activePaneKind, unreadThreads, setOpenThreadState,
+            threadReadStatus, routing: collaborationRouting.main, pins: chatPins, runtime, composer, transcript, isNativeShell, accountId: cloudAccount?.accountId,
+            openAuthentication, navigateToMessage: transcriptNavigation.main.navigate, openSenderProfile: senderProfiles.openActive, openRelatedAgentSession, handleReplyMessage })}>
           <ChatMainWorkspace
             layout={layout}
             session={session}
@@ -442,98 +467,16 @@ export function ChatsPage({
                 canOpenChat: canOpenSideAgentPanel || companionSession.sessionOptions.some((option) => option.selectable),
                 hasChat: Boolean(companionConversation),
                 hasDocument: Boolean(companionDocument.document),
+                hasTabs: paneTabs.hasTabs,
+                hasDiscussion: Boolean(activeThread),
+                onToggle: paneContent.toggle,
                 onSelect: selectCompanionView,
-                onHide: hideCompanion,
+                onHide: () => companionLayout.setFolded(true),
               },
               open: openSideAgentPanel,
               openSession: openRelatedAgentSession,
             }}
             threadShortcut={threadShortcutElement}
-            threadPanel={activeThread ? (
-              <ChatThreadPanel
-                conversation={activeConv}
-                thread={activeThread}
-                navigationMessageId={loadedThreadPage?.target}
-                firstUnreadMessageId={loadedThreadPage?.first}
-                nextAfterSequence={loadedThreadPage?.next}
-                onLoadMore={()=>void unreadThreads.load(activeThread.root.id,loadedThreadPage?.next??undefined)}
-                onNextUnread={()=>void unreadThreads.load()}
-                unreadThreadCount={activeConv.threadAttention?.thread_count??0}
-                replyCount={Math.max(
-                  activeThread.replies.length + Number(activeLiveTurnThreadRootId === activeThreadRootId),
-                  activeThreadQueuedMessages.length,
-                  openThreadState?.optimisticReplyCount ?? 0,
-                )}
-                liveTurn={activeLiveTurnThreadRootId === activeThreadRootId ? locatedLiveTurn : null}
-                liveTurnSender={localOwnedAgentSenderLabel(activeConv)}
-                onClose={closeThread}
-                onSendStart={() => setOpenThreadState((current) => current ? ({
-                  ...current,
-                  optimisticReplyCount: Math.max(
-                    current.optimisticReplyCount ?? 0,
-                    activeThread.replies.length + activeThreadQueuedMessages.length + 1,
-                  ),
-                }) : current)}
-                onSendSettled={() => setOpenThreadState((current) => current ? ({
-                  ...current,
-                  optimisticReplyCount: undefined,
-                }) : current)}
-                onSend={(text, attachments) => {
-                  const source = threadRootSource(activeThread.root, activeSessionId);
-                  if (!source) return;
-                  return runtime.onSendChatMessage(
-                    text,
-                    undefined,
-                    undefined,
-                    attachments,
-                    { action: 'thread', source },
-                  );
-                }}
-                saveAttachments={composer.saveDesktopAttachments}
-                saveAttachmentPaths={composer.saveDesktopAttachmentPaths}
-                removeStagedAttachment={composer.removeChatComposerAttachment}
-                isNativeShell={isNativeShell}
-                accountId={cloudAccount?.accountId}
-                readCursors={threadReadStatus.reads}
-                onMarkRead={threadReadStatus.markRead}
-                queuedMessages={activeThreadQueuedMessages}
-                onCancelQueuedMessage={transcript.onCancelQueuedMessage}
-                width={threadPanelWidth}
-                onWidthChange={setThreadPanelWidth}
-                compactModelMenu={{
-                  selection: collaborationRouting.main.enabled && collaborationRouting.main.selectedAgent
-                    ? collaborationRouting.main.selection ?? composerSelection
-                    : composerSelection,
-                  providerOptions: composerProviderOptions,
-                  modelOptions: chatModelOptions && chatModelOptions.length > 0
-                    ? chatModelOptions
-                    : undefined,
-                  onSave: collaborationRouting.main.saveCompactRoute,
-                }}
-                chatMentionTargetsForText={composer.chatMentionTargetsForText}
-                actions={{
-                  onOpenSource: transcript.onOpenSource,
-                  onOpenArtifact: transcript.onOpenArtifact,
-                  onOpenAuthSettings: openAuthentication,
-                  onNavigateToMessage: transcriptNavigation.main.navigate,
-                  onOpenMessageDetail: composer.onSelectMessage,
-                  onStopCollaborationAgentRequest: runtime.onStopCollaborationAgentRequest,
-                  onStopActiveTurn: runtime.onStopDesktopChatTurn,
-                  onRequestCollaborationContact: runtime.onRequestCollaborationContact,
-                  onOpenSenderProfile: senderProfiles.openActive,
-                  onOpenForkSession: openRelatedAgentSession,
-                  onReplyMessage: handleReplyMessage,
-                  onForwardMessage: composer.onForwardMessage,
-                  onEditMessage: composer.onEditMessage,
-                  onDeleteMessage: composer.onDeleteMessage,
-                  onReactMessage: composer.onReactMessage,
-                  onRetryMessage: runtime.onRetryChatMessage,
-                  onSelectMessage: composer.onSelectMessage,
-                  onRequestPinMessage: chatPins.requestPin,
-                  onRequestUnpinMessage: chatPins.requestUnpin,
-                }}
-              />
-            ) : null}
           />
         </ChatCompanionLayout>
       </div>

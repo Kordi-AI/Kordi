@@ -1,19 +1,26 @@
 use std::{env, fmt};
 
+use crate::service_model::{vertex_configuration, ServiceCredential};
+use crate::service_model_config::{shared_setting, validate_base_url};
+
 pub const DEFAULT_SUPPORT_ACCOUNT_ID: &str = "acct_kordi_support";
 pub const DEFAULT_SUPPORT_AGENT_ID: &str = "cloud_agent_kordi_support";
-pub const DEFAULT_SUPPORT_NAME: &str = "Kordi Support";
-pub const DEFAULT_SUPPORT_SUBTITLE: &str = "Ask questions or suggest improvements";
-pub const DEFAULT_SUPPORT_OPENAI_MODEL: &str = "gpt-5.6-luna";
+pub const DEFAULT_SUPPORT_NAME: &str = crate::distribution::development_default("KordiSpot");
+pub const DEFAULT_SUPPORT_SUBTITLE: &str =
+    crate::distribution::development_default("Ask questions or suggest improvements");
+pub const DEFAULT_SUPPORT_OPENAI_MODEL: &str =
+    crate::distribution::development_default("gpt-5.6-luna");
 const SUPPORT_OPENAI_PROVIDER: &str = "openai";
 const SUPPORT_OPENAI_AUTH_CHOICE: &str = "support-service-api-key";
-const SUPPORT_OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
+const SUPPORT_OPENAI_BASE_URL: &str =
+    crate::distribution::development_default("https://api.openai.com/v1");
 const SUPPORT_OPENAI_SNAPSHOT_ID: &str = "support-service-openai";
 
 #[derive(Clone)]
 pub struct SupportProviderAuth {
-    api_key: String,
+    credential: ServiceCredential,
     model: String,
+    base_url: String,
 }
 
 impl SupportProviderAuth {
@@ -22,44 +29,63 @@ impl SupportProviderAuth {
         model: impl Into<String>,
     ) -> Result<Self, SupportConfigError> {
         let api_key = api_key.into();
-        let model = model.into();
         let api_key = api_key.trim().to_string();
-        let model = model.trim().to_string();
         if api_key.is_empty() {
             return Err(SupportConfigError::Invalid(
                 "KORDI_SUPPORT_OPENAI_API_KEY is required",
             ));
         }
+        Self::openai(ServiceCredential::ApiKey(api_key), model.into())
+    }
+
+    fn openai(credential: ServiceCredential, model: String) -> Result<Self, SupportConfigError> {
+        let model = model.trim().to_string();
         if model.is_empty() {
             return Err(SupportConfigError::Invalid(
                 "KORDI_SUPPORT_OPENAI_MODEL is required",
             ));
         }
-        Ok(Self { api_key, model })
+        Ok(Self {
+            credential,
+            model,
+            base_url: SUPPORT_OPENAI_BASE_URL.to_string(),
+        })
     }
 
     pub fn provider(&self) -> &'static str {
-        SUPPORT_OPENAI_PROVIDER
+        if self.credential.is_google_cloud() {
+            "vertex-ai"
+        } else {
+            SUPPORT_OPENAI_PROVIDER
+        }
     }
 
     pub fn auth_choice(&self) -> &'static str {
-        SUPPORT_OPENAI_AUTH_CHOICE
+        if self.credential.is_google_cloud() {
+            "support-service-google-cloud"
+        } else {
+            SUPPORT_OPENAI_AUTH_CHOICE
+        }
     }
 
-    pub fn base_url(&self) -> &'static str {
-        SUPPORT_OPENAI_BASE_URL
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 
     pub fn snapshot_id(&self) -> &'static str {
-        SUPPORT_OPENAI_SNAPSHOT_ID
+        if self.credential.is_google_cloud() {
+            "support-service-vertex"
+        } else {
+            SUPPORT_OPENAI_SNAPSHOT_ID
+        }
     }
 
     pub fn model(&self) -> &str {
         &self.model
     }
 
-    pub(crate) fn api_key(&self) -> &str {
-        &self.api_key
+    pub(crate) fn credential(&self) -> &ServiceCredential {
+        &self.credential
     }
 }
 
@@ -77,6 +103,7 @@ impl fmt::Debug for SupportProviderAuth {
 
 #[derive(Debug, Clone)]
 pub struct PendingSupportConfig {
+    pub system_prompt: String,
     pub owner_account_id: String,
     pub owner_email: String,
     pub agent_id: String,
@@ -88,6 +115,7 @@ pub struct PendingSupportConfig {
 
 #[derive(Debug, Clone)]
 pub struct SupportConfig {
+    pub system_prompt: String,
     pub owner_account_id: String,
     pub owner_email: String,
     pub agent_id: String,
@@ -134,6 +162,10 @@ fn optional(get: &mut impl FnMut(&str) -> Option<String>, key: &str) -> Option<S
     get(key)
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+        .or_else(|| {
+            key.strip_prefix("KORDI_SUPPORT_")
+                .and_then(|suffix| shared_setting(get, suffix))
+        })
 }
 
 fn required_or_default(
@@ -146,10 +178,31 @@ fn required_or_default(
 
 impl PendingSupportConfig {
     pub fn from_env() -> Result<Option<Self>, SupportConfigError> {
-        Self::from_lookup(|key| env::var(key).ok())
+        Self::from_lookup_for_startup(|key| env::var(key).ok())
     }
 
-    fn from_lookup(
+    /// Resolves the settings and checks what startup needs, such as a
+    /// readable, non-empty key file.
+    fn from_lookup_for_startup(
+        get: impl FnMut(&str) -> Option<String>,
+    ) -> Result<Option<Self>, SupportConfigError> {
+        let config = Self::from_lookup(get)?;
+        if let Some(config) = &config {
+            if config.name.trim().is_empty() || config.subtitle.trim().is_empty() {
+                return Err(SupportConfigError::Invalid(
+                    "An explicit agent name and subtitle are required",
+                ));
+            }
+            config
+                .provider_auth
+                .credential()
+                .validate_configuration()
+                .map_err(SupportConfigError::Invalid)?;
+        }
+        Ok(config)
+    }
+
+    pub(crate) fn from_lookup(
         mut get: impl FnMut(&str) -> Option<String>,
     ) -> Result<Option<Self>, SupportConfigError> {
         if !enabled(get("KORDI_SUPPORT_ENABLED").as_deref()) {
@@ -166,16 +219,58 @@ impl PendingSupportConfig {
                 "Kordi support email configuration is invalid",
             ));
         }
-        let api_key = optional(&mut get, "KORDI_SUPPORT_OPENAI_API_KEY").ok_or(
-            SupportConfigError::Invalid("KORDI_SUPPORT_OPENAI_API_KEY is required"),
-        )?;
-        let model = required_or_default(
-            &mut get,
-            "KORDI_SUPPORT_OPENAI_MODEL",
-            DEFAULT_SUPPORT_OPENAI_MODEL,
-        );
+        let provider_auth = match optional(&mut get, "KORDI_SUPPORT_PROVIDER").as_deref() {
+            Some("vertex-ai") => {
+                let model = optional(&mut get, "KORDI_SUPPORT_VERTEX_MODEL");
+                let (credential, base_url, model) =
+                    vertex_configuration(&mut get, model).map_err(SupportConfigError::Invalid)?;
+                SupportProviderAuth {
+                    credential,
+                    base_url,
+                    model,
+                }
+            }
+            None | Some("openai" | "openai-compatible") => {
+                // A key file overrides a shared operator key, but never sits
+                // beside the dedicated KordiSpot key.
+                let dedicated_key = get("KORDI_SUPPORT_OPENAI_API_KEY")
+                    .is_some_and(|value| !value.trim().is_empty());
+                let credential = match optional(&mut get, "KORDI_SUPPORT_OPENAI_API_KEY_FILE") {
+                    Some(_) if dedicated_key => {
+                        return Err(SupportConfigError::Invalid(
+                            "Set only one of KORDI_SUPPORT_OPENAI_API_KEY or KORDI_SUPPORT_OPENAI_API_KEY_FILE",
+                        ))
+                    }
+                    Some(path) => ServiceCredential::ApiKeyFile(path.into()),
+                    None => ServiceCredential::ApiKey(
+                        optional(&mut get, "KORDI_SUPPORT_OPENAI_API_KEY").ok_or(
+                            SupportConfigError::Invalid("KORDI_SUPPORT_OPENAI_API_KEY is required"),
+                        )?,
+                    ),
+                };
+                let model = required_or_default(
+                    &mut get,
+                    "KORDI_SUPPORT_OPENAI_MODEL",
+                    DEFAULT_SUPPORT_OPENAI_MODEL,
+                );
+                let mut auth = SupportProviderAuth::openai(credential, model)?;
+                let base_url = optional(&mut get, "KORDI_SUPPORT_OPENAI_BASE_URL")
+                    .unwrap_or_else(|| SUPPORT_OPENAI_BASE_URL.to_string());
+                auth.base_url =
+                    validate_base_url(&base_url).map_err(SupportConfigError::Invalid)?;
+                auth
+            }
+            Some(_) => {
+                return Err(SupportConfigError::Invalid(
+                    "KORDI_SUPPORT_PROVIDER must be openai, openai-compatible, or vertex-ai",
+                ))
+            }
+        };
 
+        let system_prompt = super::agent::system_prompt(get("KORDI_SUPPORT_PERSONA").as_deref())
+            .map_err(SupportConfigError::Invalid)?;
         Ok(Some(Self {
+            system_prompt,
             owner_account_id: required_or_default(
                 &mut get,
                 "KORDI_SUPPORT_OWNER_ACCOUNT_ID",
@@ -194,7 +289,7 @@ impl PendingSupportConfig {
                 DEFAULT_SUPPORT_SUBTITLE,
             ),
             inbox,
-            provider_auth: SupportProviderAuth::openai_api_key(api_key, model)?,
+            provider_auth,
         }))
     }
 }
@@ -214,9 +309,52 @@ impl SupportConfig {
 }
 
 #[cfg(test)]
+#[path = "config_key_file_tests.rs"]
+mod key_file_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn support_uses_operator_gateway_and_per_service_overrides() {
+        let mut values = HashMap::from([
+            ("KORDI_SUPPORT_ENABLED", "true"),
+            ("KORDI_SUPPORT_OWNER_EMAIL", "operator@example.test"),
+            ("KORDI_SERVICE_MODEL_PROVIDER", "openai-compatible"),
+            ("KORDI_SERVICE_MODEL_API_KEY", "synthetic-shared-key"),
+            ("KORDI_SERVICE_MODEL_MODEL", "operator-model"),
+            (
+                "KORDI_SERVICE_MODEL_BASE_URL",
+                "https://models.example.test/v1/",
+            ),
+        ]);
+        let resolve = |values: &HashMap<&str, &str>| {
+            PendingSupportConfig::from_lookup(|key| values.get(key).map(|value| value.to_string()))
+        };
+        let config = resolve(&values).unwrap().unwrap();
+        assert_eq!(
+            config.provider_auth.base_url(),
+            "https://models.example.test/v1"
+        );
+        assert_eq!(config.provider_auth.model(), "operator-model");
+        assert!(!config.provider_auth.credential().is_google_cloud());
+        assert!(!format!("{config:?}").contains("synthetic-shared-key"));
+        values.insert(
+            "KORDI_SUPPORT_OPENAI_BASE_URL",
+            "https://support.example.test/v1",
+        );
+        assert_eq!(
+            resolve(&values).unwrap().unwrap().provider_auth.base_url(),
+            "https://support.example.test/v1"
+        );
+        values.insert(
+            "KORDI_SUPPORT_OPENAI_BASE_URL",
+            "https://user:secret@support.example.test/v1",
+        );
+        assert!(resolve(&values).is_err());
+    }
 
     #[test]
     fn support_feature_requires_an_explicit_enable_flag() {
@@ -263,5 +401,53 @@ mod tests {
         let debug = format!("{config:?}");
         assert!(debug.contains("[REDACTED]"));
         assert!(!debug.contains("secret-support-key"));
+    }
+    #[test]
+    fn vertex_service_uses_explicit_model_without_an_openai_key() {
+        let mut values = HashMap::from([
+            ("KORDI_SUPPORT_ENABLED", "true"),
+            ("KORDI_SUPPORT_OWNER_EMAIL", "support@example.invalid"),
+            ("KORDI_SUPPORT_PROVIDER", "vertex-ai"),
+            ("KORDI_SERVICE_VERTEX_PROJECT", "synthetic-project"),
+            ("KORDI_SUPPORT_VERTEX_MODEL", "google/synthetic-model"),
+        ]);
+        let config =
+            PendingSupportConfig::from_lookup(|key| values.get(key).map(|value| value.to_string()))
+                .unwrap()
+                .unwrap();
+        assert_eq!(config.provider_auth.provider(), "vertex-ai");
+        assert_eq!(config.provider_auth.model(), "google/synthetic-model");
+        assert!(config.provider_auth.credential().is_google_cloud());
+        assert!(config
+            .provider_auth
+            .base_url()
+            .starts_with("https://aiplatform.googleapis.com/"));
+        // Selecting Vertex never silently falls back to an existing OpenAI key.
+        values.insert("KORDI_SUPPORT_OPENAI_API_KEY", "unused-secret");
+        values.remove("KORDI_SUPPORT_VERTEX_MODEL");
+        assert!(PendingSupportConfig::from_lookup(|key| values
+            .get(key)
+            .map(|value| value.to_string()))
+        .is_err());
+        values.insert("KORDI_SUPPORT_ENABLED", "false");
+        assert!(PendingSupportConfig::from_lookup(|key| values
+            .get(key)
+            .map(|value| value.to_string()))
+        .unwrap()
+        .is_none());
+    }
+
+    #[test]
+    fn service_rejects_unknown_provider() {
+        let values = HashMap::from([
+            ("KORDI_SUPPORT_ENABLED", "true"),
+            ("KORDI_SUPPORT_OWNER_EMAIL", "support@example.invalid"),
+            ("KORDI_SUPPORT_PROVIDER", "typo"),
+            ("KORDI_SUPPORT_OPENAI_API_KEY", "unused-secret"),
+        ]);
+        assert!(PendingSupportConfig::from_lookup(|key| values
+            .get(key)
+            .map(|value| value.to_string()))
+        .is_err());
     }
 }

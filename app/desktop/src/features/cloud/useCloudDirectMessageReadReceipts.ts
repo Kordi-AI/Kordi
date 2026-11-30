@@ -1,38 +1,12 @@
 import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
-import {
-  cloudConversationKindFromConversationId,
-  cloudDirectPersonSessionId,
-  cloudPeerAccountIdFromConversationId,
-  cloudSessionIdFromConversationId,
-} from '@/features/collaboration/conversationIds';
 import type { CloudAccount, CloudAuthClient, CloudMessage } from './authClient';
-import { cloudDirectPersonMessagesForPeer } from './cloudCollaborationMemo';
 import type { CloudMessageIndex } from './cloudMessageIndex';
-import { addReadInboundMessageIds, rollbackReadInboundMessageIds } from './cloudReadTracking';
+import {
+  addReadInboundMessageIds,
+  cloudDirectReadTarget,
+  rollbackReadInboundMessageIds,
+} from './cloudReadTracking';
 import { loadSession } from './session';
-
-function directReadTarget(account: CloudAccount, activeId: string, index: CloudMessageIndex) {
-  if (index.sourceAccountId !== account.accountId) return null;
-  const peerId = cloudConversationKindFromConversationId(activeId) === 'person'
-    ? cloudPeerAccountIdFromConversationId(activeId)
-    : [...index.byPeerId.keys()].find(peer => (
-        cloudDirectPersonSessionId(account.accountId, peer) === activeId
-      ));
-  if (!peerId || peerId === account.accountId) return null;
-  const sessionId = cloudDirectPersonSessionId(account.accountId, peerId);
-  const explicitSessionId = cloudSessionIdFromConversationId(activeId);
-  if (explicitSessionId && explicitSessionId !== sessionId) return null;
-  const messageIds = cloudDirectPersonMessagesForPeer(account, peerId, index.byPeerId.get(peerId) ?? [])
-    .filter(message => (
-      message.fromAccountId === peerId
-      && message.toAccountId === account.accountId
-      && message.direction === 'incoming'
-      && !message.readAt
-      && !index.groupRowByWireMessageId.has(message.messageId)
-    ))
-    .map(message => message.messageId);
-  return messageIds.length ? { peerId, sessionId, messageIds } : null;
-}
 
 type ReadRequest = { messageIds: ReadonlySet<string> };
 type ReadScope = { requests: Map<string, ReadRequest>; acknowledgedIds: Set<string> };
@@ -60,9 +34,9 @@ export function useCloudDirectMessageReadReceipts({
   useEffect(() => {
     if (!account || !activeConversationId || !canMarkActiveConversationRead) return;
     const scope = scopeRef.current;
-    const target = directReadTarget(account, activeConversationId, messageIndex);
+    const target = cloudDirectReadTarget(account, activeConversationId, messageIndex);
     if (!scope || !target) return;
-    const { peerId, sessionId, messageIds } = target;
+    const { peerId, sessionId, messageIds, observedSequence } = target;
     const pending = scope.requests.get(sessionId);
     if (pending && messageIds.every(id => pending.messageIds.has(id))) return;
     const request = { messageIds: new Set(messageIds) };
@@ -74,7 +48,9 @@ export function useCloudDirectMessageReadReceipts({
     void loadSession().then(async session => {
       if (scopeRef.current !== scope) return;
       if (!session?.token || session.accountId !== account.accountId) throw new Error('Cloud session is unavailable.');
-      await client.markSessionMessagesRead(session.token, sessionId);
+      // Native sync can display a newer message than this client's cached head.
+      // Acknowledge the observed sequence so the durable cursor catches up too.
+      await client.markSessionMessagesRead(session.token, sessionId, observedSequence);
       if (scopeRef.current !== scope) return;
       for (const messageId of messageIds) scope.acknowledgedIds.add(messageId);
       setReadInboundMessageIdsByPeer(current => scopeRef.current === scope
@@ -86,7 +62,7 @@ export function useCloudDirectMessageReadReceipts({
         if (scopeRef.current !== scope) return current;
         let changed = false;
         const messages = (current[peerId] ?? []).map(message => {
-          if (!coveredIds.has(message.messageId) || message.readAt) return message;
+          if (!coveredIds.has(message.messageId) || message.fromAccountId !== peerId || message.readAt) return message;
           changed = true;
           return { ...message, readAt };
         });

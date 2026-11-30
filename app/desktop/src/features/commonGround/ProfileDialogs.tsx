@@ -10,7 +10,9 @@ export function DeleteProfileDialog({ profile, busy, onCancel, onDelete }: { pro
   return (
     <AppDialog titleId={titleId} descriptionId={lineId} onDismiss={onCancel} busy={busy} dismissDisabled={busy} className="cg-dialog">
       <AppDialogTitle id={titleId}>Delete {profile.name}?</AppDialogTitle>
-      <AppDialogDescription id={lineId}>Its card goes, and you leave rooms it was shared in.</AppDialogDescription>
+      <AppDialogDescription id={lineId}>
+        {profile.hasCard ? 'Its card goes, and you leave rooms it was shared in.' : 'This removes the profile and its saved focus and sources.'}
+      </AppDialogDescription>
       <AppDialogActions>
         <CgButton quiet onClick={onCancel} disabled={busy}>Cancel</CgButton>
         <button type="button" className="cg-button is-danger" onClick={onDelete} disabled={busy}>Delete</button>

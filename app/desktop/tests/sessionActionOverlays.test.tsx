@@ -6,10 +6,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   DeleteSessionDialog,
   GroupContextMenu,
-  ProjectCreateDialog,
   RenameSessionDialog,
   SessionContextMenu,
 } from '../src/pages/SessionActionOverlays';
+import { ProjectCreateDialog } from '../src/pages/ProjectCreateDialog';
 
 function dialogPanelClass(markup: string) {
   const match = markup.match(/<div class="([^"]*)"[^>]*role="dialog"/);
@@ -31,6 +31,7 @@ const menuActions = {
   onSetPinned: () => {},
   onSetMuted: () => {},
   onSetUnread: () => {},
+  onExport: () => {},
   onDelete: () => {},
 };
 
@@ -52,7 +53,27 @@ test('SessionContextMenu exposes unread, pin, mute, archive, and reversible dele
   assert.match(markup, />Mark as unread</);
   assert.match(markup, />Archive</);
   assert.match(markup, /Delete chat/);
-  assert.equal((markup.match(/items-center gap-2\.5 whitespace-nowrap/g) ?? []).length, 6);
+  // Help menu rows: every action is one dense row on the shared surface.
+  assert.match(markup, /app-transient-surface app-dense-menu/);
+  assert.equal((markup.match(/class="app-dense-menu-row[ "]/g) ?? []).length, 7);
+});
+
+test('SessionContextMenu places Export after Archive and before the Delete divider', () => {
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { innerWidth: 1024, innerHeight: 768 },
+  });
+  for (const archived of [false, true]) {
+    const markup = renderToStaticMarkup(createElement(SessionContextMenu, {
+      target: { sessionId: 'session:group:alex-maya', sessionName: 'Alex and Maya', x: 120, y: 120, archived },
+      ...menuActions,
+    }));
+    const archive = markup.indexOf(`data-session-context-action="${archived ? 'restore' : 'archive'}"`);
+    const exportRow = markup.indexOf('data-session-context-action="export"');
+    const divider = markup.indexOf('app-dense-menu-divider');
+    assert.ok(archive >= 0 && archive < exportRow && exportRow < divider);
+    assert.match(markup, /data-session-context-action="export" class="app-dense-menu-row"><svg[^>]*lucide-download[^>]*>[\s\S]*?<\/svg>Export<\/button>/);
+  }
 });
 
 test('GroupContextMenu exposes whole-group chat actions', () => {
@@ -122,11 +143,11 @@ test('SessionContextMenu keeps available actions flat and omits the removed proj
     ...menuActions,
   }));
 
-  assert.match(markup, /app-transient-flat-action[^>]*>[\s\S]*?Rename<\/button>/);
-  assert.match(markup, /app-transient-row app-transient-row-danger/);
+  assert.match(markup, /class="app-dense-menu-row"[^>]*>[\s\S]*?Rename<\/button>/);
+  assert.match(markup, /app-dense-menu-divider[\s\S]*app-dense-menu-row app-dense-menu-danger[^>]*>[\s\S]*?Delete chat/);
   assert.match(markup, /Delete chat/);
   assert.doesNotMatch(markup, /Move to project/);
-  assert.doesNotMatch(markup, /app-transient-row[^>]*>[\s\S]*?Rename<\/button>/);
+  assert.doesNotMatch(markup, /app-dense-menu-danger[^>]*>[\s\S]*?Rename<\/button>/);
 });
 
 test('SessionContextMenu hides rename for a non-admin group member', () => {

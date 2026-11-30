@@ -4,24 +4,32 @@ use sha2::{Digest, Sha256};
 
 mod acceptance;
 mod creation;
+mod landing;
+mod landing_page;
+mod link;
 mod lookup;
+mod pending;
 
 pub(super) use acceptance::{accept_group_invitation, revoke_group_invitation};
 pub(crate) use acceptance::{audit_join, redeem_group_invitation_by_id, Redemption};
-pub(crate) use creation::create_invitation_in_transaction;
 pub(super) use creation::{
-    create_group_invitation, get_group_invitation, group_invitation_landing,
-    list_active_group_invitations,
+    create_group_invitation, get_group_invitation, list_active_group_invitations,
 };
+pub(super) use landing::{claim_group_invitation_from_page, group_invitation_landing};
+pub(crate) use link::{group_invitation_link_in_transaction, LinkOutcome, LinkRequest};
+use link::{renew_group_invitation, NewGroupInvitation};
 use lookup::*;
+pub(super) use pending::pending_routes;
 
 const GROUP_INVITE_TOKEN_PREFIX: &str = "kordi_gi_";
-const GROUP_INVITE_LIFETIME_DAYS: i64 = 7;
+/// A link lives this long after it was last shown to an admin or used to join.
+const GROUP_INVITE_LIFETIME_DAYS: i64 = 30;
 const GROUP_INVITE_MAX_MEMBERS: usize = 50;
-const GROUP_INVITE_MIN_MEMBERS: usize = 2;
-/// A group started from a Common ground room may invite while it has only its
-/// creator.
-pub(crate) const ROOM_GROUP_MIN_MEMBERS: usize = 1;
+/// A group may invite while it has only its creator: the link is how the first
+/// other people join.
+const GROUP_INVITE_MIN_MEMBERS: usize = 1;
+/// A group started from a Common ground room follows the same rule.
+pub(crate) const ROOM_GROUP_MIN_MEMBERS: usize = GROUP_INVITE_MIN_MEMBERS;
 const GROUP_INVITE_MAX_TITLE_CHARS: usize = 120;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -86,13 +94,16 @@ fn hash_group_invite_token(token: &str) -> String {
 }
 
 fn group_invite_url(token: &str) -> String {
-    let public_base =
-        std::env::var("KORDI_PUBLIC_APP_URL").unwrap_or_else(|_| "https://kordi.ai".to_string());
+    let public_base = std::env::var("KORDI_PUBLIC_APP_URL")
+        .unwrap_or_else(|_| crate::distribution::public_origin());
     format!("{}/g/{token}", public_base.trim_end_matches('/'))
 }
 
 fn group_invite_deep_link(token: &str) -> String {
-    format!("kordi://group-invite/{token}")
+    format!(
+        "{}://group-invite/{token}",
+        crate::distribution::callback_scheme()
+    )
 }
 
 fn clean_group_title(value: &str) -> Option<String> {
@@ -121,5 +132,11 @@ fn group_invitation_has_capacity(snapshot: &GroupInvitationSnapshot) -> bool {
     snapshot.participants.len() < GROUP_INVITE_MAX_MEMBERS
 }
 
+#[cfg(test)]
+mod landing_tests;
+#[cfg(test)]
+mod landing_web_tests;
+#[cfg(test)]
+mod pending_tests;
 #[cfg(test)]
 mod tests;

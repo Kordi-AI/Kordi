@@ -155,10 +155,40 @@ async fn admitted_invocation(
     let visible = snapshot(pool, id, &session.account_id, false).await?;
     let invokes = invokes_agent(&input.text, &input.mentions, &visible.agent_id);
     if invokes {
-        let allowed:(bool,)=query_as("SELECT EXISTS(SELECT 1 FROM cloud_agent_subsessions s JOIN cloud_chat_conversation_members m ON m.conversation_id=s.parent_conversation_id AND m.account_id=s.owner_account_id AND m.membership_state='active' WHERE s.subsession_id=$1 AND (s.agent_id='cloud-agent:'||s.owner_account_id OR EXISTS(SELECT 1 FROM cloud_agent_definitions d WHERE d.agent_id=s.agent_id AND d.owner_account_id=s.owner_account_id AND d.status='active' AND (d.access_scope='participant_conversations' OR s.owner_account_id=$2))))")
+        let allowed:(bool,)=query_as(&format!("SELECT EXISTS(SELECT 1 FROM cloud_agent_subsessions s JOIN cloud_chat_conversation_members m ON m.conversation_id=s.parent_conversation_id AND m.account_id=s.owner_account_id AND m.membership_state='active' WHERE s.subsession_id=$1 AND {permitted} AND ((s.agent_id='cloud-agent:'||s.owner_account_id AND {default_open}) OR EXISTS(SELECT 1 FROM cloud_agent_definitions d WHERE d.agent_id=s.agent_id AND d.owner_account_id=s.owner_account_id AND d.status='active' AND (d.access_scope='participant_conversations' OR s.owner_account_id=$2))))", permitted = crate::contact_permissions::agent_allowed_sql("s.owner_account_id", "$2"), default_open = crate::agent_access::default_agent_usable_sql("s.owner_account_id", "$2")))
             .bind(id).bind(&session.account_id).fetch_one(pool).await.map_err(db_error)?;
         if !allowed.0 {
             return Err(error(StatusCode::FORBIDDEN, "subsession_agent_unavailable"));
+        }
+        // No run for a requester who declined AI, or for another person's
+        // agent whose owner has not allowed AI (`crate::ai_consent`).
+        let requester = session.account_id.as_str();
+        let owner = visible.owner_account_id.as_str();
+        if crate::ai_consent::any_declined(pool, &[requester])
+            .await
+            .map_err(db_error)?
+        {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                crate::ai_consent::AI_CONSENT_REQUIRED,
+            ));
+        }
+        let owner_ready = if owner == requester {
+            crate::ai_consent::is_declined(pool, owner)
+                .await
+                .map(|declined| !declined)
+        } else {
+            crate::ai_consent::is_allowed(pool, owner).await
+        };
+        if !owner_ready.map_err(db_error)? {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                if owner == requester {
+                    crate::ai_consent::AI_CONSENT_REQUIRED
+                } else {
+                    crate::ai_consent::AGENT_OWNER_AI_CONSENT_REQUIRED
+                },
+            ));
         }
     }
     Ok((visible, invokes))

@@ -9,7 +9,9 @@ pub async fn add_conversation_members(
     request: AddConversationMembersRequest,
 ) -> Result<ConversationSnapshot, StoreError> {
     let desired = normalized_members(account_id, &request.member_account_ids);
-    if desired.len() > MAX_GROUP_MEMBERS || (request.replace && desired.len() < 2) {
+    // `desired` always includes the caller, so a replacement may leave the
+    // group with only its admin: a group can have a single member.
+    if desired.len() > MAX_GROUP_MEMBERS {
         return Err(StoreError::InvalidInput(
             "group member additions are invalid",
         ));
@@ -58,6 +60,7 @@ pub async fn add_conversation_members(
     if kind != "group" || (role != "owner" && role != "admin") {
         return Err(StoreError::Forbidden);
     }
+    super::closed_state::require_open(&mut transaction, conversation_id).await?;
     let current = active_member_ids(&mut transaction, conversation_id).await?;
     let missing = desired
         .iter()
@@ -103,6 +106,7 @@ pub async fn add_conversation_members(
         if contacts.0 != missing.len() as i64 {
             return Err(StoreError::Forbidden);
         }
+        crate::safety::blocks::refuse_blocked_peers(&mut transaction, account_id, &missing).await?;
         for member in &missing {
             query(
                 "INSERT INTO cloud_chat_conversation_members
@@ -224,6 +228,7 @@ pub async fn accept_invited_conversation_member(
     if kind != "group" || (inviter_role != "owner" && inviter_role != "admin") {
         return Err(StoreError::Forbidden);
     }
+    super::closed_state::require_open(transaction, conversation_id).await?;
 
     let existing_state: Option<(String,)> = query_as(
         "SELECT membership_state FROM cloud_chat_conversation_members

@@ -13,6 +13,9 @@ import type {
   CloudSupportTicketResult,
 } from '@/features/cloud/supportClient';
 import { useCloudCallContext } from '@/features/cloud/useCloudCallContext';
+import { PersonalAgentHeaderTitle } from '@/features/personalAgent/PersonalAgentHeaderTitle';
+import { usePersonalAgentForConversation } from '@/features/personalAgent/personalAgentStore';
+import { useGroupOrganizationName } from '@/features/organizations/conversationOrganization';
 
 type MainHeaderRename = {
   enabled: boolean;
@@ -73,7 +76,8 @@ export function MainChatHeader({
     if (!calls) return;
     void calls.start(conversation, kind);
   };
-  const title = (
+  const personalAgent = usePersonalAgentForConversation(conversation);
+  const title = personalAgent ? <PersonalAgentHeaderTitle entry={personalAgent} /> : (
     <div className="app-chat-header-title app-page-header-title-row app-chat-pane-title-row flex min-w-0 items-center text-white">
       {rename.enabled ? (
         rename.editing ? (
@@ -93,7 +97,7 @@ export function MainChatHeader({
             onBlur={rename.commit}
             autoFocus
             data-kordi-window-drag="false"
-            className="min-w-0 w-full rounded-lg bg-transparent px-1 py-0.5 text-left text-[17px] font-semibold text-white outline-none ring-1 ring-white/10 placeholder:text-slate-500 focus:ring-white/20"
+            className="min-w-0 w-full rounded-lg bg-transparent px-1 py-0.5 text-left text-[17px] font-semibold text-white outline-none border border-white/10 placeholder:text-slate-500"
             placeholder="Session name"
           />
         ) : (
@@ -192,12 +196,22 @@ export function MainChatHeader({
       <CompanionToolbar {...companion} />
     </div>
   );
-  const hasMetadata = Boolean(metadata.subtitle || metadata.forkSourceSessionId);
+  const organizationName = useGroupOrganizationName(conversation.canonicalSessionId || conversation.id);
+  // A personal session's header includes its own inline status.
+  const hasMetadata = !personalAgent && Boolean(organizationName || metadata.subtitle || metadata.forkSourceSessionId);
   const metadataRow = hasMetadata ? (
     <div
       className="app-chat-pane-metadata-row flex min-w-0 items-center gap-1 text-[11px] leading-5 text-slate-400"
       data-chat-session-metadata="true"
     >
+      {organizationName ? (
+        <span data-chat-session-organization="true" className="max-w-[12rem] shrink-0 truncate" title={organizationName}>
+          {organizationName}
+        </span>
+      ) : null}
+      {organizationName && (metadata.subtitle || metadata.forkSourceSessionId) ? (
+        <span className="shrink-0 opacity-50" aria-hidden="true">·</span>
+      ) : null}
       {metadata.subtitle ? (
         <span
           data-chat-session-subtitle="true"

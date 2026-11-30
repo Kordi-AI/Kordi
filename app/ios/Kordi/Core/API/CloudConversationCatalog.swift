@@ -12,6 +12,8 @@ enum CloudConversationCatalog {
         sessionForksById: [String: CloudSessionForkSummary] = [:],
         hiddenSessionIds: Set<String> = [],
         deletedSessionIds: Set<String> = [],
+        personalAgents: [CloudPersonalAgent]? = nil,
+        ownedAgentsLoaded: Bool = true,
         now: Date = Date()
     ) -> [ConversationSummary] {
         let invisibleSessionIds = hiddenSessionIds.union(deletedSessionIds)
@@ -87,9 +89,15 @@ enum CloudConversationCatalog {
             canonicalConversations: visibleCanonicalConversations,
             sessionForksById: sessionForksById
         ).filter { !existingAgentSessionIds.contains($0.sessionId) }
-        let discoveredAgentIds = Set(agentSessions.compactMap(\.agentId))
+        agentSessions = PersonalAgentSessionCatalog.tagged(
+            agentSessions, canonicalBySessionId: canonicalConversationsBySessionId, ownAccountId: account.accountId,
+            activeOwnedAgentIds: ownedAgentsLoaded ? PersonalAgentSessionCatalog.activeAgentIds(ownedAgents) : nil,
+            personalAgents: personalAgents
+        )
+        let discoveredAgentIds = Set(agentSessions.filter { $0.personalAgentId == nil }.compactMap(\.agentId))
         let hasDefaultAgentSession = agentSessions.contains {
-            $0.agentId == CanonicalAvatarSystem.agentID(account.defaultAgent?.agentId, ownerAccountID: account.accountId)
+            $0.personalAgentId == nil
+                && $0.agentId == CanonicalAvatarSystem.agentID(account.defaultAgent?.agentId, ownerAccountID: account.accountId)
                 && $0.peerAccountId == account.accountId
         }
 
@@ -108,55 +116,51 @@ enum CloudConversationCatalog {
             .filter { !discoveredAgentIds.contains($0.agentId) && !isKordiSupport(agent: $0) }
             .map { defaultConversation(for: $0, account: account) }
 
-        let people = contacts.map { contact in
+        // A kept direct conversation replaces its contact's chat, including one
+        // from a contact entry whose removal has not arrived yet.
+        let keptDirectByPeer = KordiDeletedAccount.keptDirectConversations(
+            in: visibleCanonicalConversations,
+            viewerAccountId: account.accountId
+        )
+        let contactPeople = contacts.filter { keptDirectByPeer[$0.accountId] == nil }.map { contact in
             let isSupport = KordiSupportIdentity.matches(name: contact.displayName, seed: contact.accountId)
             let sessionId = isSupport
                 ? supportCanonicalConversation.flatMap { $0.legacySessionId?.nonEmpty ?? $0.id.nonEmpty }
                     ?? KordiSupportIdentity.sessionId(for: account.accountId)
                 : directPersonSessionId(account.accountId, contact.accountId)
-            let candidates = isSupport
-                ? allMessages
-                : visibleMessagesByPeer[contact.accountId, default: []]
-            let matching = candidates.filter { message in
-                guard !CloudMessageCodec.isAgentControl(message.body),
-                      !groupWireMessageIds.contains(message.messageId) else { return false }
-                guard let sourceSessionId = message.sessionId?.nonEmpty else { return true }
-                return sourceSessionId == sessionId
-            }
-            let latest = matching.max { parseCloudDate($0.createdAt) < parseCloudDate($1.createdAt) }
-            let canonical = canonicalConversationsBySessionId[sessionId]
-            let unreadMessages = matching.filter {
-                messageIsUnread(
-                    $0,
-                    conversation: canonical,
-                    accountId: account.accountId,
-                    allowSelfAuthoredAgent: false
-                )
-            }
-            return ConversationSummary(
-                id: "person:\(contact.accountId)",
-                kind: .person,
+            return personConversation(
+                account: account,
                 peerAccountId: contact.accountId,
-                agentId: nil,
-                ownerDisplayName: contact.preferredName,
                 displayName: contact.preferredName,
-                lastMessage: latest.map { CloudMessageCodec.previewText($0) } ?? "Start a conversation",
-                lastAttachment: previewAttachment(latest),
-                lastActivityAt: latest.map { parseCloudDate($0.createdAt) } ?? parseCloudDate(contact.createdAt),
-                unreadCount: Set(unreadMessages.map(\.messageId)).count,
                 avatarSource: contact.avatarUrl.nonEmpty,
-                agentActivity: nil,
                 sessionId: sessionId,
-                unreadMentionCount: unreadMentionMessageIDs(
-                    unreadMessages,
-                    accountId: account.accountId
-                ).count,
-                lastReadSequence: lastReadSequence(
-                    in: canonical,
-                    accountId: account.accountId
-                )
-            )
+                candidates: isSupport ? allMessages : visibleMessagesByPeer[contact.accountId, default: []],
+                groupWireMessageIds: groupWireMessageIds,
+                canonical: canonicalConversationsBySessionId[sessionId],
+                emptyPreview: "Start a conversation",
+                emptyActivityAt: parseCloudDate(contact.createdAt)
+            ).summary
         }
+        // Named and drawn as the Deleted account; a conversation nobody wrote in is not listed.
+        let keptPeople = keptDirectByPeer.sorted { $0.key < $1.key }.compactMap { peer, conversation -> ConversationSummary? in
+            let built = personConversation(
+                account: account,
+                peerAccountId: peer,
+                displayName: KordiDeletedAccount.displayName,
+                avatarSource: nil,
+                sessionId: conversation.legacySessionId?.nonEmpty ?? directPersonSessionId(account.accountId, peer),
+                candidates: visibleMessagesByPeer[peer, default: []],
+                groupWireMessageIds: groupWireMessageIds,
+                canonical: conversation,
+                emptyPreview: "",
+                emptyActivityAt: parseCloudDate(conversation.updatedAt)
+            )
+            guard built.messageCount > 0 || conversation.latestMessageSequence > 0 else { return nil }
+            var summary = built.summary
+            summary.peerAccountDeleted = true
+            return summary
+        }
+        let people = contactPeople + keptPeople
 
         var uniqueById: [String: ConversationSummary] = [:]
         for conversation in groups + agents + people {
@@ -171,6 +175,60 @@ enum CloudConversationCatalog {
                 $0.lastActivityAt == $1.lastActivityAt && $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
             )
         }
+    }
+
+    /// A person chat from the messages of its direct session, with how many it holds.
+    private static func personConversation(
+        account: CloudAccount,
+        peerAccountId: String,
+        displayName: String,
+        avatarSource: String?,
+        sessionId: String,
+        candidates: [CloudMessageDTO],
+        groupWireMessageIds: Set<String>,
+        canonical: CloudChatConversation?,
+        emptyPreview: String,
+        emptyActivityAt: Date
+    ) -> (summary: ConversationSummary, messageCount: Int) {
+        let matching = candidates.filter { message in
+            guard !CloudMessageCodec.isAgentControl(message.body),
+                  !groupWireMessageIds.contains(message.messageId) else { return false }
+            guard let sourceSessionId = message.sessionId?.nonEmpty else { return true }
+            return sourceSessionId == sessionId
+        }
+        let latest = matching.max { parseCloudDate($0.createdAt) < parseCloudDate($1.createdAt) }
+        let unreadMessages = matching.filter {
+            messageIsUnread(
+                $0,
+                conversation: canonical,
+                accountId: account.accountId,
+                allowSelfAuthoredAgent: false
+            )
+        }
+        let summary = ConversationSummary(
+            id: "person:\(peerAccountId)",
+            kind: .person,
+            peerAccountId: peerAccountId,
+            agentId: nil,
+            ownerDisplayName: displayName,
+            displayName: displayName,
+            lastMessage: latest.map { CloudMessageCodec.previewText($0) } ?? emptyPreview,
+            lastAttachment: previewAttachment(latest),
+            lastActivityAt: latest.map { parseCloudDate($0.createdAt) } ?? emptyActivityAt,
+            unreadCount: Set(unreadMessages.map(\.messageId)).count,
+            avatarSource: avatarSource,
+            agentActivity: nil,
+            sessionId: sessionId,
+            unreadMentionCount: unreadMentionMessageIDs(
+                unreadMessages,
+                accountId: account.accountId
+            ).count,
+            lastReadSequence: lastReadSequence(
+                in: canonical,
+                accountId: account.accountId
+            )
+        )
+        return (summary, matching.count)
     }
 
     private static func groupConversations(
@@ -224,9 +282,13 @@ enum CloudConversationCatalog {
             }
             let canonical = canonicalConversationsBySessionId[groupId]
             let participants = enrichedParticipants(
-                mergedParticipants(
-                    legacy: latestParticipants(in: sorted.map(\.1)),
-                    canonical: canonicalParticipantsBySessionId[groupId] ?? []
+                currentMembers(
+                    mergedParticipants(
+                        legacy: latestParticipants(in: sorted.map(\.1)),
+                        canonical: canonicalParticipantsBySessionId[groupId] ?? []
+                    ),
+                    conversation: canonical,
+                    viewerAccountId: account.accountId
                 ),
                 account: account,
                 contactsById: contactsById
@@ -258,10 +320,7 @@ enum CloudConversationCatalog {
             if let latestCanonicalMessage {
                 visibleRows.append((
                     parseCloudDate(latestCanonicalMessage.createdAt),
-                    CloudMessageCodec.previewText(latestCanonicalMessage).nonEmpty
-                        ?? latestCanonicalMessage.planCard.map {
-                            $0.cardView == .vote ? "Vote: \($0.title)" : "Plan: \($0.title)"
-                        },
+                    CloudMessageCodec.previewText(latestCanonicalMessage).nonEmpty,
                     previewAttachment(latestCanonicalMessage)
                 ))
             }
@@ -296,6 +355,14 @@ enum CloudConversationCatalog {
                 ?? sorted.reversed().compactMap { normalizedGroupSpaceId($0.1.groupSpaceId) }.first
                 ?? normalizedGroupSpaceId(groupId)
                 ?? groupId
+            let root = canonicalConversations.first {
+                $0.kind == "group" && normalizedGroupSpaceId($0.legacySessionId ?? $0.id) == groupSpaceId
+            }
+            let creator = root?.createdByAccountId.nonEmpty
+                ?? canonical?.createdByAccountId.nonEmpty
+                ?? sorted.first {
+                    $0.1.kind == "group-invite" && normalizedGroupSpaceId($0.1.groupId) == groupSpaceId
+                }?.1.createdByAccountId.nonEmpty
             let groupTitle = groupTitlesBySpaceId[groupSpaceId]
                 ?? localGroupTitle
             let title = canonical?.sharedTitle.nonEmpty
@@ -374,6 +441,7 @@ enum CloudConversationCatalog {
                 isGroundingGroup: GroupOriginCatalog.isGrounding(groupSpaceId: groupSpaceId, canonical: canonicalConversations), agentActivity: nil,
                 sessionId: groupId,
                 groupSpaceId: groupSpaceId,
+                groupCreatorAccountId: creator,
                 groupParticipants: participants,
                 messageCount: Set(
                     groupMessages.map(\.id)
@@ -381,10 +449,8 @@ enum CloudConversationCatalog {
                         + callMessages.map(\.messageId)
                 ).count,
                 unreadMentionCount: unreadMentionMessageIds.count,
-                lastReadSequence: lastReadSequence(
-                    in: canonical,
-                    accountId: account.accountId
-                )
+                lastReadSequence: lastReadSequence(in: canonical, accountId: account.accountId),
+                organizationName: GroupOrganizationCatalog.name(groupSpaceId: groupSpaceId, canonical: canonicalConversations)
             )
         }
     }
@@ -542,7 +608,8 @@ enum CloudConversationCatalog {
             let titleDefinition = canonical.flatMap {
                 agentDefinition(matchingTitlesIn: $0, agentsById: agentsById)
             }
-            let targetId = requests.compactMap { $0.1.targetCloudAgentId?.nonEmpty }.last
+            let targetId = canonical?.personalAgentId
+                ?? requests.compactMap { $0.1.targetCloudAgentId?.nonEmpty }.last
                 ?? knownAgentId(from: sessionId, agentsById: agentsById)
                 ?? titleDefinition?.agentId
             let definition = targetId.flatMap { agentsById[$0] } ?? titleDefinition
@@ -677,7 +744,8 @@ enum CloudConversationCatalog {
                 matchingTitlesIn: conversation,
                 agentsById: agentsById
             )
-            let targetId = requests.compactMap { $0.targetCloudAgentId?.nonEmpty }.last
+            let targetId = conversation.personalAgentId
+                ?? requests.compactMap { $0.targetCloudAgentId?.nonEmpty }.last
                 ?? knownAgentId(from: sessionId, agentsById: agentsById)
                 ?? titleDefinition?.agentId
             let definition = targetId.flatMap { agentsById[$0] } ?? titleDefinition
@@ -724,7 +792,7 @@ enum CloudConversationCatalog {
                 ownerDisplayName: ownerName,
                 displayName: title,
                 lastMessage: latest.map { CloudMessageCodec.previewText($0) }
-                    ?? definition?.description?.nonEmpty
+                    ?? (conversation.personalAgentId == nil ? definition?.description?.nonEmpty : nil)
                     ?? "No messages yet",
                 lastAttachment: previewAttachment(latest),
                 lastActivityAt: max(
@@ -893,6 +961,25 @@ enum CloudConversationCatalog {
                 joinedAt: participant.joinedAt
             )
         }
+    }
+
+    /// The conversation's newest member list decides who is a member. Every
+    /// message carries the participant list of its moment, so older envelopes
+    /// cached on this iPhone, or messages a deletion rewrote just before
+    /// another member's deletion, can still name someone who left or whose
+    /// account was deleted; they only fill in names and pictures. While the
+    /// list names the viewer as active, only its active members count. The
+    /// stand-in speaks for deleted senders but is never a member.
+    static func currentMembers(
+        _ participants: [CloudGroupParticipant],
+        conversation: CloudChatConversation?,
+        viewerAccountId: String
+    ) -> [CloudGroupParticipant] {
+        let people = participants.filter { !KordiDeletedAccount.isStandIn($0.accountId) }
+        guard let conversation else { return people }
+        let active = Set(conversation.members.filter { $0.membershipState == "active" }.map(\.accountId))
+        guard active.contains(viewerAccountId) else { return people }
+        return people.filter { active.contains($0.accountId) }
     }
 
     private static func mergedParticipants(

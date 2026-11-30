@@ -167,15 +167,17 @@ test('wallet: the card page shows the header, references and sources', () => {
   };
   store.set({ profiles: [{ ...work, focus: 'Agent memory research' }], profileId: 'cgp_work', owner: owner({ card: withRefs }) });
   const html = renderToStaticMarkup(createElement(CardScreen, { state: store.getSnapshot(), store }));
-  assert.match(html, /Rebuild from memory/);
+  assert.match(html, /<\/svg>Rebuild<\/button>/);
+  assert.doesNotMatch(html, /Rebuild from memory/);
+  // An owner view without `autoRebuild` (an older server) shows no switch.
+  assert.doesNotMatch(html, /Rebuild automatically/);
   assert.match(html, />Rename</);
-  assert.match(html, />Delete</);
+  assert.match(html, />Delete profile</);
   assert.match(html, /class="cg-cardpage-focus">Agent memory research</);
   assert.match(html, /class="cg-cardpage-meta">1 line · built/);
   assert.match(html, /aria-label="Background and icon"/);
   assert.match(html, /Memory draft/);
-  assert.match(html, /<q class="cg-ref-quote">Started the draft\.<\/q>/);
-  assert.match(html, /Memory draft<\/span><span aria-hidden="true">·<\/span><span>Gmail · 12 Oct<\/span>/);
+  assert.match(html, /class="cg-ref-chip" title="Memory draft" aria-expanded="false">/);
   assert.match(html, /First seen 3 Oct · Last seen 12 Oct/);
   assert.match(html, /aria-label="Hide Agent memory"/);
   assert.match(html, /Share my card/);
@@ -347,7 +349,7 @@ test('wallet: joining with the suggested card sends its profile and keeps the se
   assert.equal(await store.joinRoom('4821', { profileId: 'cgp_kaust', kind: 'custom' }), true);
   assert.deepEqual(calls[0].body, { profileId: 'cgp_kaust', kind: 'custom' });
   assert.equal(store.getSnapshot().profileId, 'cgp_work');
-  assert.deepEqual(store.top(), { name: 'lobby', code: '4821' });
+  assert.deepEqual(store.top(), { name: 'results', code: '4821' });
 });
 
 test('wallet: Create needs any built card, not only the selected one', () => {
@@ -368,13 +370,13 @@ test('wallet: renaming sends an emptied name so the kind default comes back, and
   assert.equal(renameError('custom', 'Lab'), null);
 });
 
-test('wallet: the card page waits for a newly selected card instead of showing old topics', () => {
+test('wallet: the card page stays empty for a newly selected card instead of showing old topics', () => {
   const store = new CommonGroundStore(mockServer({}).client, { profiles: true });
   const workOwner = owner({ profile: { profileId: 'cgp_work', kind: 'work', name: 'Work', focus: null } });
   store.set({ profiles: [work, health], profileId: 'cgp_health', owner: workOwner, stack: [{ name: 'home' }, { name: 'card' }] });
   assert.equal(ownerIsCurrent(store.getSnapshot()), false);
   const waiting = renderToStaticMarkup(createElement(CardScreen, { state: store.getSnapshot(), store }));
-  assert.match(waiting, /Opening card/);
+  assert.equal(waiting, '', 'no Opening card screen while the card loads');
   assert.doesNotMatch(waiting, /Agent memory/);
   store.set({ profileId: 'cgp_work' });
   assert.equal(ownerIsCurrent(store.getSnapshot()), true);

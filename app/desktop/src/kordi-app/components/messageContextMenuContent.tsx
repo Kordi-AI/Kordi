@@ -1,58 +1,23 @@
-import { useState, type CSSProperties, type ReactNode } from 'react';
-import { CheckCheck, CheckCircle2, Copy, Eye, Forward, MessagesSquare, Pencil, Pin, TextQuote, Trash2 } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { CheckCircle2, Copy, Eye, Flag, Forward, MessagesSquare, Pencil, Pin, TextQuote, Trash2 } from 'lucide-react';
 
 import {
   attachmentMediaGalleryIndex,
   attachmentPreviewUrl,
 } from '@/features/chat/attachmentMediaGallery';
 import { openAttachmentMediaWindow } from '@/features/chat/attachmentMediaWindow';
+import { messageSeenByTarget, SEEN_BY_PREVIEW_LIMIT } from '@/features/chat/messageSeenBy';
+import { useMessageReaders, useMessageSeenBySource } from '@/features/chat/messageSeenByContext';
+import { reportTargetForMessage } from '@/features/safety/reportTarget';
+import { useSafetyActions } from '@/features/safety/safetyActions';
 import { cn } from '@/lib/utils';
 import type { Message, MessageAttachment, MessageReplyDestination } from '../types';
 import { AddAttachmentToMediaLibraryAction } from './addAttachmentToMediaLibraryAction';
-import { IdentityAvatar } from './IdentityAvatar';
 import { MessageReactionSurface } from './messageReactions';
+import { MessageSeenByReaders, MessageSeenByRow } from './messageSeenByRow';
 import { AttachmentActions } from './transcriptAttachmentActions';
 import { messageStickerAttachment } from './messageStickerPresentation';
 import { transcriptMessageIsOwnHuman } from './transcriptMessageHumanRole';
-
-const textStyle = {
-  fontSize: '10px',
-  fontWeight: 400,
-  lineHeight: 1.45,
-} satisfies CSSProperties;
-
-function SeenRow({ summary }: { summary?: Message['readReceiptSummary'] | null }) {
-  const count = Math.max(0, Math.floor(summary?.count ?? 0));
-  if (count <= 0) return null;
-  const participants = (summary?.participants ?? []).slice(0, 4);
-  const names = participants.map((participant) => participant.name).filter(Boolean);
-  const title = names.length > 0 ? `Seen by ${names.join(', ')}` : `${count} seen`;
-  return (
-    <div
-      className="app-transient-divider app-transient-muted flex items-center gap-2 border-t px-3 py-1.5 text-[10px] font-normal leading-[1.45]"
-      data-message-context-menu-seen-row="true"
-      title={title}
-      style={textStyle}
-    >
-      <CheckCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{count} Seen</span>
-      {participants.length > 0 ? (
-        <span className="ml-auto inline-flex -space-x-1" aria-hidden="true">
-          {participants.map((participant) => (
-            <IdentityAvatar
-              key={participant.id}
-              kind="human"
-              seed={participant.avatarSeed ?? participant.id}
-              name={participant.name}
-              imageUrl={participant.profileImageUrl}
-              className="h-4.5 w-4.5"
-            />
-          ))}
-        </span>
-      ) : null}
-    </div>
-  );
-}
 
 function Action({ icon, label, action, onClick, destructive = false }: { icon: ReactNode; label: string; action: string; onClick?: () => void; destructive?: boolean }) {
   return (
@@ -60,15 +25,11 @@ function Action({ icon, label, action, onClick, destructive = false }: { icon: R
       type="button"
       role="menuitem"
       data-message-context-menu-action={action}
-      className={cn(
-        'app-transient-flat-action app-transient-action-row app-message-context-menu-action flex w-full items-center gap-2.5 rounded-[10px] px-3 py-1.5 text-left font-normal transition',
-        destructive && 'app-transient-flat-action-danger',
-      )}
-      style={textStyle}
+      className={cn('app-dense-menu-row app-message-context-menu-action', destructive && 'app-dense-menu-danger')}
       onClick={onClick}
     >
-      <span className="grid h-4 w-4 shrink-0 place-items-center" aria-hidden="true">{icon}</span>
-      <span className="app-transient-action-label">{label}</span>
+      <span className="app-dense-menu-icon" aria-hidden="true">{icon}</span>
+      <span>{label}</span>
     </button>
   );
 }
@@ -96,6 +57,7 @@ function isActionEligible(msg: Message) {
 function messageCanEdit(msg: Message) {
   const status = new Set((msg.statusChips ?? []).map((value) => value.trim().toLowerCase()));
   return isActionEligible(msg)
+    && !(msg.messageAction?.kind === 'forward' && msg.messageAction.forwardedContent)
     && transcriptMessageIsOwnHuman(msg)
     && msg.senderType === 'human'
     && Boolean(msg.text.trim())
@@ -135,11 +97,19 @@ export function MessageContextMenuContent({
   mediaGallery?: readonly MessageAttachment[];
 } & MessageContextMenuActionHandlers) {
   const [showsAllReactions, setShowsAllReactions] = useState(false);
+  // 'actions' after returning from the readers list, so the Seen row takes focus back.
+  const [view, setView] = useState<'initial' | 'readers' | 'actions'>('initial');
+  const seenBySource = useMessageSeenBySource();
+  const seenByTarget = messageSeenByTarget(msg, seenBySource);
+  const seenByPreview = useMessageReaders(seenBySource, seenByTarget, SEEN_BY_PREVIEW_LIMIT);
+  const showsReaders = view === 'readers' && Boolean(seenBySource && seenByTarget);
   const copyableText = msg.text.trim() || msg.turn?.assistantText?.trim() || msg.detail?.trim() || '';
   const stickerAttachment = messageStickerAttachment(msg);
   const actionEligible = isActionEligible(msg);
   const canEdit = Boolean(onEditMessage && messageCanEdit(msg));
   const canDelete = Boolean(onDeleteMessage && messageCanDelete(msg));
+  const safety = useSafetyActions();
+  const reportTarget = safety.available && actionEligible ? reportTargetForMessage(msg) : null;
   const canReact = actionEligible
     && Boolean(msg.reactionConversationId && msg.reactionTargetMessageId && onReactMessage);
   const closeAfter = (action?: (message: Message) => void) => {
@@ -193,18 +163,28 @@ export function MessageContextMenuContent({
           onToggleExpanded={() => setShowsAllReactions((current) => !current)}
         />
       ) : null}
-      {!showsAllReactions ? <div className="app-transient-surface overflow-hidden rounded-[14px] w-[13.5rem] border p-1">
+      {!showsAllReactions && showsReaders && seenBySource && seenByTarget ? (
+        <div className="app-transient-surface app-dense-menu app-message-context-menu-list overflow-hidden">
+          <MessageSeenByReaders
+            source={seenBySource}
+            target={seenByTarget}
+            placeholder={seenByPreview?.status === 'ready' ? seenByPreview.page.readers : []}
+            onBack={() => setView('actions')}
+          />
+        </div>
+      ) : null}
+      {!showsAllReactions && !showsReaders ? <div className="app-transient-surface app-dense-menu app-message-context-menu-list overflow-hidden">
         {mediaAttachment ? (
           <>
             <Action action="review-attachment" icon={<Eye className="h-4 w-4" />} label="Review" onClick={reviewMediaAttachment} />
             <AttachmentActions attachment={mediaAttachment} variant="menu" />
             <AddAttachmentToMediaLibraryAction attachment={mediaAttachment} onAdded={() => onClose?.()} />
-            <div className="app-transient-divider mx-3 my-1 border-t" role="separator" />
+            <div className="app-dense-menu-divider" role="separator" />
           </>
         ) : null}
         {actionEligible && onReplyMessage ? <Action action="quote" icon={<TextQuote className="h-4 w-4" />} label="Quote" onClick={() => closeAfterReply('conversation')} /> : null}
         {actionEligible && onOpenMessageThread ? <Action action="open-discussion" icon={<MessagesSquare className="h-4 w-4" />} label="Open discussion" onClick={() => closeAfterReply('thread')} /> : null}
-        {actionEligible && (onReplyMessage || onOpenMessageThread) ? <div className="app-transient-divider mx-3 my-1 border-t" role="separator" /> : null}
+        {actionEligible && (onReplyMessage || onOpenMessageThread) ? <div className="app-dense-menu-divider" role="separator" /> : null}
         {canEdit ? <Action action="edit" icon={<Pencil className="h-4 w-4" />} label="Edit" onClick={() => closeAfter(onEditMessage)} /> : null}
         {copyableText ? <Action action="copy-text" icon={<Copy className="h-4 w-4" />} label="Copy" onClick={() => void copyText()} /> : null}
         {actionEligible ? <Action action="forward" icon={<Forward className="h-4 w-4" />} label="Forward" onClick={() => closeAfter(onForwardMessage)} /> : null}
@@ -214,10 +194,18 @@ export function MessageContextMenuContent({
             ? <Action action="unpin" icon={<Pin className="h-4 w-4" />} label="Unpin" onClick={() => closeAfter(onRequestUnpinMessage)} />
             : <Action action="pin" icon={<Pin className="h-4 w-4" />} label="Pin" onClick={() => closeAfter(onRequestPinMessage)} />
         ) : null}
-        {actionEligible ? <div className="app-transient-divider mx-3 my-1 border-t" role="separator" /> : null}
+        {actionEligible ? <div className="app-dense-menu-divider" role="separator" /> : null}
         {actionEligible ? <Action action="select" icon={<CheckCircle2 className="h-4 w-4" />} label="Select" onClick={() => closeAfter(onSelectMessage)} /> : null}
+        {reportTarget ? <Action action="report" icon={<Flag className="h-4 w-4" />} label="Report" onClick={() => { onClose?.(); safety.openReport(reportTarget); }} /> : null}
         {canDelete ? <Action action="delete" icon={<Trash2 className="h-4 w-4" />} label="Delete" destructive onClick={() => closeAfter(onDeleteMessage)} /> : null}
-        <SeenRow summary={msg.readReceiptSummary} />
+        {seenBySource && seenByTarget ? (
+          <MessageSeenByRow
+            source={seenBySource}
+            request={seenByPreview}
+            autoFocus={view === 'actions'}
+            onOpen={() => setView('readers')}
+          />
+        ) : null}
       </div> : null}
     </div>
   );

@@ -1,4 +1,4 @@
-import { withoutProviderResponse } from './providerFailureText';
+import { agentExchangeTurnIsWaiting } from './agentExchangeOutcome';
 import { mergeCanonicalMessageRow } from '@/features/canonical/canonicalStateReducers';
 import { liveTurnSnapshotKey } from '@/features/chat/liveTurnSnapshotKey';
 import { mergeDesktopTurnSnapshot } from '@/features/chat/desktopLiveTurns';
@@ -23,17 +23,18 @@ import {
 import { publishModelSubsessions } from './agentSubsessionSync';
 import { cloudGroupBackgroundFollowUpRoute } from './cloudGroupBackgroundFollowUp';
 import { cloudAgentPublicBackgroundToolsFromTurn } from './cloudAgentBackgroundSessions';
-import {
-  cloudAgentProviderFailureNotice,
-  promptTextForCloudAgentMention,
-} from './cloudAgentMessages';
+import { promptTextForCloudAgentMention } from './cloudAgentMessages';
+import { cloudAgentSharedFailure } from './cloudAgentFailureNotices';
+import { cloudAgentLocalFailureMessage } from './cloudAgentLocalExecution';
 import {
   cloudGroupAgentRequestRuntimeSessionId,
 } from './cloudAgentRuntime';
 import { cloudAgentTurnReplyText } from './cloudAgentReplyText';
-import { cloudAgentRuntimeRouteForTargetCloudAgent } from './cloudAgentTargetRuntimeRoute';
-import { acquireDesktopExecutionLease } from './cloudDesktopExecutionLease';
+import { cloudAgentRuntimeRouteForTargetCloudAgent, ownerRequestRoute } from './cloudAgentTargetRuntimeRoute';
+import { agentRestrictedAccountIds } from './agentRestrictions';
+import { acquireDesktopExecutionLease, isTransientCloudFailure } from './cloudDesktopExecutionLease';
 import { handBackDesktopRun } from './cloudDesktopRunHandback';
+import { handBackHostedCredentialTurn } from './cloudHostedCredentialHandBack';
 import type { ApplyCloudGroupAgentControlInput } from './cloudGroupAgentControl.types';
 import { handleCloudGroupAgentFailure } from './cloudGroupAgentFailure';
 import {
@@ -43,11 +44,10 @@ import {
 import { ensureCloudGroupAgentIdentity } from './cloudGroupAgentPersistence';
 import { cloudGroupAgentReplyThreadAction } from './cloudGroupAgentPolicy';
 import {
-  publishCloudGroupAgentEnvelope,
+  publishCloudGroupAgentProcessingBestEffort,
   publishCloudGroupAgentTerminalAfterGuards,
 } from './cloudGroupAgentPublication';
 import { clearCloudGroupAgentPendingState,persistCloudGroupAgentCancellation,throwIfCloudAgentTurnAborted,waitForCloudGroupAgentTurn } from "./cloudGroupAgentRunState";
-import { cloudGroupAgentHandoffForResponse } from './cloudGroupMentions';
 import {
   cloudGroupAgentConversationId,
   cloudGroupAgentResponseTargetAccountIds,
@@ -97,6 +97,10 @@ export async function respondToCloudGroupAgentMention(
     : cloudGroupAgentReplyThreadAction(groupRows, envelope.groupId, message.id, account.accountId);
   const session = await loadSession();
   if (!session?.token) throw new Error('Not signed in.');
+  // Someone the owner stopped from using their agents gets no answer here,
+  // as on the cloud route, and their messages stay out of the context.
+  const restricted = await agentRestrictedAccountIds({ token: () => Promise.resolve(session.token) });
+  if (restricted.has(message.senderAccountId)) { void runtime.syncDiff(); return; }
   throwIfCloudAgentTurnAborted(signal);
   const targetAccountIds = cloudGroupAgentResponseTargetAccountIds({
     localAccountId: account.accountId,
@@ -140,15 +144,27 @@ export async function respondToCloudGroupAgentMention(
         routesByRuntimeSessionId: runtime.routesBySessionId,
         runtimeSessionId,
         fallbackRoute: runtime.defaultRoute,
-        requestRoute: message.agentRuntimeRoute,
+        requestRoute: ownerRequestRoute(message.agentRuntimeRoute, message.senderAccountId, account.accountId),
       });
-  const lease = await acquireDesktopExecutionLease(runtime.client, session.token, {
-    requestMessageId: cloudMessage.messageId, sessionId: envelope.groupId,
-    ownerAccountId: account.accountId, requesterAccountId: message.senderAccountId,
-    prompt: promptTextForCloudAgentMention(message.text, requestVoice),
-    idempotencyKey: `shared:${message.id}:${account.accountId}`,
-    runtimeRoute: requestedRoute ? { defaultModel: requestedRoute.model, defaultAuthProvider: requestedRoute.authProvider, defaultAuthChoice: requestedRoute.authChoice, thinking: requestedRoute.thinking } : undefined,
-  });
+  let claimedLease: Awaited<ReturnType<typeof acquireDesktopExecutionLease>>;
+  try {
+    claimedLease = await acquireDesktopExecutionLease(runtime.client, session.token, {
+      requestMessageId: cloudMessage.messageId, sessionId: envelope.groupId,
+      ownerAccountId: account.accountId, requesterAccountId: message.senderAccountId,
+      prompt: promptTextForCloudAgentMention(message.text, requestVoice),
+      idempotencyKey: `shared:${message.id}:${account.accountId}`,
+      runtimeRoute: requestedRoute ? { defaultModel: requestedRoute.model, defaultAuthProvider: requestedRoute.authProvider, defaultAuthChoice: requestedRoute.authChoice, thinking: requestedRoute.thinking } : undefined,
+    });
+  } catch (error) {
+    // The claim was retried through the Mac-first hold. A server still too
+    // slow is no failure of the agent: the cloud answers a request this Mac
+    // did not claim, and takes over a claim it never renews.
+    if (!isTransientCloudFailure(error)) throw error;
+    runtime.reportFailure('local-response', error);
+    void runtime.syncDiff();
+    return;
+  }
+  const lease = claimedLease;
   if (!lease) { void runtime.syncDiff(); return; }
   let localTurnStarted = false;
   try {
@@ -167,6 +183,7 @@ export async function respondToCloudGroupAgentMention(
       requestCreatedAtMs: message.createdAtMs,
       respondingAccountId: account.accountId,
       respondingAgentId: presentation.agentId,
+      excludedSenderAccountIds: restricted,
     }),
   ];
   let rememberedTurn: DesktopChatTurnSnapshot | undefined;
@@ -275,8 +292,8 @@ export async function respondToCloudGroupAgentMention(
       void runtime.syncDiff();
       return;
     }
-    await publishCloudGroupAgentEnvelope({
-    publisher: lease.publisher,
+    await publishCloudGroupAgentProcessingBestEffort({
+      publisher: lease.publisher,
       runtime,
       token: session.token,
       targetAccountIds,
@@ -305,7 +322,7 @@ export async function respondToCloudGroupAgentMention(
       sessionId: envelope.groupId,
       createdAtMs: processingCreatedAtMs,
       signal,
-    });
+    }, (error) => runtime.reportFailure('local-response', error));
     throwIfCloudAgentTurnAborted(signal);
     rememberLocalTurn(startedTurn);
 
@@ -316,7 +333,11 @@ export async function respondToCloudGroupAgentMention(
     );
   } catch (error) {
     cancelStartedTurn();
-    await handleCloudGroupAgentFailure(error, { ...input, context: replyContext, signal });
+    // Handled here once: a failure while reporting must not reach the
+    // coordinator, which would report the same mention again.
+    await handleCloudGroupAgentFailure(error, {
+      ...input, context: replyContext, signal, publisher: lease.publisher,
+    }).catch((failureError) => runtime.reportFailure('local-response', failureError));
     return;
   } finally {
     signal.removeEventListener('abort', cancelStartedTurn);
@@ -326,6 +347,7 @@ export async function respondToCloudGroupAgentMention(
   rememberLocalTurn(finalTurn);
   finalTurn = rememberedTurn ?? finalTurn;
   void publishModelSubsessions(finalTurn).catch(() => undefined);
+  if (!signal.aborted && await handBackHostedCredentialTurn(runtime, session.token, lease, finalTurn, message.id)) return;
   if (finalTurn.status === 'cancelled') {
     await lease.cancel();
     await persistCloudGroupAgentCancellation(
@@ -338,12 +360,10 @@ export async function respondToCloudGroupAgentMention(
 
   const responseText = cloudAgentTurnReplyText(finalTurn);
   const succeeded = responseText.length > 0;
-  const failureMessage = succeeded
-    ? null
-    : cloudAgentProviderFailureNotice(withoutProviderResponse(finalTurn.error) || finalTurn.message)
-      ?? (withoutProviderResponse(finalTurn.error)?.trim()
-        || finalTurn.message?.trim()
-        || 'Cloud agent returned no text response');
+  const failureSource = finalTurn.error?.trim() || finalTurn.message?.trim() || 'Cloud agent returned no text response';
+  // This Mac's row keeps the reason for the owner; every member reads only that the agent could not reply.
+  const failureMessage = succeeded ? null : cloudAgentLocalFailureMessage(failureSource);
+  const sharedFailure = succeeded ? null : cloudAgentSharedFailure(failureSource, presentation.displayName);
   const responseDeliveryState: 'complete' | 'failed' = succeeded
     ? 'complete'
     : 'failed';
@@ -368,48 +388,38 @@ export async function respondToCloudGroupAgentMention(
       ...(finalTurn.segments?.length ? { segments: finalTurn.segments } : {}),
       startedAtMs: finalTurn.startedAtMs,
       completedAtMs: finalTurn.completedAtMs,
-      ...(failureMessage ? { error: failureMessage } : {}),
+      ...(failureMessage ? { error: failureMessage, failureCode: sharedFailure?.failureCode } : {}),
     },
-    createdAtMs: responseCreatedAtMs,
+    createdAtMs: persistedProcessingMessage.createdAtMs, // keeps the waiting row's place if rewritten
     status: responseDeliveryState,
     sourceEventId: `cloud-group-agent:${responseMessageId}`,
   } satisfies AppendCanonicalMessageRequest;
-  const terminalUpsertSpan = beginChatPerformanceSpan(
-    'cloud-agent-terminal-upsert',
-  );
-  let persistedResponseMessage;
-  try {
-    persistedResponseMessage = await upsertCanonicalMessageFast(
-      responseRequest,
-    );
-    finishChatPerformanceSpan(terminalUpsertSpan, {
-      resultClass: succeeded ? 'success' : 'failed',
-    });
-  } catch (error) {
-    finishChatPerformanceSpan(terminalUpsertSpan, {
-      resultClass: 'failed',
-    });
-    throw error;
+  // A turn that yields to wait for someone keeps its processing row (#2416):
+  // the server names whom it waits for in that row, and the resumed task's
+  // result replaces it. Ending the row here would hide it from the owner while
+  // every other member still sees it waiting.
+  if (agentExchangeTurnIsWaiting(finalTurn)) {
+    setCanonicalState((current) => input.stateOps.removeTimeoutPlaceholder(current, `msg:cloud-agent-offline:${message.id}:${account.accountId}`) ?? current);
+  } else {
+    const terminalUpsertSpan = beginChatPerformanceSpan('cloud-agent-terminal-upsert');
+    let persistedResponseMessage;
+    try {
+      persistedResponseMessage = await upsertCanonicalMessageFast(responseRequest);
+      finishChatPerformanceSpan(terminalUpsertSpan, { resultClass: succeeded ? 'success' : 'failed' });
+    } catch (error) {
+      finishChatPerformanceSpan(terminalUpsertSpan, { resultClass: 'failed' });
+      throw error;
+    }
+    throwIfCloudAgentTurnAborted(signal);
+    clearCloudGroupAgentPendingState(input, persistedResponseMessage);
   }
-  throwIfCloudAgentTurnAborted(signal);
-  clearCloudGroupAgentPendingState(
-    input,
-    persistedResponseMessage,
-  );
-  const agentHandoff = succeeded
-    ? cloudGroupAgentHandoffForResponse({
-      responseText,
-      participants: envelope.participants,
-      respondingAccountId: account.accountId,
-      respondingAgentId: presentation.agentId,
-      requestMessage: message,
-    })
-    : null;
+  // A reply that mentions another agent hands nothing off (reach_out does).
+  const agentHandoff = null;
 
   const activitySpan = beginChatPerformanceSpan(
     'cloud-agent-activity-publish',
   );
-  void policy.publishActivity({
+  if (!agentExchangeTurnIsWaiting(finalTurn)) void policy.publishActivity({
     client: runtime.client,
     token: session.token,
     accountId: account.accountId,
@@ -445,10 +455,9 @@ export async function respondToCloudGroupAgentMention(
     targetAccountIds,
     responseMessageId,
     responseCreatedAtMs,
-    responseText: succeeded
-      ? responseText
-      : (failureMessage ?? ''),
+    responseText: sharedFailure?.text ?? responseText,
     responseDeliveryState,
+    failureCode: sharedFailure?.failureCode,
     responseTools: cloudAgentPublicBackgroundToolsFromTurn(finalTurn),
     agentId: presentation.agentId,
     agentDisplayName: presentation.displayName,
@@ -458,10 +467,16 @@ export async function respondToCloudGroupAgentMention(
   } catch (error) {
     // Before a local turn starts, this Mac hands the run back so the cloud
     // answers at once instead of the mention failing.
-    if (!localTurnStarted && !signal.aborted
-      && await handBackDesktopRun(runtime.client, session.token, lease)) {
-      runtime.reportFailure('local-response', error);
-      void runtime.syncDiff();
+    if (!localTurnStarted && !signal.aborted) {
+      if (await handBackDesktopRun(runtime.client, session.token, lease)) {
+        runtime.reportFailure('local-response', error);
+        void runtime.syncDiff();
+        return;
+      }
+      // The run stays with this Mac: its failure reply ends it on the server.
+      await handleCloudGroupAgentFailure(error, {
+        ...input, signal, publisher: lease.publisher,
+      }).catch((failureError) => runtime.reportFailure('local-response', failureError));
       return;
     }
     throw error;

@@ -2,18 +2,22 @@
 
 @import './styles/base.css';
 @import './styles/theme-tokens.css';
+@import './styles/error-line.css';
 @import './styles/chat-theme-tokens.css';
 @import './styles/shell.css';
+@import './styles/shell-scrollbars.css';
 @import './styles/shell-contacts.css';
 @import './styles/shell-contact-profile.css';
 @import './styles/shell-navigation.css';
 @import './styles/shell-composer.css';
 @import './styles/shell-expressive-picker.css';
 @import './styles/shell-inspector.css';
+@import './styles/artifact-cards.css';
 @import './styles/shell-glass.css';
 @import './styles/shell-popovers.css';
 @import './styles/model-effort-picker.css';
 @import './styles/shell-profile-popovers.css';
+@import './styles/shell-group-info.css';
 @import './styles/shell-contact-shared-pages.css';
 @import './styles/shell-chat-person-info.css';
 @import './styles/shell-group-invitations.css';
@@ -22,6 +26,9 @@
 @import './styles/document-annotations.css';
 @import './styles/document-collab.css';
 @import './styles/document-tabs.css';
+@import './styles/document-tab-picker.css';
+@import './styles/document-source.css';
+@import './styles/document-viewers.css';
 @import './styles/shell-calls.css';
 @import './styles/shell-bubbles.css';
 @import './styles/plan-card.css';
@@ -39,11 +46,13 @@
 @import './styles/shell-media-lightbox.css';
 @import './styles/shell-transcript-timeline.css';
 @import './styles/shell-turn-progress.css';
+@import './styles/shell-tool-activity-fold.css';
 @import './styles/shell-message-actions.css';
 @import './styles/shell-message-forward.css';
 @import './styles/shell-live-answer.css';
 @import './styles/shell-diff.css';
 @import './styles/shell-sidebar.css';
+@import './styles/closed-group.css';
 @import './styles/shell-native-sidebar.css';
 @import './styles/shell-titlebar.css';
 @import './styles/shell-companion.css';
@@ -51,8 +60,8 @@
 @import './styles/cloud-profile-editor.css';
 @import './styles/shell-factory-foundation.css';
 @import './styles/shell-factory-rail.css';
-@import './styles/shell-factory-skills.css';
-@import './styles/shell-factory-community.css';
+@import './styles/shell-factory-library.css';
+@import './styles/shell-factory-library-detail.css';
 @import './styles/shell-factory-conversation.css';
 @import './styles/shell-factory-routes.css';
 @import './styles/shell-factory-composer.css';
@@ -65,15 +74,26 @@
 @import './styles/theme-auth-gate.css';
 @import './styles/theme-cloud-signin.css';
 @import './styles/transient-surfaces.css';
+@import './styles/dense-menu.css';
 @import './styles/whats-new.css';
 @import './features/digest/digest.css';
 @import './styles/commonGround.css';
 @import './styles/commonGroundCards.css';
 @import './styles/commonGroundWallet.css';
+@import './styles/commonGroundNearby.css';
 @import "./features/projects/chatProjects.css";
 @import "./features/projects/agentProjectSidebar.css";
 @import "./features/projects/projectImport.css";
 @import './features/memory/memoryOrganizer.css';
+@import './features/organizations/organizationJoin.css';
+@import './features/organizations/organizationMenu.css';
+@import './features/personalAgent/personalAgent.css';
+@import './styles/message-event-sources.css';
 
 @import './styles/message-layout.css';
 @import './styles/theme-palette.css';
+
+@import './styles/shell-compact.css';
+
+/* Last on purpose: the focus contract must win over every surface above. */
+@import './styles/focus.css';

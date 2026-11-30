@@ -27,12 +27,15 @@ export type CgHost = {
   profiles?: boolean;
   /** True when profiles keep their sources and documents can be read (`commonGroundVersion` 3). */
   sources?: boolean;
+  /** True when the server has Nearby people (`commonGroundNearbyVersion`); Home shows the Nearby row. */
+  nearby?: boolean;
   memoryAvailable: boolean;
   /** True when memories are filed to profiles (`memoryVersion` 2); the card page lists them. */
   memoryRouting?: boolean;
   /** True when a memory may feed several cards (`memoryVersion` 3); card pages add and remove them. */
   memoryCards?: boolean;
-  openChat: (person: CgPerson) => void;
+  /** Opens the direct chat; `draft` goes into its composer (a Gallery item's "About …"). */
+  openChat: (person: CgPerson, draft?: string) => void;
   acceptRequest: (requestId: string) => Promise<void>;
   contactsChanged: () => void;
   openGroup: (groupSpaceId: string) => void;

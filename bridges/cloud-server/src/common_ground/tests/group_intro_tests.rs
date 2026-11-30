@@ -1,5 +1,5 @@
-//! The intro PiP posts when a group starts from a room, the line it posts
-//! when an invitee joins, and the members shown with each group.
+//! The intro the System agent posts when a group starts from a room, the line
+//! it posts when an invitee joins, and the members shown with each group.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
@@ -40,7 +40,9 @@ async fn results(app: &axum::Router, code: &str, token: &str) -> Value {
 }
 
 fn service() -> String {
-    crate::pip::service_account_id().unwrap().to_string()
+    crate::system_agent::service_account_id()
+        .unwrap()
+        .to_string()
 }
 
 fn conversation(group: &Value) -> Uuid {
@@ -71,8 +73,9 @@ async fn claim_intro(pool: &PgPool, group: &Value) -> (String, String, String) {
     (run_id, prompt, owner)
 }
 
-/// The cloud message envelopes PiP posted in a conversation, oldest first.
-async fn pip_envelopes(pool: &PgPool, conversation_id: Uuid) -> Vec<Value> {
+/// The cloud message envelopes the System agent posted in a conversation,
+/// oldest first.
+async fn system_agent_envelopes(pool: &PgPool, conversation_id: Uuid) -> Vec<Value> {
     let rows: Vec<(Value,)> = query_as(
         "SELECT content FROM cloud_chat_messages
          WHERE conversation_id = $1 AND sender_account_id = $2
@@ -95,9 +98,10 @@ async fn pip_envelopes(pool: &PgPool, conversation_id: Uuid) -> Vec<Value> {
         .collect()
 }
 
-/// Texts of the messages PiP posted in a conversation, oldest first.
-async fn pip_messages(pool: &PgPool, conversation_id: Uuid) -> Vec<String> {
-    pip_envelopes(pool, conversation_id)
+/// Texts of the messages the System agent posted in a conversation, oldest
+/// first.
+async fn system_agent_messages(pool: &PgPool, conversation_id: Uuid) -> Vec<String> {
+    system_agent_envelopes(pool, conversation_id)
         .await
         .into_iter()
         .map(|payload| payload["text"].as_str().unwrap().to_string())
@@ -129,8 +133,9 @@ fn mentions(payload: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Kinds of the messages PiP posted in a conversation, oldest first.
-async fn pip_kinds(pool: &PgPool, conversation_id: Uuid) -> Vec<String> {
+/// Kinds of the messages the System agent posted in a conversation, oldest
+/// first.
+async fn system_agent_kinds(pool: &PgPool, conversation_id: Uuid) -> Vec<String> {
     query_as(
         "SELECT message_kind FROM cloud_chat_messages
          WHERE conversation_id = $1 AND sender_account_id = $2
@@ -177,7 +182,7 @@ async fn intro_state(pool: &PgPool, run_id: &str) -> (bool, Option<String>) {
 }
 
 #[tokio::test]
-async fn start_group_queues_an_intro_that_pip_posts() {
+async fn start_group_queues_an_intro_that_system_agent_posts() {
     let Some(pool) = super::db_fixture::pool().await else {
         return;
     };
@@ -196,45 +201,50 @@ async fn start_group_queues_an_intro_that_pip_posts() {
     .await;
 
     let (run_id, prompt, owner) = claim_intro(&pool, &group).await;
-    assert_eq!(owner, service(), "the intro runs on PiP's account");
+    assert_eq!(
+        owner,
+        service(),
+        "the intro runs on the System agent's account"
+    );
     for expected in [
         "Group: Memory group\n",
         "Topic: Agent memory\n",
         "- @Alex (started the group). Working on: Agent memory.",
         "- @Priya. Working on: Tool use. Can help with: Rust services.",
-        "- @Sam (invited). Working on: Agent memory.",
     ] {
         assert!(prompt.contains(expected), "{expected:?} in {prompt}");
     }
-    assert!(pip_messages(&pool, conversation(&group)).await.is_empty());
+    // Sam is only invited: the intro neither names nor quotes him.
+    assert!(!prompt.contains("Sam"), "{prompt}");
+    assert!(system_agent_messages(&pool, conversation(&group))
+        .await
+        .is_empty());
 
-    // The model wrote two names bare; the cap cuts the last "@Sam" in half.
-    let lines = "  Welcome, Alex, Priya and Sam.\nAlex: memory.\n@Priya: tool use.\n\
-                 Sam (invited): here.\n";
-    let reply = format!("{lines}{} @Sam", "x".repeat(1_200 - 89));
+    // The model wrote a name bare and Sam, who has not joined, by name; the
+    // cap cuts the last "@Priya" short.
+    let lines = "  Welcome, Alex and Priya.\nAlex: memory.\n@Priya: tool use.\nSam: here.\n";
+    let reply = format!("{lines}{} @Priya", "x".repeat(1_200 - 73));
     complete(&pool, &run_id, RUNNER, &reply).await.unwrap();
-    let posted = pip_envelopes(&pool, conversation(&group)).await;
+    let posted = system_agent_envelopes(&pool, conversation(&group)).await;
     assert_eq!(posted.len(), 1);
     assert_eq!(
-        pip_kinds(&pool, conversation(&group)).await,
+        system_agent_kinds(&pool, conversation(&group)).await,
         vec!["system-notice"]
     );
     let text = posted[0]["text"].as_str().unwrap();
     assert!(
         text.starts_with(
-            "Welcome, Alex, Priya and Sam.\n@Alex: memory.\n@Priya: tool use.\n\
-             @Sam (invited): here.\n"
+            "Welcome, Alex and Priya.\n@Alex: memory.\n@Priya: tool use.\nSam: here.\n"
         ),
         "{text}"
     );
     assert_eq!(text.chars().count(), 1_200, "the intro is capped");
-    assert!(text.ends_with(" @Sa"), "{}", &text[text.len() - 8..]);
+    assert!(text.ends_with(" @Pr"), "{}", &text[text.len() - 8..]);
     assert_eq!(
         mentions(&posted[0]),
         vec![
             ("@Alex".to_string(), alex.clone()),
             ("@Priya".to_string(), priya.clone()),
-            ("@Sam".to_string(), sam.clone()),
         ]
     );
     assert_eq!(intro_state(&pool, &run_id).await, (true, None));
@@ -248,7 +258,12 @@ async fn start_group_queues_an_intro_that_pip_posts() {
         .any(|c| c.id == conversation(&group)));
     // A repeated report posts nothing more.
     assert!(complete(&pool, &run_id, RUNNER, "Again").await.is_err());
-    assert_eq!(pip_messages(&pool, conversation(&group)).await.len(), 1);
+    assert_eq!(
+        system_agent_messages(&pool, conversation(&group))
+            .await
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -268,7 +283,9 @@ async fn a_failed_intro_posts_nothing() {
         (false, Some("provider_error".into()))
     );
     assert!(complete(&pool, &run_id, RUNNER, "Hello").await.is_err());
-    assert!(pip_messages(&pool, conversation(&group)).await.is_empty());
+    assert!(system_agent_messages(&pool, conversation(&group))
+        .await
+        .is_empty());
 
     // An empty reply fails the run the same way.
     let group = start(&app, &code, &alex_token, json!({"memberIds": [priya]})).await;
@@ -278,7 +295,9 @@ async fn a_failed_intro_posts_nothing() {
         intro_state(&pool, &run_id).await,
         (false, Some("invalid_output".into()))
     );
-    assert!(pip_messages(&pool, conversation(&group)).await.is_empty());
+    assert!(system_agent_messages(&pool, conversation(&group))
+        .await
+        .is_empty());
 }
 
 #[tokio::test]
@@ -311,7 +330,10 @@ async fn joining_posts_a_line_and_groups_show_their_members() {
     assert_eq!(shown, vec![alex.as_str(), priya.as_str()], "creator first");
     assert_eq!(row["members"][0]["name"], "Alex");
     assert_eq!(row["memberCount"], 2);
-    assert!(!row.to_string().contains(&service()), "PiP is not a member");
+    assert!(
+        !row.to_string().contains(&service()),
+        "the System agent is not a member"
+    );
 
     // Sam's stored match with Priya names her; Alex has none and is left out.
     store_match(
@@ -339,7 +361,7 @@ async fn joining_posts_a_line_and_groups_show_their_members() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
-    let posted = pip_envelopes(&pool, conversation_id).await;
+    let posted = system_agent_envelopes(&pool, conversation_id).await;
     assert_eq!(posted.len(), 1);
     assert_eq!(
         posted[0]["text"],
@@ -354,7 +376,7 @@ async fn joining_posts_a_line_and_groups_show_their_members() {
         ]
     );
     assert_eq!(
-        pip_kinds(&pool, conversation_id).await,
+        system_agent_kinds(&pool, conversation_id).await,
         vec!["system-notice"]
     );
     let (_, again) = send(
@@ -366,7 +388,7 @@ async fn joining_posts_a_line_and_groups_show_their_members() {
     )
     .await;
     assert_eq!(again["status"], "already_joined");
-    assert_eq!(pip_messages(&pool, conversation_id).await.len(), 1);
+    assert_eq!(system_agent_messages(&pool, conversation_id).await.len(), 1);
 
     let theirs = results(&app, &code, &sam_token).await;
     let row = &theirs["groups"][0];
@@ -374,4 +396,90 @@ async fn joining_posts_a_line_and_groups_show_their_members() {
     assert_eq!(row["members"].as_array().unwrap().len(), 3);
     assert_eq!(row["members"][0]["accountId"], alex.as_str());
     assert_eq!(row["members"][2]["accountId"], sam.as_str());
+}
+
+#[tokio::test]
+async fn concurrent_topic_starts_and_retry_open_one_group_with_one_welcome() {
+    let Some(pool) = super::db_fixture::pool().await else {
+        return;
+    };
+    let (app, code, people) = people_in_a_room(&pool, &["Alex", "Priya", "Sam"]).await;
+    let (alex, alex_token) = &people[0];
+    let (priya, priya_token) = &people[1];
+    let path = format!("/v1/cloud/common-ground/rooms/{code}/group");
+    let first = json!({"name":"Alex's choice", "topic":"Agent memory", "memberIds":[priya]});
+    let second = json!({"name":"Priya's choice", "topic":"Agent   memory", "memberIds":[alex]});
+    let (a, b) = tokio::join!(
+        send(&app, "POST", &path, alex_token, Some(first.clone())),
+        send(&app, "POST", &path, priya_token, Some(second)),
+    );
+    assert!(matches!((a.0, b.0), (201, 200) | (200, 201)), "{a:?} {b:?}");
+    let (status, retry) = send(&app, "POST", &path, alex_token, Some(first.clone())).await;
+    assert_eq!(status, 200, "{retry}");
+    for field in ["conversationId", "groupSpaceId", "name", "topic"] {
+        assert_eq!(a.1["group"][field], b.1["group"][field]);
+        assert_eq!(a.1["group"][field], retry["group"][field]);
+    }
+    for token in [alex_token, priya_token] {
+        let room = results(&app, &code, token).await;
+        let groups = room["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["joined"], true);
+        assert_eq!(groups[0]["memberCount"], 2);
+        assert_eq!(room["invitations"], json!([]));
+    }
+    let (intros,): (i64,) = query_as(
+        "SELECT COUNT(*) FROM cloud_common_ground_group_intros WHERE conversation_id = $1",
+    )
+    .bind(conversation(&retry))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(intros, 1);
+    let (run, _, _) = claim_intro(&pool, &retry).await;
+    complete(&pool, &run, RUNNER, "Welcome to the memory group.")
+        .await
+        .unwrap();
+    let messages = system_agent_messages(&pool, conversation(&retry)).await;
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|text| text.contains("Welcome to the memory group."))
+            .count(),
+        1,
+        "{messages:?}"
+    );
+
+    // Sharing the topic label cannot give a room member access to an uninvited group.
+    let (denied, _) = send(
+        &app,
+        "POST",
+        &path,
+        &people[2].1,
+        Some(json!({"topic":"Agent memory", "memberIds":[alex]})),
+    )
+    .await;
+    assert_eq!(denied, 409);
+    let different = start(
+        &app,
+        &code,
+        alex_token,
+        json!({"topic":"Retrieval", "memberIds":[priya]}),
+    )
+    .await;
+    assert_ne!(conversation(&different), conversation(&retry));
+
+    // Leaving the room does not undo the group. A lost-response retry still opens it.
+    let (left, _) = send(
+        &app,
+        "POST",
+        &format!("/v1/cloud/common-ground/rooms/{code}/leave"),
+        priya_token,
+        None,
+    )
+    .await;
+    assert_eq!(left, 204);
+    let (status, reopened) = send(&app, "POST", &path, alex_token, Some(first)).await;
+    assert_eq!(status, 200, "{reopened}");
+    assert_eq!(conversation(&reopened), conversation(&retry));
 }

@@ -1,4 +1,6 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { isChatNavigation } from '@/features/chat/chatNavigation';
+import { useMemoryImportSettingsLink } from '@/features/memory/memoryImportLink';
 import { useConnectorsSettingsLinks } from '@/app/useConnectorsSettingsLinks';
 import { useMemo, useRef, useState } from 'react';
 import { useCompanionSessionRead } from '@/app/useCompanionSessionRead';
@@ -53,6 +55,7 @@ export function useKordiAppFoundation({
   const [cloudAccountDialogTab, setCloudAccountDialogTab] =
     useState<CloudAccountSettingsTabId | null>(null);
   useConnectorsSettingsLinks(setCloudAccountDialogTab);
+  useMemoryImportSettingsLink(setCloudAccountDialogTab);
   const [cloudAgentRuntimeRoutesBySessionId, setCloudAgentRuntimeRoutesBySessionId] =
     useState<Record<string, DesktopChatMessageRoute>>({});
   // The cloud login gate is owned by KordiAppRoot. By the time this hook is
@@ -161,7 +164,7 @@ export function useKordiAppFoundation({
     selectProject,
     selectProjectSession,
   } = useWorkspaceController({
-    initialProjects: isNativeShell ? [] : projects,
+    initialProjects: isNativeShell || isBrowserAppRuntime() ? [] : projects,
     projectRoutingGroups,
     isNativeShell,
   });
@@ -187,6 +190,7 @@ export function useKordiAppFoundation({
     handleCloseInlineAuthDialog,
     dismissAuthGate,
     showAuthGate,
+    workspaceHelpAvailable,
   } = useKordiAuthNavigationState({
     isNativeShell,
     activeNav,
@@ -271,7 +275,7 @@ export function useKordiAppFoundation({
   });
 
   const {
-    cloudAgentRuntimeRouteMessages, directHistory,
+    cloudAgentRuntimeRouteMessages, directHistory, groupHistory,
     setCloudCollaborationState,
     mergedCollaborationState: desktopCollaborationState,
     prepareCloudForwardAttachments, sendCloudCollaborationMessage, editCloudMessage, deleteCloudMessage,
@@ -288,7 +292,7 @@ export function useKordiAppFoundation({
     updateCloudAgentDefinition,
     archiveCloudAgentDefinition,
     refreshSharedCloudAgents,
-    sharedCloudAgents,
+    sharedCloudAgents, unavailableDefaultAgentOwnerIds,
     cloudAgentDefinitionsById,
     refreshCloudContacts,
     cloudContacts,
@@ -432,7 +436,7 @@ export function useKordiAppFoundation({
       visibleSettingsSections, visibleActiveSettingsSectionId,
       openCloudAccountAuthentication, inlineAuthDialog,
       openAuthSettings, openLoginFlow, handleCloseInlineAuthDialog,
-      dismissAuthGate, showAuthGate,
+      dismissAuthGate, showAuthGate, workspaceHelpAvailable,
     },
     composer: {
       chatDraftSessionId, activeChatQuote, onClearChatQuote,
@@ -452,14 +456,14 @@ export function useKordiAppFoundation({
       startWindowResize, startPanelResize,
     },
     cloud: {
-      setCloudCollaborationState, desktopCollaborationState, directHistory,
+      setCloudCollaborationState, desktopCollaborationState, directHistory, groupHistory,
       prepareCloudForwardAttachments, sendCloudCollaborationMessage,
       editCloudMessage, deleteCloudMessage,
       sendCloudGroupControl, setCloudMessageReaction, recordCloudSessionFork, updateCloudSessionPin, prepareCloudSessionPin,
       hideCloudSession, unhideCloudSession, setCloudSessionPinned, setCloudSessionMuted, setCloudSessionUnread,
       markCloudSessionsRead, setCloudGroupSpacePinned, setCloudGroupSpaceMuted, setCloudGroupSpaceArchived,
       deleteCloudSession, cancelCloudAgentRequest, stopCloudSelfAgentRequest,
-      refreshCloudMessages, refreshSharedCloudAgents, sharedCloudAgents,
+      refreshCloudMessages, refreshSharedCloudAgents, sharedCloudAgents, unavailableDefaultAgentOwnerIds,
       cloudAgentDefinitionsById, refreshCloudContacts, cloudContacts,
       cloudSessionActivity, initialContactsSettled, initialMessagesSettled,
       cachedMessagesReady, pendingGroupProjectionSessionIds, cloudHiddenSessionIds, cloudDeletedSessionIds,

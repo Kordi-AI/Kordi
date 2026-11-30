@@ -57,7 +57,7 @@ pnpm dev:cloud:multi -- --users user1,user2,user3
 
 ## Social login and profiles
 
-Kordi supports email/password plus OAuth sign-in for configured providers. The desktop login page calls `/v1/cloud/auth/oauth/:provider/start` and opens the provider in the user's default browser. In the native shell, Kordi uses a short-lived localhost loopback callback so the provider does not render inside the compact app webview; the browser callback hands the account session back to the desktop app.
+Kordi supports email/password plus OAuth sign-in for configured providers. The desktop app signs in through the system browser: its welcome screen opens the account sign-in page, which offers email and password and the configured providers, and the browser returns a one-time code to a short-lived loopback listener in the native shell. The desktop app has no sign-in form of its own. See [Browser sign-in for the apps](development/browser-sign-in.md).
 
 Email registration requires a six-digit code delivered to the supplied inbox before an account or session is created. See [Email verification for password signup](signup-email-verification.md) for the API flow, mail configuration, and rollout requirements.
 
@@ -85,7 +85,7 @@ For a test or self-hosted server, register callback URLs for that server's publi
 
 Contacts are rendered in the existing chat UI. Person chats use the hosted message API and map server `delivered_at` / `read_at` into desktop delivery chips.
 
-Every production account also receives a locked `Kordi Support` contact from
+Every production account also receives a locked `KordiSpot` contact from
 the hosted server. It is a distinct system-agent identity even when its owner
 account is also present as a normal human contact. Users can chat with that
 agent or submit a durable question, issue report, or feedback form from its
@@ -111,6 +111,8 @@ projection.
 Configure the LiveKit variables together. `KORDI_LIVEKIT_URL` must use `wss`,
 except that an isolated development service may use `ws` on a loopback host.
 The API key and secret remain on the server and are never sent to a client.
+Leave all three empty to run the server with calls off; setting only some of
+them stops it at startup.
 
 ```bash
 KORDI_LIVEKIT_URL=wss://<LIVEKIT_HOST>

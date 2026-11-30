@@ -53,11 +53,11 @@ function agentRailElement(agent: Agent) {
       libraryArtifacts={{ tool: [], plugin: [] }}
       selectedLibraryId={null}
       section="agents"
-      librarySection="skill"
-      libraryCommunity={false}
+      libraryFilter={{ scope: 'mine', kind: 'skill' }}
+      community={{ providers: ['clawhub'], query: '', setQuery: () => undefined, browsing: true, results: [], loading: false, error: null, selected: null, select: () => undefined }}
       canCreateAgent
       onSectionChange={() => undefined}
-      onLibrarySectionChange={() => undefined}
+      onLibraryFilterChange={() => undefined}
       onOpenBuild={() => undefined}
       onOpenAgent={() => undefined}
       onOpenLibraryArtifact={() => undefined}
@@ -111,10 +111,10 @@ function agentRowAvatar(markup: string) {
 
 afterEach(() => setLocalAgentAvatar(null));
 
-test('an id-only avatar seed for the default host agent renders an empty tile', () => {
+test('an id-only avatar seed for the default host agent draws its server default bird', () => {
   const row = agentRowAvatar(renderAgentRail(factoryAgent({ avatarSeed: defaultHostAgent.id })));
-  assert.match(row, /data-avatar-state="fallback"/);
-  assert.doesNotMatch(row, /<img/);
+  assert.match(row, /data-avatar-state="ready"/);
+  assert.match(row, /<img[^>]+src="[^"]*\/v1\/avatars\/preview\/kordi-birds\/default-agent-acct_x\.png"/);
 });
 
 test('the Factory rail shows the own agent avatar for the default host agent', async () => {

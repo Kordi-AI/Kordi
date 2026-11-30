@@ -7,8 +7,9 @@ use crate::auth::routes::CloudSession;
 use crate::cloud_agent_runtime::runs::{
     claim_has_shared_cloud_agent_target, claim_run_for_person_message,
     cloud_agent_response_is_processing_for_request, error_response,
-    fail_unavailable_project_request, requester_can_target_owner, run_error_response,
-    validate_group_agent_claim, validate_shared_cloud_agent_claim, ClaimRunRequest,
+    fail_unavailable_project_request, group_member_can_target_owner, requester_can_target_owner,
+    run_error_response, validate_group_agent_claim, validate_shared_cloud_agent_claim,
+    ClaimRunRequest,
 };
 use crate::server::ServerState;
 use axum::extract::State;
@@ -70,6 +71,27 @@ pub(super) async fn claim_cloud_agent_run(
             StatusCode::FORBIDDEN,
         );
     }
+    // The requester must not have declined AI; another person's agent runs
+    // only when its owner allowed AI (`crate::ai_consent`). KordiSpot's
+    // account is operated by Kordi, not a person, so only the requester
+    // counts there.
+    let owner = input.owner_account_id.trim();
+    let kordi_operated = state
+        .support()
+        .is_some_and(|support| support.config().owner_account_id == owner);
+    let refused = if kordi_operated {
+        crate::ai_consent::require(state.db_pool(), &[input.requester_account_id.trim()]).await
+    } else {
+        crate::ai_consent::require_for_run(
+            state.db_pool(),
+            input.requester_account_id.trim(),
+            owner,
+        )
+        .await
+    };
+    if let Err(response) = refused {
+        return *response;
+    }
     if let Some(Extension(rate_limiter)) = rate_limiter {
         if let RateLimitDecision::Limited { retry_after } =
             rate_limiter.observe_agent_run(&session.account_id).await
@@ -86,6 +108,18 @@ pub(super) async fn claim_cloud_agent_run(
         }
     }
 
+    // One refusal for every target, so it never shows the owner's choice.
+    match super::runs::requester_may_use_owner_agents(state.db_pool(), &input).await {
+        Ok(true) => {}
+        Ok(false) => return refuse_unusable_agent(state.db_pool(), input).await,
+        Err(error) => {
+            return run_error_response(
+                "check agent permission",
+                "Could not validate Cloud agent run authorization.",
+                error,
+            )
+        }
+    }
     match super::runs::request_identity(
         state.db_pool(),
         &input.session_id,
@@ -110,6 +144,18 @@ pub(super) async fn claim_cloud_agent_run(
         }
     };
     if !valid_group_target {
+        // A person's request that names no runnable agent fails visibly.
+        match super::runs::fail_unreachable_agent_request(state.db_pool(), &input).await {
+            Ok(Some(run)) => return Json(run).into_response(),
+            Ok(None) => {}
+            Err(error) => {
+                return run_error_response(
+                    "end unreachable request",
+                    "Could not end this request.",
+                    error,
+                )
+            }
+        }
         return error_response(
             "agent_not_available",
             "Group request does not target this Kordi.",
@@ -157,7 +203,18 @@ pub(super) async fn claim_cloud_agent_run(
     )
     .await
     {
-        Ok(value) => value,
+        Ok(true) => true,
+        // A group co-member needs no contact record (docs/contact-permissions.md).
+        Ok(false) => match group_member_can_target_owner(state.db_pool(), &input).await {
+            Ok(value) => value == Some(true),
+            Err(error) => {
+                return run_error_response(
+                    "check group member",
+                    "Could not validate Cloud agent run authorization.",
+                    error,
+                );
+            }
+        },
         Err(error) => {
             return run_error_response(
                 "check requester contact",
@@ -170,7 +227,7 @@ pub(super) async fn claim_cloud_agent_run(
     if !can_target && !shared_agent_allowed {
         return error_response(
             "agent_not_available",
-            "Cloud fallback is available only to the owner, accepted contacts, or shared agents in conversations with the owner.",
+            "Cloud fallback is available only to the owner, accepted contacts, members of a group chat with the owner, or shared agents in conversations with the owner.",
             StatusCode::FORBIDDEN,
         );
     }
@@ -246,7 +303,7 @@ pub(super) async fn claim_cloud_agent_run(
         );
     }
 
-    // The exact idempotency key is the durable admission boundary. A ready
+    // The exact idempotency key is the durable admission boundary. An online
     // owner Mac gets the first chance for one presence timeout; if no Mac
     // claims the run by then, the cloud runner answers it.
     let desktop_preferred_until = owner_desktop_online.then(|| now + route_timeout);
@@ -257,5 +314,26 @@ pub(super) async fn claim_cloud_agent_run(
             "Could not claim Cloud agent fallback run.",
             error,
         ),
+    }
+}
+
+/// The requester may not use this agent. A person's group mention of it or
+/// direct message to it ends at once with a final "isn't available" reply
+/// that everyone in the chat sees; anything else gets the plain refusal.
+/// Either way no reason shows.
+async fn refuse_unusable_agent(pool: &PgPool, mut input: ClaimRunRequest) -> Response {
+    match super::runs::request_identity(pool, &input.session_id, &input.request_message_id).await {
+        Ok(Some((id, _))) => input.request_message_id = id,
+        Ok(None) => return super::runs::agent_unavailable(),
+        Err(error) => {
+            return run_error_response("request identity", "Could not resolve the request.", error)
+        }
+    }
+    match super::runs::fail_refused_agent_request(pool, &input).await {
+        Ok(Some(run)) => Json(run).into_response(),
+        Ok(None) => super::runs::agent_unavailable(),
+        Err(error) => {
+            run_error_response("end refused request", "Could not end this request.", error)
+        }
     }
 }

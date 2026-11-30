@@ -6,7 +6,7 @@ export type Conversation = {
   id: string;
   /** A shared execution resource rendered in the existing chat pane, not a channel. */
   agentSubsessionId?: string;
-  /** This server-owned conversation can submit a reviewed Kordi Support report. */
+  /** This server-owned conversation can submit a reviewed KordiSpot report. */
   supportTicketEnabled?: boolean;
   /** UI-only session draft. It must not be written to canonical storage before the first send. */
   transientDraft?: boolean;
@@ -34,6 +34,8 @@ export type Conversation = {
   type: ConversationType;
   subtitle: string;
   unread: number;
+  /** Main-transcript share of `unread`; unread discussion replies are excluded. */
+  transcriptUnread?: number;
   unreadMentions?: number;
   threadAttention?: import('@/features/cloud/threadAttention').ThreadAttention;
   collaborationSources: string[];

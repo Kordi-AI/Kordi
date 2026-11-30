@@ -25,10 +25,6 @@
   color: var(--app-accent);
 }
 
-.app-contacts-error {
-  color: var(--app-transient-danger-text);
-}
-
 /* List column: in the sidebar session panel it inherits the panel's backdrop; on its own
  * (previews, tests) it draws the same divider the panel does. */
 .app-contacts-list-column {
@@ -44,55 +40,17 @@
   border-right: 0;
 }
 
-.app-contacts-field::placeholder {
-  color: var(--utility-muted-text);
-}
-
-.app-contacts-icon-button:focus-visible,
-.app-contacts-tile:focus-visible,
-.app-contacts-card-action:focus-visible,
-.app-contacts-quiet-action:focus-visible,
-.app-contacts-danger-fill:focus-visible,
-.app-contacts-accept-pill:focus-visible,
-.app-contacts-group-row:focus-visible,
-:is(.app-contacts-page, .app-contacts-list-column) .app-contact-row:focus-visible,
-.app-contacts-danger-action:focus-visible {
-  outline: 2px solid var(--app-quiet-control-focus-ring);
-  outline-offset: -2px;
-}
-
-/* Add contact panel */
+/* Add contact: the Kordi ID search sits in the list column like the contacts search,
+ * without a panel of its own. */
 .app-contacts-add-form {
-  border: 0;
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--utility-foreground) 4.5%, transparent);
-  box-shadow: none;
+  display: grid;
+  min-width: 0;
 }
 
-.app-contacts-field {
-  border: 1px solid var(--app-divider);
-  background: var(--utility-background);
-  color: var(--utility-foreground);
-}
-
-.app-contacts-field:focus {
-  border-color: var(--app-quiet-control-focus-ring);
-}
-
+.app-contacts-card,
+.app-contacts-tile,
 .app-contacts-lookup-result {
   background: color-mix(in oklab, var(--utility-foreground) 5%, transparent);
-}
-
-.app-contacts-action-chip {
-  border: 1px solid color-mix(in oklab, var(--app-control-border) 82%, transparent);
-  background: color-mix(in oklab, var(--app-control-bg) 88%, transparent);
-  color: var(--utility-foreground);
-  box-shadow: none;
-}
-
-.app-contacts-action-chip:hover {
-  border-color: color-mix(in oklab, var(--app-control-border) 96%, transparent);
-  background: color-mix(in oklab, var(--app-control-hover) 92%, transparent);
 }
 
 /* Sections: a quiet heading row, then a block of rows. */
@@ -169,34 +127,13 @@
   outline: none;
 }
 
-.app-contact-request-select:focus-visible::after {
-  outline: 2px solid var(--app-quiet-control-focus-ring);
-  outline-offset: -2px;
-}
-
 .kordi-app :is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-contact-row-selected,
 .kordi-app :is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-contact-row-selected:hover {
   background: var(--app-sidebar-selected-bg);
 }
 
-.app-contacts-avatar .app-presence-light[data-presence-status] {
-  right: 4%;
-  bottom: 4%;
-  width: 10px;
-  height: 10px;
-}
-
-.app-contacts-detail-avatar .app-presence-light[data-presence-status] {
-  right: 5%;
-  bottom: 5%;
-  width: 16px;
-  height: 16px;
-  border-width: 2.5px;
-}
-
 /* Action tiles: equal width (grid columns), icon over label, on a subtle surface. */
 .app-contacts-tile {
-  background: color-mix(in oklab, var(--utility-foreground) 5%, transparent);
   color: var(--app-accent);
 }
 
@@ -205,10 +142,6 @@
 }
 
 /* Grouped info and action cards. */
-.app-contacts-card {
-  background: color-mix(in oklab, var(--utility-foreground) 5%, transparent);
-}
-
 .app-contact-detail-dialog .app-contacts-card,
 .app-contact-detail-dialog .app-contacts-tile:not(.is-primary) {
   background: color-mix(in oklab, var(--app-transient-text) 6%, transparent);
@@ -270,11 +203,15 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Pinned Common ground row: brand blue tile with a red dot when a room invitation waits. */
-/* Accent-tinted like the other Kordi controls, not a solid brand color. */
+/* Pinned Common ground row: a Grounding pink tint (the glyph in pink on a faint pink wash), with a red dot when a room invitation waits. */
 .app-common-ground-tile {
-  background: color-mix(in oklab, var(--app-accent) 18%, transparent);
-  color: var(--app-accent);
+  background: oklch(0.66 0.19 350 / 0.16);
+  color: oklch(0.55 0.19 350);
+}
+
+.theme-dark .app-common-ground-tile {
+  background: oklch(0.72 0.19 350 / 0.2);
+  color: oklch(0.82 0.19 350);
 }
 
 .app-common-ground-dot {
@@ -287,10 +224,14 @@
   box-shadow: 0 0 0 2px var(--app-main-bg);
 }
 
-/* Group rows: one initial tile per group, coloured from a fixed muted palette by group id. */
+/* Group rows stay flat on pointer hover; keyboard focus remains visible. */
 
 :is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-group-row {
   min-height: 46px;
+  border: 0;
+  background: transparent;
+  color: var(--utility-foreground);
+  box-shadow: none;
 }
 
 
@@ -306,8 +247,6 @@
 }
 
 .app-group-show-all:focus-visible {
-  outline: 2px solid var(--app-quiet-control-focus-ring);
-  outline-offset: -2px;
   border-radius: 8px;
 }
 
@@ -384,3 +323,18 @@
 .app-contacts-danger-action:hover {
   background: var(--app-transient-danger-hover-bg);
 }
+
+/* Group invitation rows: small round Decline and Join buttons above the row's select button. */
+.app-contacts-invite-icon {
+  border: 0;
+  background: color-mix(in oklab, var(--utility-foreground) 10%, transparent);
+  color: var(--utility-foreground);
+  cursor: pointer;
+}
+.app-contacts-invite-icon:focus { outline: none; }
+/* Keyboard focus shows as the hover fill, never a ring. */
+.app-contacts-invite-icon:hover,
+.app-contacts-invite-icon:focus-visible { background: color-mix(in oklab, var(--utility-foreground) 18%, transparent); }
+.app-contacts-invite-icon.is-join { background: var(--app-accent); color: var(--app-palette-accent-ink); }
+.app-contacts-invite-icon.is-join:hover,
+.app-contacts-invite-icon.is-join:focus-visible { background: color-mix(in oklab, var(--app-accent) 85%, var(--utility-foreground)); }

@@ -1,6 +1,20 @@
 use super::*;
+use crate::organizations::admission::hooks::record_sign_in;
+use crate::organizations::admission::{SignInEvidence, SignInMethod};
 
+#[cfg(test)]
+mod account_linking_tests;
+mod apple;
+mod completion;
 mod email_linking;
+#[cfg(test)]
+mod reregistration_tests;
+#[cfg(test)]
+mod verified_email_tests;
+pub(super) use apple::oauth_form_post_callback;
+#[cfg(test)]
+use completion::complete_oauth_login;
+use completion::{complete_oauth_sign_in, OAuthSignIn};
 use email_linking::{
     existing_email_account_message, linkable_email_account, mark_primary_email_verified,
     OAuthLoginError, OAUTH_EMAIL_REQUIRES_SIGN_IN,
@@ -18,6 +32,10 @@ type OAuthStateRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 pub(super) async fn auth_capabilities(
@@ -25,6 +43,7 @@ pub(super) async fn auth_capabilities(
 ) -> Json<AuthCapabilitiesResponse> {
     Json(AuthCapabilitiesResponse {
         password: true,
+        admission: state.admission().public_policy(),
         oauth_providers: OAuthProvider::ALL
             .into_iter()
             .filter(|provider| oauth_provider_is_configured(*provider))
@@ -37,10 +56,10 @@ pub(super) async fn auth_capabilities(
             .cipher
             .is_some()
             .then_some(crate::connectors::CONNECTORS_VERSION),
-        memory_version: 3,
-        common_ground_version: crate::common_ground::available(&state)
-            .then_some(crate::common_ground::COMMON_GROUND_VERSION),
+        memory_version: 4,
+        common_ground: crate::common_ground::capabilities(&state),
         contact_profile_version: CONTACT_PROFILE_VERSION,
+        contact_permissions_version: crate::contact_permissions::CONTACT_PERMISSIONS_VERSION,
     })
 }
 
@@ -49,28 +68,47 @@ pub(super) async fn oauth_start(
     axum::extract::Path(provider): axum::extract::Path<String>,
     Query(start_query): Query<OAuthStartQuery>,
 ) -> Response {
-    let Some(provider) = OAuthProvider::parse(&provider) else {
-        return err(
+    match oauth_authorization_url(&state, &provider, &start_query, None).await {
+        Ok(auth_url) => Json(OAuthStartResponse { auth_url }).into_response(),
+        Err(response) => *response,
+    }
+}
+
+/// Records a provider sign-in attempt and returns the provider page to open.
+/// `web` binds a web page's sign-in to its browser. The error is a ready
+/// response for the caller to return, boxed to keep the result small.
+pub(super) async fn oauth_authorization_url(
+    state: &ServerState,
+    provider: &str,
+    start_query: &OAuthStartQuery,
+    web: Option<&WebOAuthStart>,
+) -> Result<String, Box<Response>> {
+    let Some(provider) = OAuthProvider::parse(provider) else {
+        return Err(Box::new(err(
             "unknown_provider",
             "Unknown OAuth provider.",
             StatusCode::BAD_REQUEST,
-        );
+        )));
     };
-    if !is_allowed_oauth_redirect(&start_query.redirect_after) {
-        return err(
+    // Only the web start, which binds the browser, may return to this
+    // server's own pages.
+    if !is_allowed_sign_in_redirect(&start_query.redirect_after)
+        || (web.is_none() && targets_public_server(&start_query.redirect_after))
+    {
+        return Err(Box::new(err(
             "invalid_redirect",
             "OAuth redirect target is not allowed.",
             StatusCode::BAD_REQUEST,
-        );
+        )));
     }
     let config = match oauth_config(provider) {
         Ok(config) => config,
         Err(message) => {
-            return err(
+            return Err(Box::new(err(
                 "oauth_not_configured",
                 message,
                 StatusCode::SERVICE_UNAVAILABLE,
-            );
+            )));
         }
     };
     let registration = if let Some(public_key) = start_query.device_public_key.as_deref() {
@@ -87,7 +125,13 @@ pub(super) async fn oauth_start(
                 .unwrap_or_else(|| "p256".to_string()),
         }) {
             Ok(value) => Some(value),
-            Err(error) => return err(error.code(), error.message(), StatusCode::BAD_REQUEST),
+            Err(error) => {
+                return Err(Box::new(err(
+                    error.code(),
+                    error.message(),
+                    StatusCode::BAD_REQUEST,
+                )))
+            }
         }
     } else {
         None
@@ -101,8 +145,9 @@ pub(super) async fn oauth_start(
         "INSERT INTO cloud_oauth_states \
          (state_id, provider, redirect_after, code_verifier, created_at, expires_at, \
           device_name, device_public_key, device_key_algorithm, device_platform, \
-          device_os_version, device_app_version, device_approximate_location) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+          device_os_version, device_app_version, device_approximate_location, \
+          browser_binding_hash, replaces_session_token_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
     )
     .bind(&state_id)
     .bind(provider.id())
@@ -141,17 +186,27 @@ pub(super) async fn oauth_start(
             .as_ref()
             .and_then(|value| value.approximate_location.as_deref()),
     )
+    .bind(web.map(|web| web.browser_binding_hash.as_str()))
+    .bind(web.and_then(|web| web.replaces_session_token_id.as_deref()))
     .execute(state.db_pool())
     .await
     .is_err()
     {
-        return err(
+        return Err(Box::new(err(
             "server_error",
             "Could not create OAuth state.",
             StatusCode::INTERNAL_SERVER_ERROR,
-        );
+        )));
     }
 
+    if provider == OAuthProvider::Apple {
+        return Ok(crate::auth::oauth::apple::authorization_url(
+            &config.client_id,
+            &config.redirect_uri,
+            &state_id,
+            &crate::auth::oauth::apple::web_nonce(&code_verifier),
+        ));
+    }
     let mut auth_url = url::Url::parse(provider.auth_url()).expect("valid OAuth provider auth url");
     auth_url
         .query_pairs_mut()
@@ -168,16 +223,14 @@ pub(super) async fn oauth_start(
             .append_pair("access_type", "online");
     }
 
-    Json(OAuthStartResponse {
-        auth_url: auth_url.to_string(),
-    })
-    .into_response()
+    Ok(auth_url.to_string())
 }
 
 pub(super) async fn oauth_callback(
     State(state): State<Arc<ServerState>>,
     axum::extract::Path(provider_path): axum::extract::Path<String>,
     Query(query_params): Query<OAuthCallbackQuery>,
+    headers: HeaderMap,
 ) -> Response {
     let Some(provider) = OAuthProvider::parse(&provider_path) else {
         return err(
@@ -204,7 +257,9 @@ pub(super) async fn oauth_callback(
         "DELETE FROM cloud_oauth_states WHERE state_id = $1 \
          RETURNING provider, redirect_after, code_verifier, expires_at, device_name, \
                    device_public_key, device_key_algorithm, device_platform, \
-                   device_os_version, device_app_version, device_approximate_location",
+                   device_os_version, device_app_version, device_approximate_location, \
+                   browser_binding_hash, replaces_session_token_id, form_post_code, \
+                   form_post_user",
     )
     .bind(state_id)
     .fetch_optional(pool)
@@ -231,6 +286,10 @@ pub(super) async fn oauth_callback(
         device_os_version,
         device_app_version,
         device_approximate_location,
+        browser_binding_hash,
+        replaces_session_token_id,
+        form_post_code,
+        form_post_user,
     )) = state_row
     else {
         return err(
@@ -239,12 +298,28 @@ pub(super) async fn oauth_callback(
             StatusCode::BAD_REQUEST,
         );
     };
-    if stored_provider != provider.id() || !is_allowed_oauth_redirect(&redirect_after) {
+    if stored_provider != provider.id() || !is_allowed_sign_in_redirect(&redirect_after) {
         return err(
             "invalid_oauth_state",
             "OAuth state is invalid.",
             StatusCode::BAD_REQUEST,
         );
+    }
+    // A return to this server's pages is a web sign-in: it sets the session
+    // cookie, never a URL fragment, and must finish in the browser that
+    // started it. The state is already consumed.
+    let web_return_to = web_oauth_return_to(&redirect_after);
+    if targets_public_server(&redirect_after) {
+        if web_return_to.is_none() {
+            return err(
+                "invalid_oauth_state",
+                "OAuth state is invalid.",
+                StatusCode::BAD_REQUEST,
+            );
+        }
+        if !browser_binding_matches(&headers, browser_binding_hash.as_deref()) {
+            return web_oauth_binding_rejected(&redirect_after);
+        }
     }
     if chrono::DateTime::parse_from_rfc3339(&expires_at)
         .map(|value| value < Utc::now())
@@ -255,31 +330,31 @@ pub(super) async fn oauth_callback(
     if let Some(provider_error) = query_params.error.as_deref() {
         return redirect_with_oauth_error(&redirect_after, provider_error);
     }
-    let Some(code) = query_params
-        .code
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    else {
+    // Apple's code arrives only through its form post, never in this URL.
+    let code = if provider == OAuthProvider::Apple {
+        form_post_code.as_deref()
+    } else {
+        query_params.code.as_deref()
+    };
+    let Some(code) = code.map(str::trim).filter(|value| !value.is_empty()) else {
         return redirect_with_oauth_error(&redirect_after, "Missing OAuth code.");
     };
-    let config = match oauth_config(provider) {
-        Ok(config) => config,
+    let (profile, apple_tokens) = match apple::callback_profile(
+        provider,
+        code,
+        code_verifier.as_deref(),
+        form_post_user.as_deref(),
+    )
+    .await
+    {
+        Ok(found) => found,
         Err(message) => return redirect_with_oauth_error(&redirect_after, &message),
     };
-    let http = reqwest::Client::new();
-    let access_token = match exchange_oauth_code(&http, &config, code, code_verifier.as_deref())
-        .await
-    {
-        Ok(token) => token,
-        Err(_) => {
-            return redirect_with_oauth_error(&redirect_after, "Could not exchange OAuth code.");
-        }
-    };
-    let profile = match fetch_oauth_profile(&http, provider, &access_token).await {
-        Ok(profile) if !profile.provider_subject.trim().is_empty() => profile,
-        _ => return redirect_with_oauth_error(&redirect_after, "Could not load OAuth profile."),
-    };
+    let evidence_email = profile
+        .email
+        .as_deref()
+        .and_then(|e| validate_email(e).ok());
+    let evidence_hd = profile.hosted_domain.clone();
     let registration = if let (Some(public_key), Some(key_algorithm)) =
         (device_public_key, device_key_algorithm)
     {
@@ -296,8 +371,24 @@ pub(super) async fn oauth_callback(
         legacy_device_registration(&format!("oauth-{}-device", provider.id()))
     };
 
-    match complete_oauth_login(pool, provider, profile, &registration).await {
-        Ok((body, is_new_authorization)) => {
+    match complete_oauth_sign_in(pool, provider, profile, &registration, state.admission()).await {
+        Ok(OAuthSignIn {
+            body,
+            is_new_authorization,
+            evidence_verified,
+        }) => {
+            if let Some(tokens) = apple_tokens {
+                apple::keep_refresh_token(&state, &body.account.account_id, tokens).await;
+            }
+            let method = sign_in_method(provider);
+            let evidence = SignInEvidence {
+                method,
+                email: evidence_email.as_deref(),
+                email_verified: evidence_verified,
+                hosted_domain: evidence_hd.as_deref(),
+            };
+            let admission = state.organization_admission();
+            record_sign_in(pool, admission, &body.account.account_id, evidence).await;
             if is_new_authorization {
                 state
                     .events()
@@ -307,6 +398,15 @@ pub(super) async fn oauth_callback(
                         &body.session.device_id,
                     )
                     .await;
+            }
+            if let Some(return_to) = web_return_to {
+                return web_oauth_success(
+                    pool,
+                    &body.session.token,
+                    &return_to,
+                    replaces_session_token_id.as_deref(),
+                )
+                .await;
             }
             let mut url = redirect_after;
             let separator = if url.contains('#') { '&' } else { '#' };
@@ -333,6 +433,9 @@ pub(super) async fn oauth_callback(
                 existing_email_account_message(password_sign_in),
             )
         }
+        Err(OAuthLoginError::Admission(error)) => {
+            redirect_with_oauth_error_code(&redirect_after, error.code(), error.message())
+        }
         Err(OAuthLoginError::Database(error)) => {
             eprintln!("[oauth] finish {} login: {error}", provider.id());
             redirect_with_oauth_error(&redirect_after, "Could not finish OAuth login.")
@@ -340,148 +443,12 @@ pub(super) async fn oauth_callback(
     }
 }
 
-pub(super) async fn complete_oauth_login(
-    pool: &PgPool,
-    provider: OAuthProvider,
-    profile: OAuthProfile,
-    registration: &NormalizedDeviceRegistration,
-) -> Result<(AuthResponse, bool), OAuthLoginError> {
-    let now = Utc::now().to_rfc3339();
-    let normalized_email = profile
-        .email
-        .as_deref()
-        .and_then(|email| validate_email(email).ok());
-    let existing_identity: Option<(String,)> = query_as(
-        "SELECT account_id FROM cloud_account_identities WHERE provider = $1 AND provider_subject = $2",
-    )
-    .bind(provider.id())
-    .bind(&profile.provider_subject)
-    .fetch_optional(pool)
-    .await?;
-    let linked_email_account = match (&existing_identity, normalized_email.as_deref()) {
-        (None, Some(email)) => linkable_email_account(pool, email, profile.email_verified).await?,
-        _ => None,
-    };
-    let account_id = existing_identity
-        .map(|row| row.0)
-        .or(linked_email_account)
-        .unwrap_or_else(|| format!("acct_{}", uuid::Uuid::new_v4().simple()));
-    let display_name = clean_profile_display_name(profile.display_name.as_deref())
-        .or_else(|| profile.username.clone());
-    let provider_avatar_url = clean_profile_avatar_url(profile.avatar_url.as_deref());
-    let (avatar, is_new_account) =
-        resolve_oauth_account_avatar(pool, &account_id, provider_avatar_url.as_deref(), &now)
-            .await?;
-    let canonical_avatar_url = avatar.image_url();
-
-    let mut tx = pool.begin().await?;
-    query(
-        "INSERT INTO cloud_accounts (account_id, display_name, primary_email, avatar_url, created_at, updated_at, \
-            avatar_source, avatar_style, avatar_seed, avatar_renderer_version, avatar_version, avatar_updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $5, $6, $7, $8, $9, $10, $11) \
-         ON CONFLICT (account_id) DO UPDATE SET \
-           display_name = COALESCE(cloud_accounts.display_name, excluded.display_name), \
-           primary_email = COALESCE(cloud_accounts.primary_email, excluded.primary_email), \
-           avatar_url = excluded.avatar_url, \
-           avatar_source = excluded.avatar_source, \
-           avatar_style = excluded.avatar_style, \
-           avatar_seed = excluded.avatar_seed, \
-           avatar_renderer_version = excluded.avatar_renderer_version, \
-           avatar_version = excluded.avatar_version, \
-           avatar_updated_at = excluded.avatar_updated_at, \
-           updated_at = excluded.updated_at",
-    )
-    .bind(&account_id)
-    .bind(display_name.as_deref())
-    .bind(normalized_email.as_deref())
-    .bind(&canonical_avatar_url)
-    .bind(&now)
-    .bind(&avatar.source)
-    .bind(&avatar.style)
-    .bind(&avatar.seed)
-    .bind(&avatar.renderer_version)
-    .bind(avatar.version)
-    .bind(&avatar.updated_at)
-    .execute(&mut *tx)
-    .await?;
-
-    let identity_id = format!("oauth_{}_{}", provider.id(), uuid::Uuid::new_v4().simple());
-    query(
-        "INSERT INTO cloud_account_identities \
-         (identity_id, account_id, provider, provider_subject, provider_username, \
-          email, email_verified, avatar_url, created_at, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) \
-         ON CONFLICT (provider, provider_subject) DO UPDATE SET \
-           account_id = excluded.account_id, \
-           provider_username = excluded.provider_username, \
-           email = excluded.email, \
-           email_verified = excluded.email_verified, \
-           avatar_url = excluded.avatar_url, \
-           updated_at = excluded.updated_at",
-    )
-    .bind(&identity_id)
-    .bind(&account_id)
-    .bind(provider.id())
-    .bind(&profile.provider_subject)
-    .bind(profile.username.as_deref())
-    .bind(normalized_email.as_deref())
-    .bind(profile.email_verified)
-    .bind(&canonical_avatar_url)
-    .bind(&now)
-    .execute(&mut *tx)
-    .await?;
-
-    if profile.email_verified {
-        if let Some(email) = normalized_email.as_deref() {
-            mark_primary_email_verified(&mut tx, &account_id, email, &now).await?;
-        }
+fn sign_in_method(provider: OAuthProvider) -> SignInMethod {
+    match provider {
+        OAuthProvider::Google => SignInMethod::Google,
+        OAuthProvider::Github => SignInMethod::Github,
+        OAuthProvider::Apple => SignInMethod::Apple,
     }
-
-    let authorization_state = if is_new_account {
-        "confirmed"
-    } else {
-        "pending_review"
-    };
-    let authorized_device =
-        authorize_device(&mut tx, &account_id, registration, authorization_state).await?;
-    let is_new_authorization = authorized_device.is_new_authorization;
-    let device_id = authorized_device.device_id;
-    if is_new_authorization {
-        append_device_sync_event(
-            &mut tx,
-            &account_id,
-            "device.added",
-            &device_id,
-            registration.display_name.as_deref(),
-            authorization_state,
-        )
-        .await
-        .map_err(|_| sqlx_core::Error::Protocol("Could not append device sync event.".into()))?;
-    }
-    let issued = issue_session(
-        &mut *tx,
-        &account_id,
-        &device_id,
-        DEFAULT_SESSION_LIFETIME_DAYS,
-    )
-    .await
-    .map_err(|_| sqlx_core::Error::Protocol("Could not issue OAuth session.".into()))?;
-    tx.commit().await?;
-
-    let account = owner_account_response_row(pool, &account_id)
-        .await?
-        .ok_or(sqlx_core::Error::RowNotFound)?;
-    Ok((
-        AuthResponse {
-            account,
-            session: SessionResponse {
-                token: issued.plaintext_token,
-                expires_at: issued.expires_at.to_rfc3339(),
-                device_id,
-            },
-        },
-        is_new_authorization,
-    ))
 }
 
 #[cfg(test)]

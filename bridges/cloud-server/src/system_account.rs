@@ -1,7 +1,9 @@
-//! System: the server-managed account that posts notices, such as the
-//! Grounding intro and the line when someone joins a Grounding group.
-//! Clients show its messages as "System". It has no email, no sign-in and no
-//! agent of its own. Like PiP it is a service member: it belongs to the
+//! The notice account: the server-managed account that posts notices, such as
+//! the Grounding intro and the line when someone joins a Grounding group. It
+//! shows as "Facilitator", with the same name and picture as the System agent,
+//! so people see one Facilitator. It has no email, no sign-in and no agent of
+//! its own.
+//! Like the System agent it is a service member: it belongs to the
 //! conversations it posts in, but is never listed, counted or removable as a
 //! person.
 
@@ -14,23 +16,31 @@ use crate::avatars::{AGENT_AVATAR_STYLE, AVATAR_RENDERER_VERSION, HUMAN_AVATAR_S
 use crate::chat_sync::store::StoreError;
 
 pub const SYSTEM_ACCOUNT_ID: &str = "acct_kordi_system";
-pub const SYSTEM_DISPLAY_NAME: &str = "System";
+/// Matches the System agent's default name. `ensure_account` renames a row
+/// stored under the old name at startup.
+pub const SYSTEM_DISPLAY_NAME: &str = crate::system_agent::DEFAULT_SYSTEM_AGENT_NAME;
 
 /// Conversation kinds System may join.
 const SYSTEM_CONVERSATION_KINDS: &[&str] = &["group"];
 
-/// Whether `account_id` is a server-managed account: System, or PiP when it
-/// runs on this server.
+/// Whether `account_id` is a server-managed account: System, the Deleted
+/// account stand-in, or the System agent when it runs on this server.
 pub fn is_service_account(account_id: &str) -> bool {
-    account_id == SYSTEM_ACCOUNT_ID || crate::pip::service_account_id() == Some(account_id)
+    account_id == SYSTEM_ACCOUNT_ID
+        || account_id == crate::deleted_account::DELETED_ACCOUNT_ID
+        || crate::system_agent::service_account_id() == Some(account_id)
 }
 
 /// Every server-managed account id, System first.
 pub fn service_account_ids() -> Vec<String> {
-    std::iter::once(SYSTEM_ACCOUNT_ID)
-        .chain(crate::pip::service_account_id())
-        .map(str::to_string)
-        .collect()
+    [
+        SYSTEM_ACCOUNT_ID,
+        crate::deleted_account::DELETED_ACCOUNT_ID,
+    ]
+    .into_iter()
+    .chain(crate::system_agent::service_account_id())
+    .map(str::to_string)
+    .collect()
 }
 
 /// Creates System's account and the default agent profile that member

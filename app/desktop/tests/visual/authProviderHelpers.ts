@@ -20,8 +20,8 @@ export const catalog = JSON.parse(readFileSync(
   new URL('../../../../shared/omp-catalog/omp-provider-catalog.json', import.meta.url),
   'utf8',
 )) as CatalogPayload;
-// The app lists ChatGPT models newest first with GPT-6.1 Sol as the default,
-// and Claude models with Sonnet 5.5 first and as the default.
+// The app lists ChatGPT models newest first with GPT-6.2 Sol as the default,
+// and only the four current Claude models, Sonnet 5.5 first as the default.
 export const ompProvider = (id: string) => {
   const entry = catalog.providers.find((provider) => provider.id === id);
   if (!entry) throw new Error(`The pinned OMP catalog has no ${id} provider.`);
@@ -38,18 +38,19 @@ export const defaultModel = (id: string) => {
 export const secretLikeText = /token|secret|bearer|sk-|profile:|preview-(work|personal)/i;
 export const callbackHint = "After you approve in the browser it will land on a localhost page that cannot load. Copy that page's full address and paste it here.";
 // ChatGPT sign-in (OMP openai-codex) and API keys (OMP openai) share one OpenAI row.
-export const expectedProviderRows = 77;
+export const expectedProviderRows = 81;
 
-export async function openPreview(page: Page, variant: 'settings' | 'start' | 'login', options: { theme?: 'light' | 'dark'; provider?: string; method?: string; flags?: string[] } = {}) {
+export async function openPreview(page: Page, variant: 'settings' | 'start' | 'login', options: { theme?: 'light' | 'dark'; chatTheme?: string; provider?: string; method?: string; flags?: string[] } = {}) {
   const offOrigin: string[] = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (url.protocol.startsWith('http') && url.origin !== 'http://127.0.0.1:4174') offOrigin.push(url.href);
+    if (url.protocol.startsWith('http') && url.origin !== `http://127.0.0.1:${process.env.KORDI_VISUAL_PORT ?? '4174'}`) offOrigin.push(url.href);
   });
+  const chatTheme = options.chatTheme ? `&chatTheme=${encodeURIComponent(options.chatTheme)}` : '';
   const provider = options.provider ? `&provider=${encodeURIComponent(options.provider)}` : '';
   const method = options.method ? `&method=${encodeURIComponent(options.method)}` : '';
   const flags = (options.flags ?? []).map((flag) => `&${flag}=1`).join('');
-  await page.goto(`/tests/visual/authProviderConfig.html?variant=${variant}&theme=${options.theme ?? 'dark'}${provider}${method}${flags}`);
+  await page.goto(`/tests/visual/authProviderConfig.html?variant=${variant}&theme=${options.theme ?? 'dark'}${chatTheme}${provider}${method}${flags}`);
   await expect(page.getByRole('button', { name: /^Back( to providers)?$/ }).or(page.getByRole('textbox', { name: 'Search providers' }))).toBeVisible();
   return offOrigin;
 }

@@ -39,6 +39,10 @@ pub fn routes(state: Arc<ServerState>) -> Router {
             "/v1/cloud/connectors/:id/settings",
             put(super::settings::set_settings),
         )
+        .route(
+            "/v1/cloud/connectors/:id/settings/options",
+            get(super::setting_options::setting_options_route),
+        )
         .route("/v1/cloud/connectors/:id/audit", get(list_audit))
         .route(
             "/v1/cloud/connectors/:id/audit/declined",
@@ -94,10 +98,32 @@ async fn list_connectors(
         Ok(connectors) => connectors,
         Err(err) => return server_error("list connectors", err),
     };
+    let providers = provider_readiness(state.connectors());
     match store::account_agents(pool, &session.account_id).await {
-        Ok(agents) => Json(ConnectorListResponse { connectors, agents }).into_response(),
+        Ok(agents) => Json(ConnectorListResponse {
+            connectors,
+            agents,
+            providers,
+        })
+        .into_response(),
         Err(err) => server_error("list connector agents", err),
     }
+}
+
+pub(super) fn provider_readiness(
+    runtime: &super::ConnectorRuntime,
+) -> Vec<super::models::ConnectorProviderReadiness> {
+    super::providers::PROVIDER_SPECS
+        .iter()
+        .map(|spec| super::models::ConnectorProviderReadiness {
+            provider: spec.id,
+            oauth_ready: runtime.cipher.is_some()
+                && runtime
+                    .providers
+                    .get(spec.id)
+                    .is_some_and(|provider| provider.oauth_client().is_ok()),
+        })
+        .collect()
 }
 
 async fn start_oauth(
@@ -106,12 +132,19 @@ async fn start_oauth(
     Path(provider): Path<String>,
     Json(input): Json<OAuthStartRequest>,
 ) -> Response {
+    let Some(grant) = input.grant.tool_group(&provider) else {
+        return error(
+            "read_only_not_supported",
+            "This connector does not support a separate read-only connection.",
+            StatusCode::BAD_REQUEST,
+        );
+    };
     match oauth::start_grant(
         state.db_pool(),
         state.connectors(),
         &session.account_id,
         &provider,
-        input.grant,
+        grant,
         input.redirect_after.as_deref(),
     )
     .await
@@ -221,21 +254,25 @@ async fn oauth_callback(
     if let Some(target) = outcome.redirect_after.as_deref() {
         return Redirect::to(&oauth::callback_redirect_url(target, &outcome)).into_response();
     }
-    let (status, message) = match &outcome.result {
+    let (status, title, message) = match &outcome.result {
         Ok(_) => (
             StatusCode::OK,
+            "Connected",
             "Return to Kordi to finish connecting.".to_string(),
         ),
-        Err(err) => (StatusCode::BAD_REQUEST, err.message.clone()),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            "Not connected",
+            err.message.clone(),
+        ),
     };
-    (
-        status,
-        Html(format!(
-            "<!doctype html><meta charset=\"utf-8\"><title>Kordi</title><p>{}</p>",
-            html_escape(&message)
-        )),
-    )
-        .into_response()
+    (status, Html(oauth_result_page(title, &message))).into_response()
+}
+
+/// The page a connector sign-in ends on when no app is waiting for it.
+fn oauth_result_page(title: &str, message: &str) -> String {
+    let home = html_escape(&format!("{}/", crate::distribution::public_origin()));
+    crate::site_page::message_page(title, message, &home)
 }
 
 async fn load_live(

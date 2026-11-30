@@ -1,7 +1,15 @@
 #[path = "chat_sync_e2e/attachment_actions.rs"]
 mod attachment_actions;
+#[path = "chat_sync_e2e/channels.rs"]
+mod channels;
 #[path = "chat_sync_e2e/group_avatars.rs"]
 mod group_avatars;
+#[path = "chat_sync_e2e/group_closed.rs"]
+mod group_closed;
+#[path = "chat_sync_e2e/group_leave.rs"]
+mod group_leave;
+#[path = "chat_sync_e2e/group_lifecycle.rs"]
+mod group_lifecycle;
 #[path = "chat_sync_e2e/live_photos.rs"]
 mod live_photos;
 #[path = "chat_sync_e2e/thread_attention.rs"]
@@ -29,6 +37,10 @@ mod membership;
 mod message_mutations;
 #[path = "chat_sync_e2e/reactions.rs"]
 mod reactions;
+#[path = "chat_sync_e2e/receipts.rs"]
+mod receipts;
+#[path = "chat_sync_e2e/receipts_membership.rs"]
+mod receipts_membership;
 #[path = "chat_sync_e2e/session_pins.rs"]
 mod session_pins;
 #[path = "chat_sync_e2e/session_visibility.rs"]
@@ -110,6 +122,7 @@ async fn direct_person_creation_uses_one_server_owned_identity() {
             shared_title: None,
             client_session_id: "session:direct-person:stale:first".to_string(),
             member_account_ids: vec![peer.clone()],
+            organization_id: None,
         },
     )
     .await
@@ -128,6 +141,7 @@ async fn direct_person_creation_uses_one_server_owned_identity() {
             shared_title: None,
             client_session_id: "session:direct-person:stale:second".to_string(),
             member_account_ids: vec![owner.clone()],
+            organization_id: None,
         },
     )
     .await
@@ -145,6 +159,7 @@ async fn direct_person_creation_uses_one_server_owned_identity() {
                 shared_title: Some("Obsolete seed".to_string()),
                 client_session_id: "session:seed:obsolete-direct".to_string(),
                 member_account_ids: vec![peer],
+                organization_id: None,
             },
         )
         .await,
@@ -167,6 +182,7 @@ async fn message_sync_is_idempotent_ordered_and_convergent_across_members() {
         shared_title: Some("Initial title".to_string()),
         client_session_id: direct_person_session_id(&owner, &peer),
         member_account_ids: vec![peer.clone()],
+        organization_id: None,
     };
     let created = store::create_conversation(&pool, &owner, create_request.clone())
         .await
@@ -199,6 +215,7 @@ async fn message_sync_is_idempotent_ordered_and_convergent_across_members() {
             shared_title: Some("Initial title".to_string()),
             client_session_id: created.value.legacy_session_id.clone().unwrap(),
             member_account_ids: vec![owner.clone()],
+            organization_id: None,
         },
     )
     .await
@@ -356,12 +373,14 @@ async fn message_sync_is_idempotent_ordered_and_convergent_across_members() {
     assert_eq!(stale.last_delivered_sequence, 1);
     assert_eq!(stale.last_read_sequence, 1);
 
+    // The owner delivering their own message tells only the owner; the peer
+    // reading it tells the peer and the owner, its author.
     assert_eq!(sync_head(&pool, &owner).await.0, 6);
-    assert_eq!(sync_head(&pool, &peer).await.0, 5);
+    assert_eq!(sync_head(&pool, &peer).await.0, 4);
     let bootstrap = store::bootstrap(&pool, &peer)
         .await
         .expect("bootstrap peer state");
-    assert_eq!(bootstrap.stream_seq, 5);
+    assert_eq!(bootstrap.stream_seq, 4);
     assert_eq!(bootstrap.conversations.len(), 1);
     assert_eq!(bootstrap.latest_messages.len(), 1);
     assert_eq!(
@@ -430,6 +449,7 @@ async fn retention_advances_the_cursor_floor_before_replay_rows_are_deleted() {
             shared_title: None,
             client_session_id: direct_person_session_id(&owner, &peer),
             member_account_ids: vec![peer.clone()],
+            organization_id: None,
         },
     )
     .await

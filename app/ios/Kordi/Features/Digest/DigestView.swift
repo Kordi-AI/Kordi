@@ -259,13 +259,14 @@ struct DigestView: View {
                 Button { selectedSheet = .calendarSettings } label: { Label("Calendar settings", systemImage: "gearshape") }
                 Button { selectedSheet = .imports } label: { Label("Import ICS", systemImage: "square.and.arrow.down") }
             }.font(.subheadline).buttonStyle(.plain).foregroundStyle(.secondary)
-            if !remindersAllowed { Text("Events are saved, but notifications are off. Enable them in Settings to receive reminders.").font(.caption).foregroundStyle(.secondary) }
+            if !remindersAllowed { reminderPermissionLine }
             HStack {
                 Text(month.formatted(.dateTime.month(.wide).year())).font(.title3.weight(.semibold))
                 Spacer(minLength: 4)
                 Button { changeMonth(-1) } label: { Image(systemName: "chevron.left") }.accessibilityLabel("Previous month")
                 Button("Today") { month = Date(); selectedCalendarDay = month }.font(.caption)
                 Button { changeMonth(1) } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Next month")
+                Button { selectedSheet = .event(DigestDate.newEvent(on: selectedCalendarDay)) } label: { Image(systemName: "plus") }.accessibilityLabel("New event")
             }.buttonStyle(.plain)
             DigestMonthGrid(month: month, events: events, candidates: calendarCandidates, selectedDay: $selectedCalendarDay, onSelect: { selectedSheet = .event($0) }, onReview: reviewCalendarCandidate)
             if events.isEmpty, calendarReadState == .content, !model.digestMutationState.hasPendingRemoval { Text("No saved events.").font(.footnote).foregroundStyle(.secondary) }
@@ -367,7 +368,7 @@ struct DigestView: View {
             selectedSheet = nil
         }
         case .imports: DigestImportView(existing: events) { incoming in let report = try await model.importDigestCalendar(incoming); model.requestDigestCalendarSync(); if let id = model.account?.accountId { await load(accountId: id) }; return report }
-        case .calendarSettings: DigestCalendarSettingsView(sync: model.digestCalendarSync, preferences: model.digestCalendarSyncPreferences()) { model.updateDigestCalendarSyncPreferences($0) }
+        case .calendarSettings: DigestCalendarSettingsView(app: model, sync: model.digestCalendarSync, preferences: model.digestCalendarSyncPreferences()) { model.updateDigestCalendarSyncPreferences($0) }
         case .details: ScrollView { VStack(alignment: .leading, spacing: 16) { Text("Your digest updates after your conversations go quiet. Pull to refresh to update it now."); Text("Open work stays in the digest until later evidence resolves it."); Text("\(sources.count) source messages are currently included. Only accessible sources may be opened.").foregroundStyle(.secondary) }.padding() }.navigationTitle("How Digest updates")
         }
     }
@@ -411,14 +412,31 @@ struct DigestView: View {
                 await DigestCalendarService.clearReminders()
                 await notifications.refreshAuthorizationState(registerIfAllowed: true)
                 remindersAllowed = notifications.authorizationState.canRegisterForRemoteNotifications
-            } else { remindersAllowed = try await DigestCalendarService.syncReminders(accountId: accountId, events: nextEvents, isCurrentAccount: { model.account?.accountId == accountId }) }
+            } else {
+                remindersAllowed = try await DigestCalendarService.syncReminders(accountId: accountId, events: nextEvents, isCurrentAccount: { model.account?.accountId == accountId })
+                if !remindersAllowed { await notifications.refreshAuthorizationState() }
+            }
         } catch { if shouldRecordLoadError(error, accountId: accountId, revision: revision) { calendarLoadError = error.localizedDescription } }
     }
     private func shouldRecordLoadError(_ error: Error, accountId: String, revision: Int) -> Bool {
         CloudTransportErrorPolicy.shouldSurface(error, taskIsCancelled: Task.isCancelled)
             && revision == loadRevision && model.account?.accountId == accountId
     }
-    private func refresh() async { isRefreshing = true; defer { isRefreshing = false }; await perform { try await model.refreshRollingDigest() }; if let id = model.account?.accountId { await load(accountId: id) } }
-    private func requestReminders() async { if remoteReminders { await notifications.requestAuthorization(); remindersAllowed = notifications.authorizationState.canRegisterForRemoteNotifications; return }; guard let id = model.account?.accountId else { return }; await perform { remindersAllowed = try await DigestCalendarService.syncReminders(accountId: id, events: events, requestPermission: true, isCurrentAccount: { model.account?.accountId == id }) } }
-    private func perform(_ operation: () async throws -> Void) async { do { try await operation(); error = nil } catch { self.error = error.localizedDescription } }
+    private func refresh() async { guard model.requireAIConsent() else { return }; isRefreshing = true; defer { isRefreshing = false }; await perform { try await model.refreshRollingDigest() }; if let id = model.account?.accountId { await load(accountId: id) } }
+    /// Allow asks iOS only from this tap; once iOS has an answer, only Settings can change it.
+    private var reminderPermissionLine: some View {
+        HStack(spacing: 8) {
+            Text("Notifications are off.")
+            if notifications.authorizationState == .notDetermined {
+                Button("Allow") { Task { await requestReminders() } }
+            } else {
+                Button("Open Settings") { notifications.openSystemSettings() }
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(Color.orange)
+        .accessibilityElement(children: .combine)
+    }
+    private func requestReminders() async { if remoteReminders { await notifications.requestAuthorization(); remindersAllowed = notifications.authorizationState.canRegisterForRemoteNotifications; return }; guard let id = model.account?.accountId else { return }; await perform { remindersAllowed = try await DigestCalendarService.syncReminders(accountId: id, events: events, requestPermission: true, isCurrentAccount: { model.account?.accountId == id }) }; await notifications.refreshAuthorizationState() }
+    private func perform(_ operation: () async throws -> Void) async { do { try await operation(); error = nil } catch { model.noteIfAIConsentRequired(error); self.error = model.userFacing(error, fallback: error.localizedDescription) } }
 }

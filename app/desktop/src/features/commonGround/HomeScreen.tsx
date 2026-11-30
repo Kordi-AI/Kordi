@@ -1,15 +1,16 @@
 import { ChevronRight } from 'lucide-react';
 
+import { BuildScreen } from './BuildScreen';
 import { profileDesign, type CgCardDesign } from './cardDesign';
 import { peopleCount, roomTitle, topicCount } from './format';
 import type { CgHost } from './host';
 import { PairCodePanel } from './PairCodePanel';
-import { UnbuiltCardRow } from './UnbuiltCardRow';
 import { CgAvatar, CgNotice, CgScore, CgTag } from './parts';
 import { CardGlyph, CardSwatch } from './ProfileCard';
 import { personTitle } from './profiles';
-import { currentProfile, hasAnyCard, type CgState, type CommonGroundStore } from './store';
+import { currentProfile, type CgState, type CommonGroundStore } from './store';
 import { CG_TOPIC_SECTIONS, type CgRoomSummary } from './types';
+import { buildScreenKey, ownerIsCurrent, selectedCardUnbuilt } from './wallet';
 
 /** The first run: one suggested card, or the current profile, with Build. */
 export function EmptyWallet({ state, store }: { state: CgState; store: CommonGroundStore }) {
@@ -43,35 +44,38 @@ function RoomRow({ room, state, store }: { room: CgRoomSummary; state: CgState; 
   );
 }
 
-/** Your card: the swatch, the name and its topics; the chevron opens the card page, or Build when it has none. */
+/** Your card: the swatch, the name and its topics; the chevron opens the card page. */
 function YourCard({ state, store }: { state: CgState; store: CommonGroundStore }) {
-  const card = state.owner?.card;
+  const ready = ownerIsCurrent(state);
+  const card = ready ? state.owner?.card : null;
   const profile = currentProfile(state);
   const design: CgCardDesign = profile ? profileDesign(profile) : 'work';
   const name = profile?.name ?? 'Your card';
-  if (!card) return <UnbuiltCardRow state={state} store={store} />;
-  const topics = CG_TOPIC_SECTIONS.flatMap(([key]) => card[key]);
+  const topics = card ? CG_TOPIC_SECTIONS.flatMap(([key]) => card[key]) : [];
   return (
-    <div className="cg-panel cg-yours">
-      <button type="button" className="cg-mrow" aria-label={`Open ${name}`} onClick={() => store.open({ name: 'card' })}>
+    <div className="cg-panel cg-yours" aria-busy={!ready}>
+      <button type="button" className="cg-mrow" aria-label={`Open ${name}`} disabled={!ready} onClick={() => store.open({ name: 'card' })}>
         <CardSwatch design={design} />
         <span className="cg-mrow-text"><span className="cg-mrow-title">{name}</span></span>
         <ChevronRight className="cg-mrow-chev" aria-hidden="true" />
       </button>
       <div className="cg-yours-tags">
-        {topics.map((topic) => <CgTag key={topic} topic={topic} muted={card.hidden.includes(topic)} small />)}
+        {topics.map((topic) => <CgTag key={topic} topic={topic} muted={card?.hidden.includes(topic)} small />)}
       </div>
     </div>
   );
 }
 
-export function HomeScreen({ state, store }: { state: CgState; store: CommonGroundStore; host?: CgHost }) {
-  if (!hasAnyCard(state)) return <EmptyWallet state={state} store={store} />;
+export function HomeScreen({ state, store, host }: { state: CgState; store: CommonGroundStore; host?: CgHost }) {
+  if (selectedCardUnbuilt(state)) {
+    // Build opens in place; the help demo has no host and keeps the empty card.
+    return host ? <BuildScreen key={buildScreenKey(state)} state={state} store={store} host={host} /> : <EmptyWallet state={state} store={store} />;
+  }
   return (
     <div className="cg-home">
       <h2 className="cg-msec">Your card</h2>
       <YourCard state={state} store={store} />
-      <PairCodePanel state={state} store={store} />
+      <PairCodePanel state={state} store={store} nearby={Boolean(host?.nearby && state.profilesOn)} />
       <CgNotice text={state.notice} />
       {state.support.rooms && state.roomList.length ? (
         <>

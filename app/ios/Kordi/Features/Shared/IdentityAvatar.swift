@@ -13,12 +13,29 @@ struct IdentityAvatar: View {
     /// False leaves the person fallback as a plain fill, for avatars under an overlay.
     var showsInitials = true
 
+    /// The picture to load, if any. The Deleted account stand-in has none: no
+    /// remote image and no generated one.
+    var resolvedImageSource: String? { normalizedImageSource }
+
+    /// The Deleted account stand-in: one flat muted square for every deleted
+    /// account, with nothing drawn in it. A generated avatar could share its
+    /// colours with a real person's, the viewer's own included.
+    static func isDeletedAccount(name: String, seed: String?, kind: ConversationKind) -> Bool {
+        guard kind == .person else { return false }
+        if KordiDeletedAccount.isStandIn(seed) { return true }
+        // A quote of a message this iPhone has not loaded names only its sender.
+        let seed = seed?.nonEmpty
+        return (seed == nil || seed == name) && KordiDeletedAccount.isDisplayName(name)
+    }
+
+    var showsDeletedAccountPlaceholder: Bool { Self.isDeletedAccount(name: name, seed: seed, kind: kind) }
+
     private var normalizedImageSource: String? {
-        if isPip || isSystem { return nil }
+        if isSystemAgent || isSystem || showsDeletedAccountPlaceholder { return nil }
         if let source = AvatarImageLoader.normalizedSource(imageSource) { return source }
-        guard kind == .agent, !isKordiSupport, let seed = seed?.nonEmpty else { return nil }
+        guard kind != .group, !isKordiSupport, let seed = seed?.nonEmpty else { return nil }
         return CanonicalAvatarSystem.previewURL(
-            style: CanonicalAvatarSystem.agentStyle,
+            style: kind == .person ? CanonicalAvatarSystem.humanStyle : CanonicalAvatarSystem.agentStyle,
             seed: seed
         )?.absoluteString
     }
@@ -27,8 +44,8 @@ struct IdentityAvatar: View {
         KordiSupportIdentity.matches(name: name, seed: seed)
     }
 
-    private var isPip: Bool {
-        KordiPipIdentity.matches(name: name, seed: seed)
+    private var isSystemAgent: Bool {
+        KordiSystemAgentIdentity.matches(name: name, seed: seed)
     }
 
     private var isSystem: Bool { KordiSystemIdentity.matches(seed: seed) }
@@ -52,7 +69,10 @@ struct IdentityAvatar: View {
 
     @ViewBuilder
     private var fallback: some View {
-        if isSystem || isPip {
+        if showsDeletedAccountPlaceholder {
+            // The muted placeholder surface, with no glyph, initials or image.
+            Rectangle().fill(Color(uiColor: .secondarySystemFill))
+        } else if isSystem || isSystemAgent {
             KordiSystemAvatar()
         } else if isKordiSupport {
             KordiSupportAvatar()
@@ -134,36 +154,53 @@ struct AvatarActionPill: View {
     }
 }
 
-/// The built-in plan agent. Its account still posts plans, but the app shows
-/// it as System with the gray Kordi bird, like every server notice.
-enum KordiPipIdentity {
+/// Facilitator is the system-managed agent for group conversations.
+enum KordiSystemAgentIdentity {
+    // The stored ids keep the agent's old name.
     static let accountId = "acct_kordi_pip"
     static let agentId = "cloud_agent_kordi_pip"
+    static let displayName = "Facilitator"
+    static let messageKind = "facilitator-message"
+    /// The mention the server answers as the Facilitator. It names no agent,
+    /// so it never routes to a person's agent.
+    static let mentionTargetId = "agent:cloud-agent:\(accountId)"
+    static let mentionTarget = ComposerMentionTarget(
+        id: mentionTargetId,
+        displayName: displayName,
+        kind: .agent,
+        accountId: accountId,
+        agentId: nil,
+        ownerName: nil,
+        avatarSource: nil
+    )
+    static let avatar = ConversationAvatarIdentity(name: displayName, source: nil, seed: accountId)
     /// The name the agent's account carried before it showed as System.
     static let legacyName = "PiP"
 
     /// The legacy name, in any capitalisation, so messages loaded before the
     /// server rename still show as System.
-    static func isPipName(_ name: String?) -> Bool {
+    static func isLegacyName(_ name: String?) -> Bool {
         name?.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare(legacyName) == .orderedSame
     }
 
-    static func isPip(accountId: String?) -> Bool {
+    static func isSystemAgent(accountId: String?) -> Bool {
         accountId?.trimmingCharacters(in: .whitespacesAndNewlines) == Self.accountId
     }
 
     static func matches(name: String?, seed: String?) -> Bool {
         let normalizedSeed = seed?.trimmingCharacters(in: .whitespacesAndNewlines)
         if normalizedSeed == accountId || normalizedSeed == agentId { return true }
-        return isPipName(name) && (normalizedSeed?.isEmpty ?? true)
+        return isLegacyName(name) && (normalizedSeed?.isEmpty ?? true)
     }
 }
 
 enum KordiSupportIdentity {
     static let accountId = "acct_kordi_support"
     static let agentId = "cloud_agent_kordi_support"
-    static let displayName = "Kordi Support"
+    static let displayName = "KordiSpot"
+    /// Earlier names, still recognized in cached chats and contacts.
+    static let legacyDisplayNames = ["Kordi Support"]
     private static let systemAgentSessionPrefix = "session:direct-system-agent:"
 
     static func sessionId(for accountId: String) -> String {
@@ -173,7 +210,10 @@ enum KordiSupportIdentity {
     static func matches(name: String?, seed: String?) -> Bool {
         let normalizedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedSeed = seed?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalizedName?.localizedCaseInsensitiveCompare(displayName) == .orderedSame
+        let nameMatches = normalizedName.map { name in
+            ([displayName] + legacyDisplayNames).contains { name.localizedCaseInsensitiveCompare($0) == .orderedSame }
+        } ?? false
+        return nameMatches
             || normalizedSeed == accountId
             || normalizedSeed == agentId
     }
@@ -185,14 +225,14 @@ enum KordiSupportIdentity {
     }
 }
 
-/// Kordi Support: the ink paper-cut bird on white, in both color schemes.
+/// KordiSpot: the ink paper-cut bird on white with an amber question-mark wing, in both color schemes.
 private struct KordiSupportAvatar: View {
     var body: some View {
         GeometryReader { proxy in
             let side = min(proxy.size.width, proxy.size.height)
             ZStack {
                 Color.white
-                KordiMark(size: side * 0.86)
+                KordiMark(size: side * 0.86, wing: .questionMark)
                     .environment(\.colorScheme, .light)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -300,7 +340,7 @@ enum AvatarImageLoader {
         guard let url = URL(string: value),
               let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme) else { return nil }
-        return value
+        return CanonicalAvatarSystem.humanPresentationURL(from: url)?.absoluteString ?? value
     }
 
     static func image(from source: String) async -> UIImage? {

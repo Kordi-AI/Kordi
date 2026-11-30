@@ -5,7 +5,8 @@
 //! The run row then ends `cancelled` or `failed` while every other device still
 //! shows the `processing` reply. This module publishes the terminal reply for
 //! such a run once, through the same delivery paths a Cloud runner failure
-//! uses.
+//! uses. Agent exchange runs are left out: their exchange already publishes
+//! their outcome, and its reconcile sweep recovers their lapsed leases.
 
 use std::time::Duration;
 
@@ -133,8 +134,8 @@ async fn terminal_response_state(
 }
 
 /// Publishes the terminal reply of an ended user request that has none and
-/// returns its message ID. Scheduled, digest, PiP, and background-session
-/// runs keep their own lifecycles and are skipped.
+/// returns its message ID. Scheduled, digest, System agent, and
+/// background-session runs keep their own lifecycles and are skipped.
 pub async fn publish_missing_terminal_response(
     pool: &PgPool,
     run_id: &str,
@@ -172,9 +173,11 @@ pub async fn publish_terminal_response(
         || crate::document_shares::agents::is_comment_request(&request_id)
         || run_id.starts_with(crate::digest::RUN_PREFIX)
         || super::super::import_runs::is_import_run(run_id)
-        || run_id.starts_with(crate::pip::RUN_PREFIX)
+        || super::super::factory_runs::is_factory_run(run_id)
+        || run_id.starts_with(crate::system_agent::RUN_PREFIX)
         || run_id.starts_with(crate::common_ground::RUN_PREFIX)
         || run_id.starts_with(crate::proactive::RUN_PREFIX)
+        || run_id.starts_with(crate::personal_agent::RUN_PREFIX)
         || terminal_response_state(
             pool,
             ReplyScope {
@@ -214,6 +217,7 @@ pub async fn publish_terminal_response(
             request_message_id: &request_id,
             response_text: text,
             delivery_state,
+            failure_code: None,
         },
     )
     .await?
@@ -274,14 +278,15 @@ fn run_status_for_reply(state: &str) -> &'static str {
 /// a grace period: a Cloud runner takes over an expired desktop lease within
 /// seconds when it can, so a run still held by the desktop after the grace has
 /// lost its executor (for example a project chat that runs only on its Mac).
-/// A memory import that timed out fails first (`import_runs::expire_stale`).
+/// Memory imports and Factory tests that timed out fail before this sweep.
 pub(crate) async fn release_lost_desktop_runs(pool: &PgPool) -> RunResult<()> {
     super::super::import_runs::expire_stale(pool, None).await?;
+    super::super::factory_runs::expire_stale(pool, None).await?;
     let lapsed: Vec<(String, String, String, String, String)> = query_as(
         "SELECT run_id, owner_account_id, session_id, request_message_id, created_at \
          FROM cloud_agent_fallback_runs run \
          WHERE execution_backend = 'desktop' AND status IN ('leased', 'running') \
-           AND NOT legacy_duplicate AND subsession_id IS NULL \
+           AND NOT legacy_duplicate AND subsession_id IS NULL AND NOT starts_with(request_message_id, 'agent-exchange:') \
            AND lease_expires_at IS NOT NULL AND lease_expires_at::timestamptz <= now() \
            AND NOT EXISTS(SELECT 1 FROM cloud_agent_subsession_chat chat WHERE chat.run_id = run.run_id) \
          ORDER BY lease_expires_at LIMIT $1",
@@ -314,7 +319,7 @@ pub(crate) async fn release_lost_desktop_runs(pool: &PgPool) -> RunResult<()> {
         "UPDATE cloud_agent_fallback_runs run SET status = 'cancelled', \
            error_code = 'desktop_executor_lost', completed_at = lease_expires_at, updated_at = now()::text \
          WHERE execution_backend = 'desktop' AND status IN ('leased', 'running') \
-           AND NOT legacy_duplicate AND subsession_id IS NULL \
+           AND NOT legacy_duplicate AND subsession_id IS NULL AND NOT starts_with(request_message_id, 'agent-exchange:') \
            AND lease_expires_at IS NOT NULL \
            AND lease_expires_at::timestamptz < now() - make_interval(mins => $1::INT) \
            AND NOT EXISTS(SELECT 1 FROM cloud_agent_subsession_chat chat WHERE chat.run_id = run.run_id)",
@@ -334,7 +339,7 @@ pub async fn backfill_terminal_responses(pool: &PgPool, window_minutes: i64) -> 
     let runs: Vec<(String,)> = query_as(
         "SELECT run_id FROM cloud_agent_fallback_runs \
          WHERE execution_backend = 'desktop' AND status IN ('cancelled', 'failed') \
-           AND NOT legacy_duplicate AND subsession_id IS NULL \
+           AND NOT legacy_duplicate AND subsession_id IS NULL AND NOT starts_with(request_message_id, 'agent-exchange:') \
            AND COALESCE(completed_at, updated_at)::timestamptz > now() - make_interval(mins => $1::INT) \
          ORDER BY COALESCE(completed_at, updated_at) DESC LIMIT $2",
     )
@@ -364,6 +369,9 @@ pub fn spawn(pool: PgPool) {
             interval.tick().await;
             if let Err(error) = super::stop::release_stopped_runs(&pool).await {
                 eprintln!("[cloud_agent_runtime] stopped run sweep: {error}");
+            }
+            if let Err(error) = super::attempts::fail_exhausted_runs(&pool).await {
+                eprintln!("[cloud_agent_runtime] exhausted run sweep: {error}");
             }
             if releases.is_multiple_of(BACKFILL_EVERY_RELEASES) {
                 if let Err(error) =

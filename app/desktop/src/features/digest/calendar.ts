@@ -1,3 +1,4 @@
+import { publicAssetPath } from '@/lib/publicAsset';
 import type { CalendarEvent, CalendarConnection, DeviceCalendarAccess, DeviceCalendarEvent } from './types';
 import { isNativeDesktopShell } from '@/lib/desktop';
 
@@ -23,24 +24,38 @@ export function eventOnDay(event: Pick<CalendarEvent,'startAt'|'endAt'|'allDay'>
   const last=event.endAt?dateKey(new Date(new Date(event.endAt).getTime()-1)):start;
   return day>=start&&day<=last;
 }
+/**
+ * A blank personal event for the editor, one hour long: at `minuteOfDay` on `day` when a time
+ * slot was chosen, otherwise at the next full hour (today, or that hour on another day).
+ */
+export function newCalendarEvent(day?: string|null, minuteOfDay?: number|null, now = new Date()): CalendarEvent {
+  const nextHour=new Date(now);nextHour.setMinutes(0,0,0);nextHour.setHours(nextHour.getHours()+1);
+  let start=nextHour;
+  if(minuteOfDay!=null){start=new Date(`${day??dateKey(now)}T00:00:00`);start.setHours(0,minuteOfDay);}
+  else if(day&&day!==dateKey(now)){start=new Date(`${day}T00:00:00`);start.setHours(nextHour.getHours());}
+  return {id:`manual-${crypto.randomUUID()}`,title:'',startAt:start.toISOString(),endAt:new Date(start.getTime()+3_600_000).toISOString(),
+    reminderAt:null,allDay:false,sourceIds:[],description:'',revision:0};
+}
 type ImportedEvent = { id: string; title: string; startAt: string; endAt: string; allDay: boolean; date: string; endDateExclusive: string; description: string };
 type WorkerReply = { error?: string; result?: { events: ImportedEvent[]; warnings: string[] } };
 export type CalendarImport = { events: CalendarEvent[]; warnings: string[] };
 export async function importCalendar(text: string, from: string, to: string): Promise<CalendarImport> {
   // Blob workers also work with the packaged desktop app's custom URL scheme.
   const scripts = await Promise.all(['ical.js', 'import.js'].map(async name => {
-    const response = await fetch(new URL(`/digest/${name}`, window.location.href), { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(new URL(publicAssetPath(`digest/${name}`), window.location.href), { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error('Could not load the calendar reader.');
     return response.text();
   }));
   const scriptUrl = URL.createObjectURL(new Blob([...scripts, '\nonmessage=({data})=>{try{postMessage({result:DigestICS.parse(data.text,data.from,data.to)});}catch(error){postMessage({error:error.message});}};'], { type: 'text/javascript' }));
   let worker: Worker;
-  try { worker = new Worker(scriptUrl); } finally { URL.revokeObjectURL(scriptUrl); }
+  try { worker = new Worker(scriptUrl); } catch (error) { URL.revokeObjectURL(scriptUrl); throw error; }
+  // WebKit loads the blob asynchronously; keep its URL alive until the worker finishes.
+  const dispose = () => { worker.terminate(); URL.revokeObjectURL(scriptUrl); };
   return new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>{worker.terminate();reject(new Error('Calendar processing timed out. Export a smaller date range.'));},5000);
-    worker.onerror=()=>{clearTimeout(timer);worker.terminate();reject(new Error('Could not read this calendar.'));};
+    const timer=setTimeout(()=>{dispose();reject(new Error('Calendar processing timed out. Export a smaller date range.'));},5000);
+    worker.onerror=()=>{clearTimeout(timer);dispose();reject(new Error('Could not read this calendar.'));};
     worker.onmessage=async({data}:MessageEvent<WorkerReply>)=>{
-      clearTimeout(timer);worker.terminate();
+      clearTimeout(timer);dispose();
       if(data.error||!data.result){reject(new Error(data.error||'The calendar response was invalid.'));return;}
       try {
         const events=await Promise.all(data.result.events.map(async(event: ImportedEvent)=>{
@@ -51,7 +66,7 @@ export async function importCalendar(text: string, from: string, to: string): Pr
         resolve({events,warnings:data.result.warnings});
       }catch(error){reject(error instanceof Error?error:new Error('Could not read the calendar.'));}
     };
-    worker.postMessage({text,from,to});
+    try { worker.postMessage({text,from,to}); } catch (error) { clearTimeout(timer); dispose(); reject(error instanceof Error ? error : new Error('Could not start the calendar reader.')); }
   });
 }
 export async function connectedCalendars():Promise<CalendarConnection[]> {

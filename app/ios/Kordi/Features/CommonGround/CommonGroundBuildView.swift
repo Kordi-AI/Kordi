@@ -8,9 +8,12 @@ struct CommonGroundBuildView: View {
     @Environment(\.dismiss) private var dismiss
     /// Set on first run, where this screen is the root; nil when pushed.
     var onClose: (() -> Void)? = nil
+    @State private var editing: CommonGroundProfileEditTarget?
+    @State private var includeConnectedAccounts: Bool?
     @State private var memory = false
     @State private var links = ""
     @State private var notes = ""
+    @FocusState private var notesFocused: Bool
     @StateObject private var device = CommonGroundDeviceAccess()
     @StateObject private var kordiSources = CommonGroundBuildSources()
     @State private var deviceIncluded: Set<CommonGroundDeviceSource> = []
@@ -23,14 +26,21 @@ struct CommonGroundBuildView: View {
         }
     }
 
+    private var usesConnectedAccounts: Bool {
+        if let includeConnectedAccounts { return includeConnectedAccounts }
+        guard let profile = model.currentProfile else { return true }
+        return profile.hasCard || profile.focusLine == nil
+    }
+
     private var choices: CommonGroundBuildChoices {
         CommonGroundBuildChoices(
             memoryOn: memory && showsMemory,
             memoryCount: showsMemory ? kordiSources.memoryCount : nil,
-            connectedCount: showsConnectors ? kordiSources.connectedCount : 0,
+            connectedCount: showsConnectors && usesConnectedAccounts ? kordiSources.connectedCount : 0,
             device: deviceItems,
             links: links,
-            notes: notes
+            notes: notes,
+            profileFocus: model.currentProfile?.focus
         )
     }
 
@@ -47,8 +57,37 @@ struct CommonGroundBuildView: View {
                 sources
             }
         }
+        .commonGroundProfileEditor($editing, onDelete: back)
         .onChange(of: model.isBuilding) { wasBuilding, building in
             if wasBuilding, !building, model.hasCard, !model.buildFailed, onClose == nil { dismiss() }
+        }
+    }
+
+    /// One line per link the last build could not read, saying why, for links still in the box. A link
+    /// to a site that needs sign-in is flagged as soon as it is typed, and Notes is offered instead.
+    @ViewBuilder
+    private var unreadLinks: some View {
+        let unread = CommonGroundLinks.current(model.owner?.build.unreadLinks ?? [], in: links)
+        let signIn = CommonGroundLinks.signInLinks(links, unread: unread)
+        if !unread.isEmpty || !signIn.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(unread, id: \.url) { link in
+                    Text(link.line).foregroundStyle(.red)
+                }
+                ForEach(signIn, id: \.self) { url in
+                    Text(CommonGroundLinks.line(url: url, reason: "sign_in")).foregroundStyle(.secondary)
+                }
+                Button("Paste the text into Notes") { notesFocused = true }
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .underline()
+                    .buttonStyle(.plain)
+                    .padding(.top, 2)
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
+            .padding(.top, -8)
         }
     }
 
@@ -61,6 +100,12 @@ struct CommonGroundBuildView: View {
             CommonGroundHero(title: model.buildTitle, status: model.currentProfile?.focusLine ?? "") {
                 CommonGroundAvatar(person: model.me, size: 92)
             }
+            if let profile = model.currentProfile {
+                Button(role: .destructive) { editing = .init(action: .delete, profile: profile) } label: {
+                    Label("Delete profile", systemImage: "trash")
+                }
+                .disabled(model.busy != nil)
+            }
             VStack(spacing: 16) {
                 if showsConnectors || showsMemory {
                     CommonGroundKordiSources(
@@ -68,6 +113,7 @@ struct CommonGroundBuildView: View {
                         showsConnectors: showsConnectors,
                         showsMemory: showsMemory,
                         memoryOn: $memory,
+                        includeConnectedAccounts: Binding(get: { usesConnectedAccounts }, set: { includeConnectedAccounts = $0 }),
                         onSetUp: { setupProvider = $0 }
                     )
                 }
@@ -80,8 +126,10 @@ struct CommonGroundBuildView: View {
                 CommonGroundSection(title: "Links") {
                     field("Homepage; ORCID; papers", text: $links)
                 }
+                unreadLinks
                 CommonGroundSection(title: "Notes") {
-                    field("What are you working on?", text: $notes)
+                    field(model.activeProfileKind.notesHint, text: $notes)
+                        .focused($notesFocused)
                 }
                 if let failure = model.buildFailureMessage {
                     Text(failure)
@@ -91,6 +139,7 @@ struct CommonGroundBuildView: View {
                         .padding(.horizontal, SessionDetailMetrics.rowHorizontalInset)
                 }
                 Button(model.buildFailed ? "Try again" : "Build profile") {
+                    guard appModel.requireAIConsent() else { return }
                     Task { await model.build(choices.request) }
                 }
                 .buttonStyle(CommonGroundPrimaryButtonStyle())

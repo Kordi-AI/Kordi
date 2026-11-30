@@ -230,8 +230,14 @@ impl DesktopRuntimeSession {
         refresh_provider_runtime_fields(&mut self.setup);
 
         let scoped = self.has_shared_observation_scope()?;
-        let turn_config =
-            build_turn_config(&mut self.setup, cancel, execution_policy, scoped, workspace);
+        let turn_config = build_turn_config(
+            &mut self.setup,
+            cancel,
+            execution_policy,
+            scoped,
+            workspace,
+            self.skip_workspace_instructions,
+        );
         if self.setup.ephemeral_auth.is_some() {
             // The spawned turn owns its private copy. Drop the session's copy
             // immediately so another turn cannot reuse a stale hosted token.
@@ -347,6 +353,7 @@ pub(super) fn build_turn_config(
     execution_policy: kordi_tools::ExecutionPolicy,
     shared_scope: bool,
     workspace: std::path::PathBuf,
+    skip_workspace_instructions: bool,
 ) -> Result<TurnConfig> {
     let sibling_conn = if let Some(conn) = setup.sibling_conn.clone() {
         conn
@@ -376,6 +383,7 @@ pub(super) fn build_turn_config(
             execution_policy,
             setup.tool_ctx.session_observation.is_some(),
             setup.proactive_run,
+            skip_workspace_instructions,
         ),
         model: setup.model.clone(),
         provider: setup.provider.clone(),
@@ -398,6 +406,7 @@ pub(super) fn build_turn_config(
             on_output: None,
             web_search: setup.tool_ctx.web_search.clone(),
             reach_out: setup.tool_ctx.reach_out.clone(),
+            plan_card: setup.tool_ctx.plan_card.clone(),
             reflection: setup.tool_ctx.reflection.clone(),
             session_observation: (execution_policy != kordi_tools::ExecutionPolicy::Shared
                 || shared_scope)

@@ -94,6 +94,8 @@ jobs:
     uses: ./.github/workflows/ci-hygiene.yml
     with:
       manifest: ${{ needs.manifest.outputs.manifest }}
+    secrets:
+      KORDI_PRIVACY_DENYLIST: ${{ secrets.KORDI_PRIVACY_DENYLIST }}
 
   platforms:
     name: Platform compilation
@@ -155,7 +157,7 @@ jobs:
           fi
 
       - name: Install pinned Bun runtime
-        run: npm install --global bun@1.4.2
+        run: npm install --global bun@1.4.4
 
       - name: Install OMP runtime dependencies
         working-directory: shared/omp-runtime
@@ -197,13 +199,10 @@ jobs:
         uses: Swatinem/rust-cache@63fed3e2fecf6f7b51dc6f043341b79ef82a9ae7
 
       - name: Install pinned Bun runtime
-        run: npm install --global bun@1.4.2
+        run: npm install --global bun@1.4.4
 
       - name: Build desktop without signing credentials
-        run: >-
-          pnpm --dir app/desktop tauri:build:cloud
-          --config '{"bundle":{"createUpdaterArtifacts":false}}'
-          --bundles app
+        run: node scripts/ci/build-desktop-smoke.mjs
 
   result:
     name: Post-merge CI required

@@ -100,12 +100,20 @@ struct ConversationSummary: Identifiable, Hashable {
     let sessionId: String
     let agentDisplayName: String?
     let groupSpaceId: String?
+    let groupCreatorAccountId: String?
     let groupParticipants: [CloudGroupParticipant]
     let messageCount: Int?
     let forkedFromSessionId: String?
     /// A locally created agent session has no remote history until its first send.
     let isLocalDraft: Bool
     let subsessionId: String?
+    /// The owned agent whose personal session this is (#2091).
+    var personalAgentId: String? = nil
+    /// The team organization of a group; nil for personal conversations.
+    var organizationName: String? = nil
+    /// A person chat kept after the other account was deleted
+    /// (`KordiDeletedAccount`): read-only, named and drawn as the Deleted account.
+    var peerAccountDeleted = false
 
     init(
         id: String,
@@ -124,13 +132,15 @@ struct ConversationSummary: Identifiable, Hashable {
         sessionId: String,
         agentDisplayName: String? = nil,
         groupSpaceId: String? = nil,
+        groupCreatorAccountId: String? = nil,
         groupParticipants: [CloudGroupParticipant] = [],
         messageCount: Int? = nil,
         forkedFromSessionId: String? = nil,
         unreadMentionCount: Int = 0,
         lastReadSequence: Int64 = 0,
         isLocalDraft: Bool = false,
-        subsessionId: String? = nil
+        subsessionId: String? = nil,
+        organizationName: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -152,11 +162,29 @@ struct ConversationSummary: Identifiable, Hashable {
         self.sessionId = sessionId
         self.agentDisplayName = agentDisplayName
         self.groupSpaceId = groupSpaceId
+        self.groupCreatorAccountId = groupCreatorAccountId
         self.groupParticipants = groupParticipants
         self.messageCount = messageCount
         self.forkedFromSessionId = forkedFromSessionId
         self.isLocalDraft = isLocalDraft
         self.subsessionId = subsessionId
+        self.organizationName = organizationName
+    }
+
+    /// The seed of the other side's generated avatar. A kept chat with a
+    /// deleted account draws the stand-in's, the same for every deleted
+    /// account, never one from the deleted id.
+    var peerAvatarSeed: String? {
+        peerAccountDeleted ? KordiDeletedAccount.accountId : peerAccountId.nonEmpty
+    }
+
+    /// A person someone can be picked from in a people list; never a chat kept
+    /// with a deleted account, which is no contact.
+    var isPickablePerson: Bool { kind == .person && !peerAccountDeleted }
+
+    /// The seed of this chat's own generated avatar.
+    var avatarSeed: String {
+        peerAccountDeleted ? KordiDeletedAccount.accountId : agentId?.nonEmpty ?? peerAccountId.nonEmpty ?? sessionId
     }
 
     var remotePeerAccountIds: [String] {
@@ -229,7 +257,11 @@ enum ConversationAuthorProfileResolver {
         contacts: [CloudContact],
         conversations: [ConversationSummary]
     ) -> ConversationSummary? {
-        guard message.author == .person, !KordiSystemIdentity.isSystemNotice(message) else { return nil }
+        guard message.author == .person,
+              !KordiSystemIdentity.isSystemNotice(message),
+              message.messageKind != KordiSystemAgentIdentity.messageKind,
+              // A deleted account has no profile to open.
+              !MessageAuthorIdentity.isDeletedAccount(message, in: currentConversation) else { return nil }
         if currentConversation.kind == .person { return currentConversation }
         guard currentConversation.kind == .group else { return nil }
 
@@ -256,11 +288,12 @@ enum ConversationAuthorProfileResolver {
     ) -> ConversationSummary? {
         guard currentConversation.kind == .group,
               participant.accountId.nonEmpty != nil,
-              participant.accountId != selfAccountID else { return nil }
+              participant.accountId != selfAccountID,
+              !KordiDeletedAccount.isStandIn(participant.accountId) else { return nil }
         if let existing = conversations.first(where: { conversation in
             conversation.kind == .person && conversation.peerAccountId == participant.accountId
         }) {
-            return existing
+            return existing.peerAccountDeleted ? nil : existing
         }
         guard let selfAccountID = selfAccountID?.nonEmpty else { return nil }
 

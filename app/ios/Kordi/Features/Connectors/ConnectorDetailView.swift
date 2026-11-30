@@ -46,23 +46,23 @@ struct ConnectorDetailView: View {
 
     /// Larger logo, the name, and one short grey state.
     private var header: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: SettingsMetrics.iconSpacing) {
             ConnectorLogo(providerId: definition.providerId, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(definition.name)
-                    .font(.title3.weight(.semibold))
+                    .font(SettingsFont.headerTitle)
                     .accessibilityAddTraits(.isHeader)
                 Text(ConnectorsModel.detailState(definition: definition, state: state))
-                    .font(.subheadline)
+                    .font(SettingsFont.subtitle)
                     .foregroundStyle(.secondary)
                 if definition.experimental {
                     Text("Experimental, read-only, best effort.")
-                        .font(.caption)
+                        .font(SettingsFont.subtitle)
                         .foregroundStyle(.secondary)
                 }
             }
         }
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 
@@ -139,6 +139,12 @@ struct ConnectorDetailView: View {
             .accessibilityIdentifier("connector-act-toggle")
         }
 
+        if definition.providerId == .slack && store.client.supportsChannels {
+            ConnectorChannelsSection(definition: definition, store: store) {
+                consent = .connect(definition, reauth: true)
+            }
+        }
+
         if !store.agents.isEmpty {
             SettingsDivider()
             SettingsSectionTitle("Agents")
@@ -200,8 +206,7 @@ struct ConnectorDetailView: View {
     }
 }
 
-/// A consent step: the connection, which grants read and act together for a
-/// service, or the act grant when a provider returned read-only access.
+/// A consent step: the connection (read only for Calendar), or an act grant.
 struct ConnectorConsent: Identifiable {
     enum Kind { case connect, grant }
 
@@ -223,7 +228,9 @@ struct ConnectorConsent: Identifiable {
                 kind: .connect,
                 definition: definition,
                 title: reauth ? "Sign in to \(definition.name) again" : "Connect \(definition.name)",
-                message: "Kordi asks \(definition.providerName) for the access your agent needs to read and act here. You can turn acting off at any time from this page.",
+                message: definition.providerId == .googleCalendar
+                    ? "Kordi asks Google for read-only Calendar access. Acting stays off until you enable it separately. Reconnecting does not revoke permissions you previously granted Google."
+                    : "Kordi asks \(definition.providerName) for the access your agent needs to read and act here. You can turn acting off at any time from this page.",
                 scopes: ConnectorsModel.connectScopes(definition),
                 note: nil,
                 cancelTitle: "Cancel",
@@ -311,24 +318,24 @@ private struct ConnectorConsentSheet: View {
                         .font(.title3.weight(.semibold))
                         .accessibilityAddTraits(.isHeader)
                     Text(consent.message)
-                        .font(.subheadline)
+                        .font(SettingsFont.rowTitle)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(consent.scopes) { scope in
                             Label(scope.label, systemImage: scope.systemImage)
-                                .font(.subheadline)
+                                .font(SettingsFont.rowTitle)
                         }
                     }
                     if let note = consent.note {
                         Text(note)
-                            .font(.footnote)
+                            .font(SettingsFont.subtitle)
                             .foregroundStyle(.secondary)
                     }
                     if busy {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text(consent.waitingText)
-                                .font(.footnote)
+                                .font(SettingsFont.subtitle)
                                 .foregroundStyle(.secondary)
                         }
                         .accessibilityElement(children: .combine)

@@ -1,3 +1,4 @@
+import { HelpEmptyExample } from '@/features/onboarding/HelpEmptyExample';
 import { useState } from 'react';
 import { UserPlus } from 'lucide-react';
 
@@ -5,7 +6,7 @@ import { SidebarListAction, SidebarListHeader, SidebarSearchField } from '@/comp
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
 import { ContactRow } from '../components';
-import type { ContactClass } from '../types';
+import type { ContactClass, ParticipantSpaceViewModel } from '../types';
 import { ContactsAddForm } from './ContactsAddForm';
 import { ContactsGroupsSection } from './ContactsGroupsSection';
 import { ContactsListSection } from './ContactsListSection';
@@ -19,6 +20,7 @@ type ContactsListColumnProps = Pick<ContactsPageProps,
   | 'isContactRequestsOpen'
   | 'onToggleRequests'
   | 'onSelectRequest'
+  | 'onCloseOverlay'
   | 'activeContactRequestId'
   | 'onAddContactByNodeId'
   | 'onLookupContact'
@@ -31,8 +33,8 @@ type ContactsListColumnProps = Pick<ContactsPageProps,
   | 'contactOverlayMode'
   | 'leadingListItems'
   | 'groupSpaces'
-  | 'onOpenGroup'
 > & {
+  onOpenGroup?: (space: ParticipantSpaceViewModel) => void;
   requests: PartitionedContactRequests;
   requestActions: ContactRequestActions;
   fullWidth: boolean;
@@ -97,6 +99,7 @@ export function ContactsListColumn({
   isContactRequestsOpen,
   onToggleRequests,
   onSelectRequest,
+  onCloseOverlay,
   activeContactRequestId,
   onAddContactByNodeId,
   onLookupContact,
@@ -127,7 +130,7 @@ export function ContactsListColumn({
       aria-label="Contacts list"
       className={cn(
         'app-contacts-list-column flex h-full min-h-0 flex-col p-2.5',
-        inSidebar ? 'w-full' : fullWidth ? 'is-standalone w-full' : 'is-standalone w-[248px] shrink-0',
+        inSidebar ? 'app-sidebar-list-content w-full' : fullWidth ? 'is-standalone w-full' : 'is-standalone w-[248px] shrink-0',
       )}
     >
       <SidebarListHeader title="Contacts">
@@ -163,11 +166,13 @@ export function ContactsListColumn({
             isContactRequestsOpen={isContactRequestsOpen}
             onToggleRequests={onToggleRequests}
             onSelectRequest={onSelectRequest}
+            onCloseOverlay={onCloseOverlay}
             requestActions={requestActions}
           />
           {groupSpaces && onOpenGroup ? (
             <ContactsGroupsSection spaces={groupSpaces} search={contactSearch} onOpenGroup={onOpenGroup} />
           ) : null}
+          {!contactSearch.trim() && filteredGroupedContacts.every((group) => group.items.length === 0) ? <HelpEmptyExample kind="contacts" /> : null}
           <ContactGroupList
             groups={filteredGroupedContacts}
             expandedContactGroups={expandedContactGroups}

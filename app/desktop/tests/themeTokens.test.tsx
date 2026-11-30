@@ -96,7 +96,7 @@ test('light cloud login and loading gates use the cool main-shell palette', () =
   assert.match(lightCloudTokenBlock, /--app-cloud-login-sunk-bg:\s*rgba\(226,\s*232,\s*240,\s*0\.52\);/);
   assert.match(lightCloudTokenBlock, /--app-cloud-login-input-bg:\s*rgba\(248,\s*251,\s*255,\s*0\.82\);/);
   assert.match(lightCloudTokenBlock, /--app-cloud-login-border:\s*rgba\(37,\s*99,\s*235,\s*0\.12\);/);
-  assert.match(lightCloudTokenBlock, /--app-cloud-login-divider:\s*rgba\(100,\s*116,\s*139,\s*0\.22\);/);
+  assert.match(lightCloudTokenBlock, /--app-cloud-login-inner-border:\s*rgba\(100,\s*116,\s*139,\s*0\.18\);/);
   assert.match(lightCloudBlock, /--app-cloud-login-page-bg:\s*linear-gradient\(180deg,\s*rgb\(248 250 252\) 0%,\s*rgb\(241 245 249\) 54%,\s*rgb\(226 232 240\) 100%\);/);
   assert.match(lightAccentsBlock, /oklch\(0\.70 0\.13 232 \/ 0\.12\)/);
   assert.match(lightAccentsBlock, /oklch\(0\.74 0\.11 190 \/ 0\.10\)/);
@@ -181,13 +181,16 @@ test('composer send area keeps the outer surface without an inner input pop or d
   assert.match(composerInputBlock, /background:\s*transparent/);
   assert.match(composerInputBlock, /box-shadow:\s*none/);
   assert.match(composerMetaBlock, /border-top:\s*0/);
-  assert.match(composerFocusBlock, /var\(--app-accent-ring\)/);
+  // Focus is a neutral border; the accent never rings the composer.
+  assert.match(composerFocusBlock, /border-color:\s*var\(--app-focus-border\)/);
+  assert.doesNotMatch(composerFocusBlock, /accent/);
   assert.doesNotMatch(shellCss, /\.app-composer-shell:focus-within \.app-composer-input/);
   assert.doesNotMatch(themeOverridesCss, /\.kordi-app\.theme-light \.app-composer-input \{[^}]*background:/);
   assert.match(lightComposerBlock, /background:\s*var\(--app-main-raised-bg\);/);
   assert.match(lightComposerBlock, /border-color:\s*rgba\(37, 99, 235, 0\.12\);/);
   assert.doesNotMatch(lightComposerBlock, /linear-gradient|rgba\(248, 251, 255|rgba\(241, 247, 255/);
-  assert.match(lightComposerFocusBlock, /border-color:\s*rgba\(37, 99, 235, 0\.22\);/);
+  assert.match(lightComposerFocusBlock, /border-color:\s*var\(--app-focus-border\);/);
+  assert.doesNotMatch(lightComposerFocusBlock, /rgba\(37, 99, 235/);
   assert.match(lightComposerFocusBlock, /background:\s*var\(--app-main-raised-bg\);/);
   assert.match(lightComposerFocusBlock, /box-shadow:/);
 });

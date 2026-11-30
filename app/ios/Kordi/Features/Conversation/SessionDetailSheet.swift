@@ -102,6 +102,8 @@ struct SessionDetailView: View {
     private var statusText: String {
         switch currentConversation.kind {
         case .person:
+            // A deleted account has no presence to show.
+            if currentConversation.peerAccountDeleted { return "" }
             return currentConversation.representsKordiSupport
                 ? "Official Kordi support"
                 : ContactPresencePresentation.label(
@@ -249,8 +251,8 @@ struct SessionDetailView: View {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
-        .navigationDestination(item: $documentReader) { DocumentReaderScreen(request: $0) }
-        .navigationDestination(item: $selectedAgentThread) { task in
+        .stableNavigationDestination(item: $documentReader) { DocumentReaderScreen(request: $0) }
+        .stableNavigationDestination(item: $selectedAgentThread) { task in
             AgentSubsessionView(sessionId: task.sessionId)
         }
         .fullScreenCover(item: $mediaPreview) { presentation in
@@ -263,16 +265,16 @@ struct SessionDetailView: View {
         .sheet(item: $groupInviteSpace) { space in
             GroupMemberInviteSheet(space: space)
         }
-        .navigationDestination(item: $relatedConversation) { destination in
+        .stableNavigationDestination(item: $relatedConversation) { destination in
             ConversationView(conversation: destination)
         }
-        .navigationDestination(item: $participantProfileConversation) { destination in
+        .stableNavigationDestination(item: $participantProfileConversation) { destination in
             SessionDetailView(
                 conversation: destination,
                 presentationContext: .groupParticipantProfile
             )
         }
-        .navigationDestination(item: $chatConversation) { destination in
+        .stableNavigationDestination(item: $chatConversation) { destination in
             ConversationView(conversation: destination)
         }
         .onDisappear {
@@ -304,6 +306,7 @@ struct SessionDetailView: View {
         ) {
             SessionHeroActions(
                 kind: currentConversation.kind,
+                items: SessionHeroAction.items(for: currentConversation),
                 tint: heroTint,
                 notificationsMuted: notificationsMuted,
                 isCallStarting: callCoordinator.isStartingCall,
@@ -586,6 +589,7 @@ struct SessionDetailView: View {
 private struct SessionHeroActions: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let kind: ConversationKind
+    let items: [SessionHeroAction]
     let tint: Color
     let notificationsMuted: Bool
     let isCallStarting: Bool
@@ -616,7 +620,7 @@ private struct SessionHeroActions: View {
 
     @ViewBuilder
     private var actionButtons: some View {
-        ForEach(actionItems) { item in
+        ForEach(items) { item in
             if item == .more {
                 Menu {
                     ForEach(moreActions) { action in
@@ -647,14 +651,6 @@ private struct SessionHeroActions: View {
                 )
                 .disabled(isCallStarting && (item == .call || item == .video))
             }
-        }
-    }
-
-    private var actionItems: [SessionHeroAction] {
-        switch kind {
-        case .person: [.call, .video, .mute, .chat]
-        case .group: [.video, .mute, .search, .more]
-        case .agent: [.chat, .mute, .search, .more]
         }
     }
 

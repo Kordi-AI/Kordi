@@ -1,3 +1,5 @@
+import { handleDirectLeaseFailure } from './cloudDirectLeaseFailure';
+import { agentExchangeTurnIsWaiting } from './agentExchangeOutcome';
 import {
   useEffect,
   type Dispatch,
@@ -6,6 +8,7 @@ import {
 } from 'react';
 import { useVoiceAgentRequestGate } from './useVoiceAgentRequestGate';
 import { acquireDesktopExecutionLease } from './cloudDesktopExecutionLease';
+import { handBackHostedCredentialTurn } from './cloudHostedCredentialHandBack';
 import { publishModelSubsessions } from './agentSubsessionSync';
 import { cloudAgentContextMessagesFromDefinition } from '@/features/chat/chatCreateFlows';
 import {
@@ -33,10 +36,10 @@ import {
 import {
   cloudAgentNativeContextMessagesFromDirectCloudSession,
   cloudDirectAgentReplyThreadAction,
-  cloudAgentProviderFailureNotice,
   encodeCloudAgentResponse,
   promptTextForCloudAgentMention,
 } from './cloudAgentMessages';
+import { cloudAgentSharedFailure } from './cloudAgentFailureNotices';
 import { cloudAgentBackgroundSessionsFromTurn } from './cloudAgentBackgroundSessions';
 import {
   registerCloudBackgroundFollowUpHandler,
@@ -46,7 +49,7 @@ import { publishCloudDirectBackgroundFollowUp } from './cloudDirectBackgroundFol
 import {
   cloudAgentRuntimeSessionId,
 } from './cloudAgentRuntime';
-import { cloudAgentRuntimeRouteForTargetCloudAgent } from './cloudAgentTargetRuntimeRoute';
+import { cloudAgentRuntimeRouteForTargetCloudAgent, ownerRequestRoute } from './cloudAgentTargetRuntimeRoute';
 import {
   cloudDirectMessageAgentRuntimeRoute,
   cloudDirectMessageDisplayText,
@@ -72,6 +75,7 @@ import { createCloudSharedAgentProgress } from './cloudSharedAgentProgress';
 import { cloudAgentTurnReplyText } from './cloudAgentReplyText';
 import { useDocumentAgentRequests } from '@/features/documents/useDocumentAgentRequests';
 import { useDigestMacRuns } from '@/features/digest/useDigestMacRuns';
+import { useAgentExchangeMacRuns } from './useAgentExchangeMacRuns';
 import { useScheduledMacRuns } from './useScheduledMacRuns';
 import { useProactiveMacRuns } from '@/features/proactive/useProactiveMacRuns';
 
@@ -136,6 +140,7 @@ export function useCloudDirectAgentExecution({
   // Digest runs of this account run on this Mac when it has a local provider.
   useDigestMacRuns({ account, client, defaultRoute: defaultCloudAgentRuntimeRoute, runtimeReady, reportWarning });
   // Scheduled tasks of this account run on this Mac while it is ready.
+  useAgentExchangeMacRuns({ account, client, defaultRoute: defaultCloudAgentRuntimeRoute, runtimeReady, reportWarning });
   useScheduledMacRuns({ account, client, defaultRoute: defaultCloudAgentRuntimeRoute, runtimeReady, reportWarning });
   // Proactive evaluations and allowed offers of this account run on this Mac while it is ready.
   useProactiveMacRuns({ account, client, defaultRoute: defaultCloudAgentRuntimeRoute, runtimeReady, reportWarning });
@@ -242,23 +247,32 @@ export function useCloudDirectAgentExecution({
           }
 
           if (!activitySessionId) return;
+          // A person the owner stopped from using their agents is refused by
+          // the lease below, and the server ends their request visibly.
           const requestedRoute = cloudAgentRuntimeRouteForTargetCloudAgent({
                 targetCloudAgentId,
                 cloudAgentDefinitionsById,
                 routesByRuntimeSessionId: cloudAgentRuntimeRoutesBySessionId,
                 runtimeSessionId,
                 fallbackRoute: defaultCloudAgentRuntimeRoute,
-                requestRoute: cloudDirectMessageAgentRuntimeRoute(message.body),
+                // Another person's message never picks the owner's account or model.
+                requestRoute: ownerRequestRoute(
+                  cloudDirectMessageAgentRuntimeRoute(message.body),
+                  message.fromAccountId,
+                  account.accountId,
+                ),
               });
           const lease = await acquireDesktopExecutionLease(client, session.token, {
             requestMessageId: message.messageId, sessionId: activitySessionId,
             ownerAccountId: account.accountId, requesterAccountId: message.fromAccountId,
             prompt, idempotencyKey: `shared:${message.messageId}:${account.accountId}`,
             runtimeRoute: requestedRoute ? { defaultModel: requestedRoute.model, defaultAuthProvider: requestedRoute.authProvider, defaultAuthChoice: requestedRoute.authChoice, thinking: requestedRoute.thinking } : undefined,
-          }).catch((error) => {
-            if (message.fromAccountId === account.accountId) rememberLocalTurn(cloudAgentFailedTurnSnapshot({ requestId: message.messageId, sessionId: runtimeSessionId, prompt, error }));
-            reportWarning('Agent execution admission failed', error); return null;
-          });
+          }).catch((error) => handleDirectLeaseFailure(error, {
+            ownRequest: message.fromAccountId === account.accountId,
+            rememberFailedTurn: (failure) => rememberLocalTurn(cloudAgentFailedTurnSnapshot({ requestId: message.messageId, sessionId: runtimeSessionId, prompt, error: failure })),
+            syncMessages,
+            reportWarning,
+          }));
           if (!lease) return;
           const token = session.token;
           const progress = createCloudSharedAgentProgress({
@@ -332,8 +346,15 @@ export function useCloudDirectAgentExecution({
             await progress.finish();
           }
 
+          // This Mac could not load the owner's hosted account before the
+          // model ran; the cloud runner resolves it on the server instead.
+          if (await handBackHostedCredentialTurn(
+            { client, setLocalTurns, syncDiff: syncMessages },
+            session.token, lease, finalTurn, message.messageId,
+          )) return;
+
           try {
-            if (activitySessionId) {
+            if (activitySessionId && !agentExchangeTurnIsWaiting(finalTurn)) {
               await publishDerivedCloudSessionActivity({
                 client,
                 token: session.token,
@@ -368,16 +389,14 @@ export function useCloudDirectAgentExecution({
             }
             const replyText = cloudAgentTurnReplyText(finalTurn);
             const responseSucceeded = replyText.length > 0;
+            // Every member reads this row; the owner's own turn shows the reason and how to reconnect.
+            const sharedFailure = responseSucceeded || finalTurn.status === 'cancelled' ? null : cloudAgentSharedFailure(
+              finalTurn.error || finalTurn.message,
+              cloudAgentDefinitionsById[targetCloudAgentId ?? '']?.name || account.defaultAgent?.displayName,
+            );
             const responseText = responseSucceeded
               ? replyText
-              : finalTurn.status === 'cancelled'
-                ? 'Request stopped.'
-              : cloudAgentProviderFailureNotice(finalTurn.error || finalTurn.message)
-                ?? `Failed: ${
-                  finalTurn.error
-                  || finalTurn.message
-                  || 'Cloud agent returned no text response'
-                }`;
+              : sharedFailure?.text ?? 'Request stopped.';
             const response = await lease.publisher.sendMessage(
               session.token,
               peerId,
@@ -385,6 +404,7 @@ export function useCloudDirectAgentExecution({
                 requestId: message.messageId,
                 text: responseText,
                 deliveryState: finalTurn.status === 'cancelled' ? 'cancelled' : responseSucceeded ? 'complete' : 'failed',
+                failureCode: sharedFailure?.failureCode,
                 backgroundSessions: cloudAgentBackgroundSessionsFromTurn(finalTurn),
                 messageAction: replyMessageAction,
               }),

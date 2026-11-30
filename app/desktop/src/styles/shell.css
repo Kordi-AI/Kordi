@@ -88,39 +88,6 @@
   transform: translateX(-50%);
 }
 
-.app-scroll-area {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-  scrollbar-gutter: stable both-edges;
-}
-
-.app-scroll-area::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-.app-scroll-area::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.app-scroll-area::-webkit-scrollbar-thumb {
-  border-radius: 9999px;
-  border: 2px solid transparent;
-  background: transparent;
-  background-clip: padding-box;
-}
-
-.app-scroll-area:hover {
-  scrollbar-color: rgba(196, 196, 196, 0.72) transparent;
-}
-
-.app-scroll-area:hover::-webkit-scrollbar-thumb,
-.app-scroll-area:focus-within::-webkit-scrollbar-thumb,
-.app-scroll-area:active::-webkit-scrollbar-thumb {
-  background: rgba(196, 196, 196, 0.72);
-  background-clip: padding-box;
-}
-
 .app-side-shell {
   background: var(--app-side-bg);
 }
@@ -145,30 +112,30 @@
 /* Native macOS window vibrancy is deliberately visible through the complete
  * left navigation stack. The workspace remains opaque, while the lighter
  * rail and session tint preserve contrast over the system material. */
-html.kordi-native-shell .kordi-app.app-page-bg,
-html.kordi-native-shell .kordi-app .app-shell,
-html.kordi-native-shell .kordi-app .app-side-shell {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app.app-page-bg,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-side-shell {
   background: transparent;
 }
 
-html.kordi-native-shell .kordi-app .app-shell,
-html.kordi-native-shell .kordi-app .app-side-shell,
-html.kordi-native-shell .kordi-app .app-session-panel,
-html.kordi-native-shell .kordi-app .app-main-panel {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-side-shell,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-main-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
 
-html.kordi-native-shell .kordi-app .app-shell {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell {
   box-shadow: none;
 }
 
-html.kordi-native-shell .kordi-app .app-workspace-sidebar,
-html.kordi-native-shell .kordi-app .app-main-panel {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-workspace-sidebar,
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-main-panel {
   border-radius: 0;
 }
 
-html.kordi-native-shell .kordi-app .app-left-glass {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-left-glass {
   background: var(--app-nav-rail-glass-bg);
   padding-top: 8px;
   box-shadow: none;
@@ -181,7 +148,7 @@ html.kordi-native-shell .kordi-app .app-left-glass {
  * from the titlebar and the rail (both sides of the corner carry it, so the
  * stroke stays even through the curve); it runs flush to the bottom and to the
  * divider before the conversation. */
-html.kordi-native-shell .kordi-app .app-session-panel {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel {
   margin: 0;
   padding-top: 0;
   border: 1px solid var(--app-nav-rail-glass-border);
@@ -194,24 +161,24 @@ html.kordi-native-shell .kordi-app .app-session-panel {
   box-shadow: none;
 }
 
-html.kordi-native-shell .kordi-app .app-main-panel {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-main-panel {
   background: var(--app-native-main-bg);
   box-shadow: none;
 }
 
 /* AppKit paints the continuous outer tint, including the titlebar and bottom
  * inset. WebKit adds only the darker rounded list surface above that backing. */
-html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-panel {
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app[data-native-backdrop="ready"] .app-session-panel {
   background: var(--app-native-session-surface);
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  html.kordi-native-shell .kordi-app .app-left-glass {
+  html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-left-glass {
     background: var(--app-nav-rail-glass-fallback);
   }
 
-  html.kordi-native-shell .kordi-app .app-session-panel,
-  html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-panel {
+  html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel,
+  html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app[data-native-backdrop="ready"] .app-session-panel {
     background: var(--app-native-session-fallback);
   }
 }
@@ -251,9 +218,6 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
   background: var(--app-transient-overlay-bg);
 }
 
-.app-artifact-preview-window-header {
-  background: var(--app-transient-raised-bg);
-}
 
 .app-artifact-preview-toolbar {
   background: #151923;
@@ -280,9 +244,6 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
   background: var(--app-transient-overlay-bg);
 }
 
-.kordi-app.theme-light .app-artifact-preview-window-header {
-  background: var(--app-transient-raised-bg);
-}
 
 .kordi-app.theme-light .app-artifact-preview-toolbar,
 .kordi-app.theme-light .app-artifact-preview-opaque-surface .app-markdown-code-header {
@@ -322,11 +283,9 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
 
 .app-input-shell:focus,
 .app-input-shell:focus-within {
-  border-color: color-mix(in oklab, var(--app-control-border) 72%, var(--utility-foreground));
+  border-color: var(--app-focus-border);
   background: color-mix(in oklab, var(--app-control-hover) 88%, transparent);
-  box-shadow:
-    0 0 0 2px color-mix(in oklab, var(--app-control-border) 42%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 .app-input-shell::placeholder,
@@ -356,11 +315,10 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
 .app-input-shell.app-flat-input:focus,
 .app-input-shell.app-flat-input:focus-visible,
 .app-input-shell.app-flat-input:focus-within {
-  border-color: color-mix(in oklab, var(--app-quiet-control-focus-ring) 62%, var(--app-control-border));
+  border-color: var(--app-focus-border);
   background: transparent;
   box-shadow: none;
-  outline: 2px solid color-mix(in oklab, var(--app-quiet-control-focus-ring) 72%, transparent);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .app-input-shell.app-flat-input.app-flat-input-error {
@@ -370,7 +328,7 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
 .app-input-shell.app-flat-input.app-flat-input-error:focus,
 .app-input-shell.app-flat-input.app-flat-input-error:focus-visible,
 .app-input-shell.app-flat-input.app-flat-input-error:focus-within {
-  outline-color: color-mix(in oklab, var(--app-transient-danger-border) 76%, transparent);
+  border-color: var(--app-transient-danger-border);
 }
 
 .app-button-quiet,
@@ -404,13 +362,6 @@ html.kordi-native-shell .kordi-app[data-native-backdrop="ready"] .app-session-pa
   background: var(--app-quiet-control-pressed-bg);
   color: var(--app-quiet-control-hover-text);
   transform: translateY(0);
-}
-
-.app-button-quiet:focus-visible,
-.app-icon-button:focus-visible,
-.app-utility-button:focus-visible {
-  outline: 2px solid var(--app-quiet-control-focus-ring);
-  outline-offset: 2px;
 }
 
 .app-button-quiet:is([aria-pressed='true'], [aria-expanded='true'], [data-state='open'], [data-state='active'], .is-active),

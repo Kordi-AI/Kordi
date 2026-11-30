@@ -171,10 +171,17 @@ export type MessageActionSource = {
   timeLabel?: string | null;
 };
 
+/** Immutable visible body, separate from the destination's optional comment. */
+export type ForwardedContent = {
+  text: string;
+  comment?: string;
+};
+
 export type MessageActionMetadata = {
   schemaVersion: 1;
   kind: 'quote' | 'forward' | 'thread';
   source: MessageActionSource;
+  forwardedContent?: ForwardedContent;
 };
 
 export type MessageReplyDestination = 'conversation' | 'thread';
@@ -211,8 +218,8 @@ export type MessagePlanCardParticipant = {
   avatarUrl?: string | null;
 };
 
-/** A shared plan card snapshot carried by a PiP message. The server keeps the
- * live card; each PiP message carries the state at the time it was posted. */
+/** A shared plan card snapshot carried by a System agent message. The server keeps the
+ * live card; each System agent message carries the state at the time it was posted. */
 export type MessagePlanCardOption = {
   id: string;
   label: string;
@@ -221,6 +228,9 @@ export type MessagePlanCardOption = {
   location?: string | null;
   votes: string[];
 };
+
+/** A connector event an agent message is about, shown as a chip under the message. */
+export type MessageEventSource = { eventId: string; provider: string; title: string };
 
 export type MessagePlanCard = {
   eventId: string;
@@ -237,6 +247,16 @@ export type MessagePlanCard = {
   options?: MessagePlanCardOption[];
   /** Which card this message shows: the vote between options, or the calendar card for the plan. */
   view?: 'vote' | 'event';
+  /** The person's agent that opened the card; absent for the System agent's cards. */
+  plannedBy?: MessagePlanCardPlanner | null;
+};
+
+export type MessagePlanCardPlanner = {
+  agentId: string;
+  agentName: string;
+  ownerAccountId: string;
+  ownerName: string;
+  avatarUrl?: string | null;
 };
 
 export type TranscriptLoadingPlaceholder = {
@@ -268,6 +288,8 @@ export type Message = {
   /** Stable id of the canonical session entry rendered by this row,
    * including aggregated assistant turns. Required for actions like fork. */
   entryId?: string | null;
+  /** Presentation identity shared by pending, local, and stored collaboration replies. */
+  agentReplyRenderKey?: string;
   role: 'system' | 'user' | 'owned-agent' | 'external-agent' | 'person' | 'action' | 'edit';
   sender?: string;
   /** Human owner shown as secondary attribution for agent messages. */
@@ -305,11 +327,17 @@ export type Message = {
   messageKind?: string | null;
   voiceMessage?: MessageVoice | null;
   planCard?: MessagePlanCard | null;
+  facilitatorCard?: import("@/features/cloud/facilitatorCard").FacilitatorCard | null;
+  groupJoinRequest?: import("@/features/cloud/groupJoinRequest").GroupJoinRequestCard | null;
+  eventSources?: MessageEventSource[] | null;
   detail?: string;
   statusChips?: string[];
   attachments?: MessageAttachment[];
   mentions?: MessageMention[];
   replyToMessageId?: string | null;
+  /** A stored group agent message that names no request, such as a document
+   * a background task posted on its own. It is never shown as a reply. */
+  answersNoRequest?: boolean;
   replyAliasIds?: string[];
   replySummary?: MessageReplySummary;
   threadSummary?: MessageThreadSummary;
@@ -384,9 +412,16 @@ export type DesktopBackgroundFollowUp = {
 };
 
 export type DesktopChatTurnSnapshot = {
+  agentExchangeStatus?: 'waiting' | 'processing';
+  /** The person an agent's question waits for. */
+  agentExchangeWaitingFor?: string;
+  /** The viewer's own agent waits for the viewer's answer. */
+  agentExchangeWaitingForViewer?: boolean;
   localExecutionStarted?: boolean;
   /** Server-confirmed state of a hosted request; never a local execution handle. */
   hostedRunStatus?: 'queued' | 'leased' | 'running';
+  /** A group agent reply row stored on the server, never a local placeholder. */
+  serverStored?: boolean;
   messageAction?: MessageActionMetadata | null;
   id: string;
   sessionId: string;
@@ -413,4 +448,6 @@ export type DesktopChatTurnSnapshot = {
   pendingCollaborationAgentRequest?: CollaborationAgentRequestControl | null;
   /** How a reply that keeps its partial text ended early. */
   ending?: 'stopped' | 'interrupted';
+  /** Why the turn was stopped, recorded by whatever stopped it. */
+  stopReason?: import('@/features/chat/backgroundStopReason').TurnStopReason | null;
 };

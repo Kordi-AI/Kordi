@@ -1,3 +1,4 @@
+import { CURATED_RELEASE_HIGHLIGHTS, type WhatsNewHighlight } from './releaseHighlights';
 import { cloudApiBaseUrl } from '@/features/cloud/authClient';
 import {
   readPreferenceStorageItem,
@@ -23,12 +24,7 @@ export type WhatsNewHighlightGroup = {
   items: string[];
 };
 
-export type WhatsNewHighlight = {
-  category: string;
-  title: string;
-  detail?: string;
-  kind: 'sign-in' | 'collaboration' | 'general';
-};
+export type { WhatsNewHighlight } from './releaseHighlights';
 
 export type WhatsNewRuntime = {
   isNativeShell: boolean;
@@ -37,153 +33,6 @@ export type WhatsNewRuntime = {
   baseUrl?: string;
   storage?: Storage | null;
   signal?: AbortSignal;
-};
-
-const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
-  '0.0.2-beta.5.2': [
-    {
-      category: 'Shared documents',
-      title: 'Read, edit, and share documents together',
-      detail: 'Markdown and HTML documents open beside the chat with live co-editing on Mac and iPhone, renaming, comments, reactions, and public links.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'Agents',
-      title: 'Connect your tools and ask agents in place',
-      detail: 'Connectors bring Google Calendar, Gmail, GitHub, and Slack to your agents, and a mention in a document comment gets a reply or an edit.',
-      kind: 'general',
-    },
-    {
-      category: 'Memory',
-      title: 'Review what Kordi remembers',
-      detail: 'Account memory can be reviewed, added by hand, edited, deleted, or switched off, and groups can keep shared memories.',
-      kind: 'general',
-    },
-    {
-      category: 'Organization',
-      title: 'Projects, Threads layout, and stacked pins',
-      detail: 'Group chats into projects, switch to a compact Threads layout, and keep several pinned messages in view.',
-      kind: 'collaboration',
-    },
-  ],
-  '0.0.2-beta.3': [
-    {
-      category: 'Group planning',
-      title: 'Turn conversations into shared plans',
-      detail: 'Kordi creates current, confirmable plan cards from group context and keeps participants and status in sync.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'Voice messages',
-      title: 'Send voice messages without waiting for transcription',
-      detail: 'Mac and iPhone send recordings immediately while transcription completes, and iPhone hold-to-talk starts faster.',
-      kind: 'general',
-    },
-    {
-      category: 'Discussions and replies',
-      title: 'Quote messages or open a focused discussion',
-      detail: 'Clearer reply actions, steadier message layout, and refined bubble tails make conversation threads easier to follow.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'Reliable agents',
-      title: 'Use an available provider automatically',
-      detail: 'Agent and group sessions recover stale routes by selecting a configured provider and compatible model without showing a false no-provider error.',
-      kind: 'general',
-    },
-  ],
-  '0.0.2-beta.2': [
-    {
-      category: 'Desktop chats',
-      title: 'Keep your place in longer conversations',
-      detail: 'Older history loads more steadily, media previews reuse loaded images, and unread replies stay in order.',
-      kind: 'general',
-    },
-    {
-      category: 'Local agents',
-      title: 'Continue working in the folder you chose',
-      detail: 'Workspace selection survives follow-ups and resumed sessions. Owner-only macOS application automation is now available.',
-      kind: 'general',
-    },
-    {
-      category: 'iPhone messages',
-      title: 'React to individual photos',
-      detail: 'Each photo has its own reaction and deletion controls, with steadier message menus and chat scrolling.',
-      kind: 'general',
-    },
-    {
-      category: 'History and notifications',
-      title: 'Pick up conversations with less clutter',
-      detail: 'History recovery avoids repeat uploads and preserves original dates on iPhone. Read messages clear their delivered iPhone notifications.',
-      kind: 'general',
-    },
-  ],
-  '0.0.1-beta.14': [
-    {
-      category: 'Large attachments',
-      title: 'Large files upload without freezing the composer',
-      detail: 'Resumable uploads support files up to 2 GiB with progress, cancellation, retry, and restart recovery.',
-      kind: 'general',
-    },
-    {
-      category: 'Shared identity',
-      title: 'People and agents keep the same avatar everywhere',
-      detail: 'Canonical avatars now stay consistent across Factory, conversations, mentions, profiles, calls, macOS, and iOS.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'iPhone navigation',
-      title: 'Agents and Account are now first-class destinations',
-      detail: 'Root tabs, full-page destinations, and compact floating menus make frequent iPhone workflows easier to reach.',
-      kind: 'general',
-    },
-    {
-      category: 'Reliable agents and calls',
-      title: 'Factory sessions, Support, and calls converge cleanly',
-      detail: 'Agent identity and routing persist correctly, while call state resists delayed events and reports clearer media diagnostics.',
-      kind: 'collaboration',
-    },
-  ],
-  '0.0.1-beta.13': [
-    {
-      category: 'iPhone companion',
-      title: 'Your chats, agents, calls, and media now travel with you',
-      detail: 'The native iPhone app now includes Contact and Agent conversations, Digest, Ask Agent, calls, session details, expressive media, profiles, and presence.',
-      kind: 'general',
-    },
-    {
-      category: 'Reliable collaboration',
-      title: 'Chats and agent work converge cleanly across devices',
-      detail: 'Reliable sync v2 keeps messages, group handoffs, agent replies, read state, and runtime routes consistent without duplicate execution.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'Calls and devices',
-      title: 'Review active devices and start native calls',
-      detail: 'Manage signed-in installations and use synchronized audio, video, and group-call history across macOS and iOS.',
-      kind: 'collaboration',
-    },
-    {
-      category: 'Chat polish',
-      title: 'Messages stay compact, readable, and correctly delivered',
-      detail: 'Refined composer behavior, mentions, partial agent output, receipts, media previews, scrolling, timestamps, and expandable tool activity.',
-      kind: 'general',
-    },
-  ],
-  '0.0.1-beta.12': [
-    {
-      category: 'Sign in',
-      title: 'Social sign-in stays available in packaged Cloud builds',
-      detail: 'Google and GitHub sign-in remain available when capability discovery is unavailable. Debug-only server guidance no longer leaks into the user build.',
-      kind: 'sign-in',
-    },
-    {
-      category: 'Group collaboration',
-      title: 'Group agents can mention people and their Kordi agents',
-      detail: 'Mentions now carry authorization, attribution, and reply-history handling across the shared conversation.',
-      kind: 'collaboration',
-    },
-  ],
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

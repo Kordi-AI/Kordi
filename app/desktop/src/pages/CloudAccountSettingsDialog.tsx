@@ -20,15 +20,21 @@ import {
 import { useCloudAuthCapabilitiesState } from '@/features/cloud/cloudAuthCapabilities';
 import { CloudConnectorsHttpClient } from '@/features/cloud/cloudConnectorsClient';
 import { CloudDevicesPanel } from '@/features/cloud/CloudDevicesPanel';
+import { CloudUsagePanel } from '@/features/cloud/CloudUsagePanel';
 import { NotificationSettingsPanel } from '@/features/notifications/NotificationSettingsPanel';
 import { ConnectorsSettingsPanel } from '@/features/connectors/ConnectorsSettingsPanel';
 import type { ConnectorsClient } from '@/features/connectors/connectorsClient';
 import { connectorsClientForAccount } from '@/features/connectors/connectorsClientSelection';
 import { useConnectorsLinkSelection } from '@/features/connectors/useConnectorsLinkSelection';
+import { AiConsentSettingsPanel } from '@/features/aiConsent/AiConsentSettingsPanel';
 import { MemorySettingsPanel } from '@/features/memory/MemorySettingsPanel';
+import { BlockedAccountsPanel } from '@/features/safety/BlockedAccountsPanel';
+import { UpdatesSettingsPanel } from '@/features/updates/UpdatesSettingsPanel';
+import { useSafetyActions } from '@/features/safety/safetyActions';
 import { memoryClientForEnvironment, type MemoryClient } from '@/features/memory/memoryClient';
 import type { MemoryImporter } from '@/features/memory/memoryImport';
 import { nativeMemoryImporter, useMemoryImportRoute } from '@/features/memory/memoryImportClient';
+import { createUploadMemoryImporter } from '@/features/memory/memoryUploadImporter';
 import { useHostedAccountsSnapshot } from '@/features/cloud/hostedAccounts';
 import { authStateSatisfiesStartupGate } from '@/kordi-app/auth/model';
 import type { DesktopChatMessageRoute } from '@/lib/desktop';
@@ -120,9 +126,15 @@ export function CloudAccountSettingsDialog({
   memoryImportRoute = null,
 }: CloudAccountSettingsDialogProps) {
   const [activeTab, setActiveTab] = useState<CloudAccountSettingsTabId>('profile');
+  // Without the Mac app, Import sends files the person chooses to the server's import model.
+  const [uploadImporter] = useState(() => {
+    const extract = memoryClient?.extractImport?.bind(memoryClient);
+    return extract ? createUploadMemoryImporter({ extract }) : null;
+  });
   const profileEditor = useCloudProfileEditor({ account, onUpdateProfile });
   const resetProfileEditor = profileEditor.reset;
   const openedAccountIdRef = useRef<string | null>(null);
+  const requestedTabRef = useRef<CloudAccountSettingsTabId | null>(null);
   const wasOpenRef = useRef(false);
   const hasConnectorsOverride = connectorsClientOverride !== undefined;
   const connectorsClients = useMemo(
@@ -146,6 +158,7 @@ export function CloudAccountSettingsDialog({
   }, [capabilities, capabilitiesStatus, connectorsAccountId, connectorsClients, defaultAgentName]);
   // The composer's own gate (`hasConfiguredProviderAuth`): a provider on this Mac or a hosted account.
   const hosted = useHostedAccountsSnapshot();
+  const blockedAvailable = useSafetyActions().available;
   useMemoryImportRoute(memoryImportRoute);
   const connectorsClient = hasConnectorsOverride ? connectorsClientOverride : connectorsSelection?.client ?? null;
   const connectorsArePreview = hasConnectorsOverride ? connectorsIsPreview : connectorsSelection?.source === 'preview';
@@ -171,10 +184,18 @@ export function CloudAccountSettingsDialog({
       return;
     }
     const accountId = account?.accountId ?? null;
-    if (wasOpenRef.current && openedAccountIdRef.current === accountId) return;
+    if (wasOpenRef.current && openedAccountIdRef.current === accountId) {
+      // A caller that asks for another tab while the dialog is open, such as the help tour, moves to it.
+      if (requestedTabRef.current === initialTab) return;
+      requestedTabRef.current = initialTab;
+      setActiveTab(initialTab);
+      if (initialTab === 'auth' || initialTab === 'notifications' || initialTab === 'appearance') setActiveSettingsSectionId(initialTab);
+      return;
+    }
 
     wasOpenRef.current = true;
     openedAccountIdRef.current = accountId;
+    requestedTabRef.current = initialTab;
     setActiveTab(initialTab);
     if (initialTab === 'auth' || initialTab === 'notifications' || initialTab === 'appearance') {
       setActiveSettingsSectionId(initialTab);
@@ -198,9 +219,11 @@ export function CloudAccountSettingsDialog({
   const navGroups = cloudAccountSettingsNavGroups({
     connectorsAvailable: connectorsClient !== null,
     memoryAvailable: memoryClient !== null,
+    blockedAvailable,
+    updatesAvailable: isNativeShell,
   });
   const visibleTab: CloudAccountSettingsTabId =
-    (activeTab === 'connectors' && !connectorsClient) || (activeTab === 'memory' && !memoryClient) ? 'profile' : activeTab;
+    (activeTab === 'connectors' && !connectorsClient) || (activeTab === 'memory' && !memoryClient) || (activeTab === 'blocked' && !blockedAvailable) || (activeTab === 'updates' && !isNativeShell) ? 'profile' : activeTab;
 
   const selectTab = (tabId: CloudAccountSettingsTabId) => {
     if (tabId !== 'connectors') clearConnectorsLinkSelection();
@@ -248,8 +271,12 @@ export function CloudAccountSettingsDialog({
     <div className="app-cloud-account-settings-section app-cloud-account-theme app-settings-option-list max-w-[680px]">
       <SettingsSection title="Appearance">
         <MessageLayoutSetting />
-        {(appearanceSection?.items ?? []).map((item) => (
-          <AppearanceSettingsRow key={item.label} item={item} themeMode={themeMode} onSelectThemeMode={setThemeMode} />
+        {(appearanceSection?.items ?? []).filter((item) => isNativeShell || item.control?.type !== 'app-icon').map((item) => (
+          <AppearanceSettingsRow key={item.label}
+            item={!isNativeShell && item.control?.type === 'chat-theme'
+              ? { ...item, hint: 'Changes conversation backgrounds and message colors in this browser.' }
+              : item}
+            themeMode={themeMode} onSelectThemeMode={setThemeMode} />
         ))}
       </SettingsSection>
     </div>
@@ -262,6 +289,7 @@ export function CloudAccountSettingsDialog({
   );
 
   const devicesPanel = <CloudDevicesPanel key={account.accountId} accountId={account.accountId} />;
+  const usagePanel = <CloudUsagePanel key={account.accountId} accountId={account.accountId} />;
 
   const connectorsPanel = connectorsClient ? (
     <ConnectorsSettingsPanel
@@ -284,8 +312,10 @@ export function CloudAccountSettingsDialog({
         accountId={account.accountId}
         client={memoryClient}
         isNativeShell={isNativeShell}
-        importer={memoryImporter === undefined ? (isNativeShell ? nativeMemoryImporter : null) : memoryImporter}
+        importer={memoryImporter === undefined ? (isNativeShell ? nativeMemoryImporter : uploadImporter) : memoryImporter}
         providerReady={authStateSatisfiesStartupGate(desktopAuthState, hosted.accounts)}
+        // The Authentication tab, which the composer's no-provider gate also opens.
+        onConnectProvider={() => selectTab('auth')}
       />
     </div>
   ) : null;
@@ -319,7 +349,7 @@ export function CloudAccountSettingsDialog({
           </div>
           <ScrollArea className="min-h-0 flex-1">
             <div className="px-8 pb-8 pt-2">
-              {visibleTab === 'profile' ? profilePanel : visibleTab === 'devices' ? devicesPanel : visibleTab === 'auth' ? authPanel : visibleTab === 'notifications' ? notificationsPanel : visibleTab === 'connectors' ? connectorsPanel : visibleTab === 'memory' ? memoryPanel : appearancePanel}
+              {visibleTab === 'profile' ? profilePanel : visibleTab === 'devices' ? devicesPanel : visibleTab === 'auth' ? authPanel : visibleTab === 'notifications' ? notificationsPanel : visibleTab === 'privacy' ? <AiConsentSettingsPanel /> : visibleTab === 'connectors' ? connectorsPanel : visibleTab === 'memory' ? memoryPanel : visibleTab === 'usage' ? usagePanel : visibleTab === 'blocked' ? <BlockedAccountsPanel /> : visibleTab === 'updates' ? <div className="app-cloud-account-settings-section max-w-[680px]"><UpdatesSettingsPanel /></div> : appearancePanel}
             </div>
           </ScrollArea>
         </div>

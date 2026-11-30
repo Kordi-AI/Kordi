@@ -3,12 +3,7 @@ import {
   groupMetadataWithoutSessionTitleOwnership,
   resolveReplicatedGroupTitle,
 } from '@/features/chat/groupTitle';
-import {
-  openOrCreateCanonicalSessionFast,
-  removeCanonicalSessionParticipant,
-  upsertCanonicalIdentityFast,
-  upsertCanonicalMessageFast,
-} from '@/lib/desktop';
+import { captureCloudGroupCanonicalPersistence, type CloudGroupCanonicalPersistence } from './cloudGroupCanonicalPersistence';
 import type {
   CanonicalIdentity,
   CanonicalSessionState,
@@ -34,8 +29,10 @@ import {
 import {
   cloudGroupSessionPreparationSignature,
 } from './cloudGroupSessionPolicy';
-import { cloudGroupAgentAvatarsByAccount } from './cloudGroupIdentity';
+import { cloudGroupAgentAvatarsByAccount, cloudGroupParticipantWithAgentAvatar } from './cloudGroupIdentity';
 import { compareCloudGroupParticipants } from './cloudGroupParticipantTypes';
+import { isKnownMissingCloudProfile, isMissingCloudProfileError, rememberMissingCloudProfile } from './cloudMissingProfiles';
+import { cloudGroupCreatorHandover, cloudGroupRowMayCount, latestCloudGroupMemberList, pruneCloudGroupRowMembers } from './cloudGroupMemberLists';
 import { loadSession } from './session';
 import type {
   CloudGroupCanonicalRuntime,
@@ -72,13 +69,17 @@ type CloudGroupSessionStateOps = {
 };
 
 export type ApplyCloudGroupSessionControlInput = {
+  persistence?: CloudGroupCanonicalPersistence;
   cloudMessage: CloudGroupControlContext['cloudMessage'];
   envelope: CloudGroupControlEnvelope;
   historyReplay?: boolean;
+  useCatalogProfiles?: boolean;
   catalogGroupTitle?: string | null;
   catalogGroupAvatar?: CloudGroupControlEnvelope['groupAvatar'];
   /** `grounding` marks a group started from a Grounding room. */
   catalogGroupOrigin?: string | null;
+  /** When the server closed this conversation; absent while it is open. */
+  catalogGroupClosedAt?: string | null;
   runtime: CloudGroupSessionRuntime;
   canonical: CloudGroupCanonicalRuntime;
   stateOps: CloudGroupSessionStateOps;
@@ -99,12 +100,15 @@ export function cloudGroupHistoryReplayPreservesSessionShell(
 }
 
 export async function applyCloudGroupSessionControl({
+  persistence = captureCloudGroupCanonicalPersistence(),
   cloudMessage,
   envelope,
   historyReplay,
+  useCatalogProfiles,
   catalogGroupTitle,
   catalogGroupAvatar,
   catalogGroupOrigin,
+  catalogGroupClosedAt,
   runtime,
   canonical,
   stateOps,
@@ -128,6 +132,7 @@ export async function applyCloudGroupSessionControl({
     && canonicalState.sessions.some((session) => session.id === envelope.groupId)
   ) {
     return {
+      persistence,
       account,
       cloudMessage,
       envelope,
@@ -145,8 +150,11 @@ export async function applyCloudGroupSessionControl({
   const profileAccountIds = [...new Set(
     rawParticipants.map((participant) => participant.accountId.trim()).filter(Boolean),
   )];
-  const missingProfileAccountIds = profileAccountIds.filter((accountId) => !profileCache.has(accountId));
-  if (missingProfileAccountIds.length > 0) {
+  // Profiles load only for members (never the stand-in), and an account that answered "no account" is not asked again.
+  const listedMembers = latestCloudGroupMemberList(account.accountId, envelope.groupId);
+  const missingProfileAccountIds = profileAccountIds.filter((accountId) => !profileCache.has(accountId)
+    && cloudGroupRowMayCount(listedMembers, account.accountId, accountId) && !isKnownMissingCloudProfile(account.accountId, accountId));
+  if (!useCatalogProfiles && missingProfileAccountIds.length > 0) {
     const session = await loadSession();
     if (session?.token) {
       await Promise.all(missingProfileAccountIds.map(async (accountId) => {
@@ -157,14 +165,16 @@ export async function applyCloudGroupSessionControl({
                 kordiId: account.kordiId,
                 displayName: account.displayName,
                 avatarUrl: canonicalAvatarImageSource(account.avatar),
+                defaultAgent: account.defaultAgent ?? null,
                 nodeId: account.nodeId,
                 isContact: false,
                 isSelf: true,
               }
             : await client.getProfile(session.token, accountId);
           profileCache.set(accountId, profile);
-        } catch {
+        } catch (error) {
           // Group sync must still work if a profile lookup races account/session refresh.
+          if (isMissingCloudProfileError(error)) rememberMissingCloudProfile(account.accountId, accountId);
         }
       }));
     }
@@ -184,12 +194,22 @@ export async function applyCloudGroupSessionControl({
   const identityIdByAccount = new Map<string, string>();
   let nextState: CanonicalSessionState | null = canonicalState;
   for (const participant of participantByAccount.values()) {
-    const request = cloudGroupIdentityRequest(participant, account, localHumanIdentityId);
+    const stored = (nextState ?? canonicalState).identities.find((identity) => identity.id === `human:${participant.accountId}`);
+    const request = cloudGroupIdentityRequest(
+      cloudGroupParticipantWithAgentAvatar(participant, profileCache.get(participant.accountId), stored),
+      account,
+      localHumanIdentityId,
+    );
     identityIdByAccount.set(participant.accountId, request.id ?? '');
-    const identity = await upsertCanonicalIdentityFast(request);
+    const identity = await persistence.upsertCanonicalIdentityFast(request);
     nextState = stateOps.upsertIdentity(nextState, identity);
     canonical.setState((current) => stateOps.upsertIdentity(current, identity));
   }
+  // Senders who left, and the stand-in that speaks for deleted people, keep their identities but are
+  // no members; the newest member list here decides, so an older row adds no one back.
+  const latestMembers = latestCloudGroupMemberList(account.accountId, envelope.groupId);
+  pruneCloudGroupRowMembers(latestMembers, account.accountId, participantByAccount);
+  const memberIdentityId = (accountId: string) => (participantByAccount.has(accountId) ? identityIdByAccount.get(accountId) : undefined);
   if (!nextState) return null;
 
   const groupSpaceId = envelope.groupSpaceId?.trim() || envelope.groupId;
@@ -197,7 +217,8 @@ export async function applyCloudGroupSessionControl({
   if (cloudGroupHistoryReplayPreservesSessionShell(
     historyReplay,
     Boolean(envelopeSession),
-    Boolean(normalizedCatalogGroupTitle) || Boolean(catalogGroupAvatar) || Boolean(catalogGroupOrigin),
+    Boolean(normalizedCatalogGroupTitle) || Boolean(catalogGroupAvatar) || Boolean(catalogGroupOrigin)
+      || Boolean(catalogGroupClosedAt?.trim()),
     envelope.kind,
   )) {
     const actorIdentityId = identityIdByAccount.get(envelope.actor.accountId)
@@ -208,7 +229,7 @@ export async function applyCloudGroupSessionControl({
     });
     if (creationNotice && envelope.channelCreated === true
       && !nextState.messages.some((message) => message.id === creationNotice.id)) {
-      const persisted = await upsertCanonicalMessageFast(creationNotice);
+      const persisted = await persistence.upsertCanonicalMessageFast(creationNotice);
       nextState = mergeCanonicalMessageRow(nextState, persisted) ?? nextState;
     }
     for (const noticeRequest of cloudGroupMemberJoinNoticeRequests({
@@ -217,12 +238,13 @@ export async function applyCloudGroupSessionControl({
       identityIdByAccount,
       existingMessageIds: new Set(nextState.messages.map((message) => message.id)),
     })) {
-      await upsertCanonicalMessageFast(noticeRequest);
+      await persistence.upsertCanonicalMessageFast(noticeRequest);
     }
     if (envelope.kind !== 'group-message' || !envelope.message) {
       return null;
     }
     return {
+      persistence,
       account,
       cloudMessage,
       envelope,
@@ -238,7 +260,9 @@ export async function applyCloudGroupSessionControl({
   const groupRootSession = canonicalState.sessions.find((session) => session.id === groupSpaceId) ?? null;
   const envelopeSessionMetadata = stateOps.objectContent(envelopeSession?.metadata);
   const groupRootMetadata = stateOps.objectContent(groupRootSession?.metadata);
+  // A channel can be closed while its group stays open, so the closed time is per session.
   const inheritedGroupRootMetadata = groupMetadataWithoutSessionTitleOwnership(groupRootMetadata);
+  delete inheritedGroupRootMetadata.groupClosedAt;
   const storedCreatorIdentityId = stateOps.cleanText(
     typeof envelopeSessionMetadata.groupCreatorIdentityId === 'string'
       ? envelopeSessionMetadata.groupCreatorIdentityId
@@ -246,12 +270,17 @@ export async function applyCloudGroupSessionControl({
         ? groupRootMetadata.groupCreatorIdentityId
         : groupRootSession?.createdByIdentityId || envelopeSession?.createdByIdentityId || null,
   );
-  const createdByIdentityId = storedCreatorIdentityId
-    || identityIdByAccount.get(envelope.createdByAccountId)
-    || identityIdByAccount.get(envelope.actor.accountId)
+  // Catalog rows and synced messages carry the server's creator and roles.
+  const { storedCreatorGone, ownerAccountId } = cloudGroupCreatorHandover({
+    storedCreatorIdentityId, envelope, latest: latestMembers, isMember: (accountId) => participantByAccount.has(accountId),
+    fromServer: envelope.kind === 'group-message' || cloudMessage.messageId.startsWith('catalog:'),
+  });
+  const createdByIdentityId = (storedCreatorGone ? '' : storedCreatorIdentityId) || memberIdentityId(ownerAccountId)
+    || memberIdentityId(envelope.createdByAccountId)
+    || memberIdentityId(envelope.actor.accountId)
     || localHumanIdentityId;
   const participantIdentityIds = [...identityIdByAccount.entries()]
-    .filter(([, identityId]) => identityId !== createdByIdentityId)
+    .filter(([accountId, identityId]) => identityId !== createdByIdentityId && participantByAccount.has(accountId))
     .map(([, identityId]) => identityId);
   const incomingGroupTitle = normalizedCatalogGroupTitle
     ?? (shouldApplyCloudGroupTitleUpdate(envelope) ? envelope.groupTitle : null);
@@ -323,6 +352,8 @@ export async function applyCloudGroupSessionControl({
     ...envelopeSessionMetadata,
     groupAvatar: catalogGroupAvatar ?? sharedGroupAvatar([groupRootMetadata.groupAvatar, envelopeSessionMetadata.groupAvatar, envelope.groupAvatar]),
     ...(catalogGroupOrigin === 'grounding' ? { groupOrigin: 'grounding' } : {}),
+    ...(catalogGroupClosedAt?.trim() && typeof envelopeSessionMetadata.groupClosedAt !== 'string'
+      ? { groupClosedAt: catalogGroupClosedAt.trim() } : {}),
     schemaVersion: 1,
     kind: 'chat-group',
     customName: groupTitleResolution.title || null,
@@ -350,7 +381,7 @@ export async function applyCloudGroupSessionControl({
     } : {}),
   };
   const persistedSessionTitle = stateOps.cleanText(envelopeSession?.title);
-  const openResult = await openOrCreateCanonicalSessionFast({
+  const openResult = await persistence.openOrCreateCanonicalSessionFast({
     id: envelope.groupId,
     kind: 'group',
     title: authorizedSessionTitle?.title ?? (persistedSessionTitle || 'New chat'),
@@ -378,7 +409,7 @@ export async function applyCloudGroupSessionControl({
     if (noticeRequest && !nextState.messages.some((message) => (
       cloudTitleUpdateNoticeEquivalent(message, noticeRequest)
     ))) {
-      const persistedNotice = await upsertCanonicalMessageFast(noticeRequest);
+      const persistedNotice = await persistence.upsertCanonicalMessageFast(noticeRequest);
       nextState = mergeCanonicalMessageRow(nextState, persistedNotice) ?? nextState;
       canonical.setState((current) => mergeCanonicalMessageRow(current, persistedNotice));
     }
@@ -393,7 +424,7 @@ export async function applyCloudGroupSessionControl({
     if (noticeRequest && !nextState.messages.some((message) => (
       cloudTitleUpdateNoticeEquivalent(message, noticeRequest)
     ))) {
-      const persistedNotice = await upsertCanonicalMessageFast(noticeRequest);
+      const persistedNotice = await persistence.upsertCanonicalMessageFast(noticeRequest);
       nextState = mergeCanonicalMessageRow(nextState, persistedNotice) ?? nextState;
       canonical.setState((current) => mergeCanonicalMessageRow(current, persistedNotice));
     }
@@ -404,7 +435,7 @@ export async function applyCloudGroupSessionControl({
     identityIdByAccount,
     existingMessageIds: new Set(nextState.messages.map((message) => message.id)),
   })) {
-    const persistedNotice = await upsertCanonicalMessageFast(noticeRequest);
+    const persistedNotice = await persistence.upsertCanonicalMessageFast(noticeRequest);
     nextState = mergeCanonicalMessageRow(nextState, persistedNotice) ?? nextState;
     canonical.setState((current) => mergeCanonicalMessageRow(current, persistedNotice));
   }
@@ -417,7 +448,7 @@ export async function applyCloudGroupSessionControl({
       && participant.state === 'active'
     ));
     if (!isStillActive) continue;
-    nextState = await removeCanonicalSessionParticipant({
+    nextState = await persistence.removeCanonicalSessionParticipant({
       sessionId: envelope.groupId,
       identityId: removedIdentityId,
       removedByIdentityId: actorIdentityId,
@@ -448,6 +479,7 @@ export async function applyCloudGroupSessionControl({
     return null;
   }
   return {
+    persistence,
     account,
     cloudMessage,
     envelope,

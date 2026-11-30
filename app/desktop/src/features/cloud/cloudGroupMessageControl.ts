@@ -1,13 +1,11 @@
-import {
-  upsertCanonicalIdentityFast,
-  upsertCanonicalMessageFast,
-} from '@/lib/desktop';
+import { captureCloudGroupCanonicalPersistence } from './cloudGroupCanonicalPersistence';
 import type {
   AppendCanonicalMessageRequest,
   CanonicalIdentity,
   CanonicalSessionMessage,
   CanonicalSessionState,
 } from '@/kordi-app/types';
+import { isTerminalCloudAgentTurn } from '@/features/canonical/cloudAgentTurnLifecycle';
 import { mergeCanonicalMessageRow } from '@/features/canonical/canonicalStateReducers';
 import { cloudMessageAttachmentToMessageAttachment } from './cloudAttachments';
 import { withoutVoiceAttachment } from './cloudVoiceMessage';
@@ -99,6 +97,7 @@ export async function applyCloudGroupMessageControl({
     identityIdByAccount,
     agentAvatarByAccount,
   } = context;
+  const persistence = context.persistence ?? captureCloudGroupCanonicalPersistence();
   let nextState = context.nextState;
   const message = envelope.message;
   if (!message) {
@@ -109,11 +108,6 @@ export async function applyCloudGroupMessageControl({
     return null;
   }
 
-  // Match owner responses to the stable processing slot. A terminal replay
-  // replaces that slot in place instead of adding a second row.
-  const isOwnAgentResponseRoundTrip = message.senderKind === 'agent'
-    && message.senderAccountId === account.accountId
-    && Boolean((message.replyToMessageId || message.requestId)?.trim());
   const senderIsAgent = message.senderKind === 'agent';
   const senderAgentId = senderIsAgent
     ? cloudAgentId(message.senderAgentId, message.senderAccountId)
@@ -137,8 +131,8 @@ export async function applyCloudGroupMessageControl({
     && message.senderAccountId === account.accountId
     ? (cloudMessage.readAt ? 'read' : 'delivered')
     : null;
-  const ownAgentProcessingId = isOwnAgentResponseRoundTrip
-    ? `msg:cloud-agent-processing:${messageRequestId}:${account.accountId}`
+  const stableAgentNoticeId = senderIsAgent && messageRequestId
+    ? `msg:cloud-agent-processing:${messageRequestId}:${message.senderAccountId}`
     : null;
   const incomingSource = cloudGroupCanonicalMessageSource(cloudMessage, envelope);
   if (!incomingSource) {
@@ -154,7 +148,7 @@ export async function applyCloudGroupMessageControl({
       && candidate.sourceEventId === incomingSourceEventId
   )) ?? existingCloudGroupMessages.find((candidate) => (
     candidate.id === message.id
-      || (ownAgentProcessingId !== null && candidate.id === ownAgentProcessingId)
+      || (stableAgentNoticeId !== null && candidate.id === stableAgentNoticeId)
   )) ?? null;
   const existingCloudGroupContent = stateOps.objectContent(existingCloudGroupMessage?.content);
   const existingCloudMessageVersion = typeof existingCloudGroupContent.cloudMessageVersion === 'number'
@@ -170,7 +164,7 @@ export async function applyCloudGroupMessageControl({
       message.messageKind,
     );
   if (senderIsAgent) {
-    const senderIdentity = await upsertCanonicalIdentityFast({
+    const senderIdentity = await persistence.upsertCanonicalIdentityFast({
       id: senderIdentityId,
       kind: 'agent',
       displayName: cloudAgentDisplayName(message.senderDisplayName),
@@ -219,7 +213,7 @@ export async function applyCloudGroupMessageControl({
         sourceTransport: existingCloudGroupMessage.sourceTransport,
         sourceEventId: existingCloudGroupMessage.sourceEventId,
       } satisfies AppendCanonicalMessageRequest;
-      const persistedMessage = await upsertCanonicalMessageFast(attachmentUpdateRequest);
+      const persistedMessage = await persistence.upsertCanonicalMessageFast(attachmentUpdateRequest);
       nextState = mergeCanonicalMessageRow(nextState, persistedMessage) ?? nextState;
       setCanonicalState((current) => mergeCanonicalMessageRow(current, persistedMessage));
     }
@@ -228,14 +222,9 @@ export async function applyCloudGroupMessageControl({
   const responseProcessingSlot = senderIsAgent
     && messageRequestId
     && !isPendingAgentDeliveryState(agentDeliveryState)
-    ? [canonicalState, nextState]
-        .map((state) => stateOps.processingSlot(
-          state.messages,
-          envelope.groupId,
-          messageRequestId,
-          message.senderAccountId,
-        ))
-        .find((candidate): candidate is CanonicalSessionMessage => Boolean(candidate)) ?? null
+    ? stateOps.processingSlot(
+        existingCloudGroupMessages, envelope.groupId, messageRequestId, message.senderAccountId,
+      )
     : null;
   if (
     messageAlreadyExists
@@ -247,41 +236,15 @@ export async function applyCloudGroupMessageControl({
   }
 
   if (!messageAlreadyExists) {
-    const stableAgentNoticeId = senderIsAgent && messageRequestId
-      ? `msg:cloud-agent-processing:${messageRequestId}:${message.senderAccountId}`
-      : null;
-    const terminalStableAgentNoticeId = stableAgentNoticeId
-      && !isPendingAgentDeliveryState(agentDeliveryState)
-      ? stableAgentNoticeId
-      : null;
     const existingStableRow = stableAgentNoticeId
-      ? [canonicalState, nextState]
-          .map((state) => state.messages.find((candidate) => candidate.id === stableAgentNoticeId) ?? null)
-          .find((candidate): candidate is CanonicalSessionMessage => Boolean(candidate)) ?? null
+      ? existingCloudGroupMessages.find((candidate) => candidate.id === stableAgentNoticeId) ?? null
       : null;
-    const existingStableRowContent = existingStableRow
-      ? stateOps.objectContent(existingStableRow.content)
-      : null;
-    const existingStableRowDeliveryState = stateOps.cleanText(
-      typeof existingStableRowContent?.deliveryState === 'string'
-        ? existingStableRowContent.deliveryState
-        : null,
-    ).toLowerCase();
-    const existingStableRowStatus = (existingStableRow?.status || '').trim().toLowerCase();
-    const existingStableRowTerminalLocked = existingStableRow
-      ? ['cancelled', 'complete'].includes(existingStableRowStatus)
-        || ['cancelled', 'complete'].includes(existingStableRowDeliveryState)
-        || (
-          existingStableRow.sourceTransport === 'cloud-group-agent'
-          && existingStableRowDeliveryState === 'failed'
-        )
-      : false;
-    if (
-      existingStableRowTerminalLocked
-      && isPendingAgentDeliveryState(agentDeliveryState)
-    ) {
-      return null;
-    }
+    // History can replay a reply before its waiting row. The waiting row
+    // cannot reopen the reply, but the reply takes over its earlier place
+    // in the timeline, as it does when the rows arrive live.
+    const replayedWaitingRow = Boolean(existingStableRow && isTerminalCloudAgentTurn(existingStableRow)
+      && isPendingAgentDeliveryState(agentDeliveryState));
+    if (replayedWaitingRow && !(message.createdAtMs < existingStableRow!.createdAtMs)) return null;
     const replacementAgentSlot = existingStableRow ?? responseProcessingSlot;
     const messageStatus = senderIsAgent && isPendingAgentDeliveryState(
       agentDeliveryState,
@@ -294,7 +257,7 @@ export async function applyCloudGroupMessageControl({
           : humanOutgoingDeliveryState ?? 'received';
     const structuredContent = stateOps.objectContent(message.structuredContent);
     const messageRequest = {
-      id: replacementAgentSlot?.id ?? terminalStableAgentNoticeId ?? message.id,
+      id: replacementAgentSlot?.id ?? stableAgentNoticeId ?? message.id,
       sessionId: envelope.groupId,
       senderIdentityId,
       senderRole: senderIsAgent
@@ -322,8 +285,10 @@ export async function applyCloudGroupMessageControl({
         replyToMessageId: messageReplyToId,
         ...(message.messageAction?.kind === 'thread' ? { messageAction: message.messageAction } : {}),
         ...(cloudMessage.planCard ? { planCard: cloudMessage.planCard } : {}),
-        ...(agentDeliveryState === 'failed' ? { error: message.text || 'Message failed' } : {}),
-      } : (Object.keys(structuredContent).length > 0 || mappedAttachments.length > 0 || message.voiceMessage?.mediaId || message.mentions?.length || message.messageAction || cloudMessage.planCard) ? {
+        ...(cloudMessage.facilitatorCard ? { facilitatorCard: cloudMessage.facilitatorCard } : {}),
+        ...(cloudMessage.groupJoinRequest ? { groupJoinRequest: cloudMessage.groupJoinRequest } : {}),
+        ...(agentDeliveryState === 'failed' ? { error: message.text || 'Message failed', ...(message.failureCode ? { failureCode: message.failureCode } : {}) } : {}),
+      } : (Object.keys(structuredContent).length > 0 || mappedAttachments.length > 0 || message.voiceMessage?.mediaId || message.mentions?.length || message.messageAction || cloudMessage.planCard || cloudMessage.facilitatorCard || cloudMessage.groupJoinRequest) ? {
         ...structuredContent,
         cloudMessageVersion: cloudMessage.version ?? null,
         conversationSequence: cloudMessage.conversationSequence,
@@ -337,6 +302,8 @@ export async function applyCloudGroupMessageControl({
         } : {}),
         ...(message.mentions?.length ? { mentions: message.mentions } : {}),
         ...(cloudMessage.planCard ? { planCard: cloudMessage.planCard } : {}),
+        ...(cloudMessage.facilitatorCard ? { facilitatorCard: cloudMessage.facilitatorCard } : {}),
+        ...(cloudMessage.groupJoinRequest ? { groupJoinRequest: cloudMessage.groupJoinRequest } : {}),
         ...(message.messageAction ? {
           messageAction: message.messageAction,
           replyToMessageId: message.messageAction.kind === 'quote' || message.messageAction.kind === 'thread'
@@ -358,9 +325,10 @@ export async function applyCloudGroupMessageControl({
       sourceTransport: incomingSourceTransport,
       sourceEventId: incomingSourceEventId,
     };
-    const persistedMessage = await upsertCanonicalMessageFast(messageRequest);
+    const persistedMessage = await persistence.upsertCanonicalMessageFast(messageRequest);
     nextState = mergeCanonicalMessageRow(nextState, persistedMessage) ?? nextState;
     setCanonicalState((current) => mergeCanonicalMessageRow(current, persistedMessage));
+    if (replayedWaitingRow) return null;
     if (senderIsAgent && messageRequestId) {
       const offlinePlaceholderId = `msg:cloud-agent-offline:${messageRequestId}:${message.senderAccountId}`;
       nextState = isPendingAgentDeliveryState(agentDeliveryState)

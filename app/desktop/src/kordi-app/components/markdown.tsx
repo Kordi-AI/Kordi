@@ -334,7 +334,7 @@ function MermaidDiagram({ code, className, copySurface }: { code: string; classN
   return (
     <div data-mermaid-diagram="true" data-kordi-copy-block="true" className={cn('overflow-hidden rounded-[18px] border border-white/8 bg-[color:var(--app-code-bg)]', className)}>
       <div className="flex items-center justify-between gap-3 border-b border-white/8 px-3 py-2" data-kordi-copy-exclude="true">
-        <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Mermaid diagram</div>
+        <div className="text-[11.5px] text-[color:var(--utility-muted-text)]">Mermaid diagram</div>
         {!diagram ? <div className="truncate text-[10px] text-amber-200">Source preview</div> : null}
       </div>
       {diagram ? <div className="overflow-auto bg-white p-3" {...copySurfaceProps(copySurface)}>{diagram}</div>
@@ -433,7 +433,7 @@ function MarkdownListView({
       )}
     >
       {list.items.map((item, index) => (
-        <li key={`${depth}-${index}`} className="space-y-1">
+        <li key={`${depth}-${index}`} className="space-y-1" data-markdown-list-item="true">
           <div className="flex items-start gap-2">
             {item.checked !== null ? (
               <span
@@ -445,7 +445,7 @@ function MarkdownListView({
                 {item.checked ? '✓' : ''}
               </span>
             ) : null}
-            <div className="min-w-0 space-y-2">{item.paragraphs.map((paragraph, paragraphIndex) => (
+            <div className="min-w-0 space-y-2" data-markdown-list-text="true">{item.paragraphs.map((paragraph, paragraphIndex) => (
               <div key={`${depth}-${index}-p-${paragraphIndex}`}><MarkdownInlineContent text={paragraph} {...inlineOptions} /></div>
             ))}</div>
           </div>

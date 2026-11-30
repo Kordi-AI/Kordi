@@ -1,12 +1,22 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Folder, FolderPlus, FolderSearch, GitBranch, Laptop, LoaderCircle } from 'lucide-react';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import type { Conversation } from '@/kordi-app/types';
 import { remoteProjectCatalogId } from '@/features/canonical/sessionResolver';
 import { ChatProjectPicker } from './ChatProjectPicker';
-import { canChooseChatProject, projectForChat, useChatProjects } from './chatProjects';
+import { canChooseChatProject, isCloudAgentChat, projectForChat, useChatProjects } from './chatProjects';
+import { CloudChatWorkspaceRow } from './CloudChatWorkspaceRow';
 import type { ChatWorkspaceSelection, GitWorkspace } from './gitWorkspace';
 import { locateRemoteProject, useRemoteProjectSession } from './remoteProjectCatalog';
+
+/** The composer's workspace row. Cloud agent chats keep a grayed row; the controls hide themselves for chats that have no project and cannot choose one. */
+export function ChatWorkspaceRow({ conversation, disabled }: { conversation: Conversation; disabled: boolean }) {
+  const projects = useChatProjects();
+  if (projects?.WorkspaceRow) return <projects.WorkspaceRow conversation={conversation} disabled={disabled} />;
+  return isCloudAgentChat(conversation) ? <CloudChatWorkspaceRow sessionId={conversation.id} />
+    : <ChatWorkspaceControls conversation={conversation} disabled={disabled} />;
+}
 
 export function ChatWorkspaceControls({ conversation, disabled }: { conversation: Conversation; disabled: boolean }) {
   const projects = useChatProjects();
@@ -106,7 +116,7 @@ export function ChatWorkspaceControls({ conversation, disabled }: { conversation
       {editable && projects.openImporter ? <button type="button" className="chat-workspace-pill chat-workspace-add" disabled={disabled || busy}
         aria-label="Add project to chat" title="Add project" onClick={() => projects.openImporter?.(conversation.id)}><FolderPlus size={15} aria-hidden="true" /></button> : null}
     </div>
-    {error ? <p className="chat-workspace-error" role="alert">{error}</p> : null}
+    {error ? <ErrorLine>{error}</ErrorLine> : null}
     {open && git ? createPortal(<div id={id} ref={menu} role="dialog" aria-label="Select branch or worktree"
       className={`chat-project-menu chat-workspace-menu${light ? ' app-compact-model-menu-light' : ''}`} style={position}
       onKeyDown={(event) => {

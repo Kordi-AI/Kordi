@@ -6,21 +6,25 @@ struct ContactsView<PinnedRows: View>: View {
     @State private var showAddContact = false
     @State private var showsCommonGround = false
     @State private var profileSubject: ContactProfileSubject?
+    @State private var openedInvitation: RoomGroupInvitation?
     var onOpenConversation: ((ConversationSummary) -> Void)? = nil
+    var onOpenGroup: ((GroupSpaceSummary) -> Void)? = nil
     /// Pushes Common ground on the main stack; without it the screen opens full screen.
     var onOpenCommonGround: (() -> Void)? = nil
     /// Rows shown above requests and contacts, for entries that live outside this screen.
     private let pinnedRows: PinnedRows
 
-    private var showsCommonGroundEntry: Bool { model.isCommonGroundAvailable }
+    private var showsCommonGroundEntry: Bool { model.phase == .signedIn }
     private var commonGroundInvitationWaiting: Bool { CommonGroundAvailability.hasWaitingInvitation() }
 
     init(
         onOpenConversation: ((ConversationSummary) -> Void)? = nil,
+        onOpenGroup: ((GroupSpaceSummary) -> Void)? = nil,
         onOpenCommonGround: (() -> Void)? = nil,
         @ViewBuilder pinnedRows: () -> PinnedRows
     ) {
         self.onOpenConversation = onOpenConversation
+        self.onOpenGroup = onOpenGroup
         self.onOpenCommonGround = onOpenCommonGround
         self.pinnedRows = pinnedRows()
     }
@@ -42,7 +46,7 @@ struct ContactsView<PinnedRows: View>: View {
     }
 
     private var showsRequests: Bool {
-        !incomingRequests.isEmpty || !outgoingRequests.isEmpty
+        !incomingRequests.isEmpty || !outgoingRequests.isEmpty || !model.roomGroupInvitations.isEmpty
     }
 
     var body: some View {
@@ -68,7 +72,13 @@ struct ContactsView<PinnedRows: View>: View {
                 if showsRequests {
                     Section {
                         ForEach(incomingRequests) { request in
-                            ContactRequestRow(request: request)
+                            ContactRequestRow(request: request).contactRequestSafetyActions(request)
+                                .contactsListRow()
+                        }
+                        ForEach(model.roomGroupInvitations) { invitation in
+                            ContactsRoomInvitationRow(invitation: invitation, onOpenConversation: onOpenConversation) {
+                                openedInvitation = invitation
+                            }
                                 .contactsListRow()
                         }
                         ForEach(outgoingRequests) { request in
@@ -82,7 +92,7 @@ struct ContactsView<PinnedRows: View>: View {
                 }
 
                 if !groupSpaces.isEmpty {
-                    ContactsGroupsSection(spaces: groupSpaces, isSearching: !searchText.isEmpty, onOpenConversation: onOpenConversation)
+                    ContactsGroupsSection(spaces: groupSpaces, isSearching: !searchText.isEmpty, onOpenGroup: onOpenGroup)
                 }
 
                 // With groups listed, the empty-contacts state is noise; it shows only on an empty page.
@@ -123,44 +133,42 @@ struct ContactsView<PinnedRows: View>: View {
         .background(Color(uiColor: .systemBackground))
         .navigationTitle("Contacts")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(for: GroupSpaceSummary.self) { space in
+            GroupSessionListView(space: space, onOpenConversation: onOpenConversation)
+        }
         .navigationDestination(for: ConversationSummary.self) { conversation in
             ConversationView(conversation: conversation)
                 .task { _ = await model.restoreConversationIfNeeded(conversation) }
         }
         .toolbar {
-            if #available(iOS 26.0, *) {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    toolbarButtons
+            if showsCommonGroundEntry {
+                ToolbarItem(placement: .topBarLeading) {
+                    commonGroundButton
                 }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    toolbarButtons
-                }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                addContactButton
             }
         }
         .sheet(isPresented: $showAddContact) { AddContactSheet() }
         .contactProfileSheet(subject: $profileSubject, onOpenConversation: onOpenConversation)
+        .stableNavigationDestination(item: $openedInvitation) { invitation in
+            ContactsRoomInvitationDetailView(invitation: invitation)
+        }
         .fullScreenCover(isPresented: $showsCommonGround) {
-            CommonGroundView(appModel: model, onClose: { showsCommonGround = false }) { showsCommonGround = false; onOpenConversation?($0) }
+            CommonGroundDestinationView(appModel: model, onClose: { showsCommonGround = false }) { showsCommonGround = false; onOpenConversation?($0) }
         }
-        .task { await model.refreshContactRequests() }
-    }
-
-    @ViewBuilder
-    private var toolbarButtons: some View {
-        if showsCommonGroundEntry {
-            commonGroundButton
+        .task {
+            async let requests: Void = model.refreshContactRequests()
+            async let invitations: Void = model.refreshRoomGroupInvitations()
+            _ = await (requests, invitations)
         }
-        addContactButton
     }
 
     private var commonGroundButton: some View {
         Button(action: openCommonGround) {
             ContactsToolbarIcon(assetName: "CommonGroundHug", showsBadge: commonGroundInvitationWaiting)
         }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .accessibilityLabel("Grounding")
         .accessibilityValue(commonGroundInvitationWaiting ? "Invitation waiting" : "")
     }
@@ -177,8 +185,6 @@ struct ContactsView<PinnedRows: View>: View {
         Button { showAddContact = true } label: {
             ContactsToolbarIcon(systemName: "person.badge.plus")
         }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
         .accessibilityLabel("Add contact")
     }
 }
@@ -186,13 +192,14 @@ struct ContactsView<PinnedRows: View>: View {
 extension ContactsView where PinnedRows == EmptyView {
     init(
         onOpenConversation: ((ConversationSummary) -> Void)? = nil,
+        onOpenGroup: ((GroupSpaceSummary) -> Void)? = nil,
         onOpenCommonGround: (() -> Void)? = nil
     ) {
-        self.init(onOpenConversation: onOpenConversation, onOpenCommonGround: onOpenCommonGround) { EmptyView() }
+        self.init(onOpenConversation: onOpenConversation, onOpenGroup: onOpenGroup, onOpenCommonGround: onOpenCommonGround) { EmptyView() }
     }
 }
 
-/// A plain navigation-bar icon matching the other tab toolbars.
+/// A navigation-bar icon with a consistent touch target and optional invitation badge.
 struct ContactsToolbarIcon: View {
     var systemName: String? = nil
     var assetName: String? = nil
@@ -365,7 +372,7 @@ private struct ContactRequestRow: View {
                         }
                     }
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(chatTheme.accentForeground)
                     .padding(.horizontal, 14)
                     .frame(minHeight: 30)
                     .background(chatTheme.accent, in: Capsule())

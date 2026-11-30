@@ -31,7 +31,9 @@ test('a missing route or OMP not configured is one state; a missing login sessio
   assert.equal(isOmpUnavailableResponse(404, 'not_found'), true);
   assert.equal(isOmpUnavailableResponse(503, 'provider_auth_not_configured'), true);
   assert.equal(isOmpUnavailableResponse(503, 'omp_unavailable'), false, 'a restarting worker is transient');
-  assert.equal(isOmpUnavailableResponse(404, 'login_not_found'), false);
+  for (const code of ['login_not_found', 'account_unavailable', 'provider_auth_not_found']) {
+    assert.equal(isOmpUnavailableResponse(404, code), false, code);
+  }
   assert.equal(isOmpUnavailableResponse(503, 'omp_busy'), false);
   assert.equal(isOmpUnavailableResponse(503, null), false);
   assert.equal(new OmpUnavailableError().message, SIGN_IN_UNAVAILABLE_MESSAGE);

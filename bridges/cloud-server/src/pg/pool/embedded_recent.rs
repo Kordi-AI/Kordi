@@ -1,8 +1,8 @@
-//! Embedded Postgres migrations from version 66 on, in version order.
+//! Embedded Postgres migrations from version 66 to 192, in version order.
 
 use super::{migration_entry::migration, EmbeddedMigration};
 
-/// Migrations from version 66 on.
+/// Migrations from version 66 to 192.
 pub(super) const RECENT_MIGRATIONS: &[EmbeddedMigration] = &[
     EmbeddedMigration {
         version: 66,
@@ -149,6 +149,7 @@ pub(super) const RECENT_MIGRATIONS: &[EmbeddedMigration] = &[
         description: "shared plan cards for group-chat coordination",
         sql: include_str!("../../../migrations/0094_plan_cards.sql"),
     },
+    // The recorded description keeps the old name.
     EmbeddedMigration {
         version: 95,
         description: "pip conversation sweep state",
@@ -169,6 +170,7 @@ pub(super) const RECENT_MIGRATIONS: &[EmbeddedMigration] = &[
         description: "digest failure backoff",
         sql: include_str!("../../../migrations/0098_digest_failure_backoff.sql"),
     },
+    // The recorded description keeps the old name.
     EmbeddedMigration {
         version: 99,
         description: "durable plan-card projection and immutable PiP context",
@@ -386,4 +388,107 @@ pub(super) const RECENT_MIGRATIONS: &[EmbeddedMigration] = &[
         "proactive evaluation memory search count",
         "0155_proactive_memory_searches.sql"
     ),
+    migration!(156, "common ground nearby", "0156_common_ground_nearby.sql"),
+    migration!(157, "personal agents", "0157_personal_agents.sql"),
+    migration!(
+        158,
+        "personal agent indexes",
+        "0158_personal_agent_indexes.sql"
+    ),
+    migration!(
+        159,
+        "nearby card activities",
+        "0159_nearby_card_activities.sql"
+    ),
+    migration!(160, "durable agent exchanges", "0160_agent_exchanges.sql"),
+    migration!(
+        161,
+        "verified instance access waitlist",
+        "0161_access_waitlist.sql"
+    ),
+    migration!(162, "organizations", "0162_organizations.sql"),
+    migration!(
+        163,
+        "organization ownership",
+        "0163_organization_ownership.sql"
+    ),
+    migration!(
+        164,
+        "organization ownership indexes",
+        "0164_organization_ownership_indexes.sql"
+    ),
+    migration!(165, "browser sign-in for apps", "0165_browser_sign_in.sql"),
+    migration!(166, "resource pool usage", "0166_resource_pool_usage.sql"),
+    migration!(
+        167,
+        "organization admission",
+        "0167_organization_admission.sql"
+    ),
+    migration!(
+        168,
+        "organization selection",
+        "0168_organization_selection.sql"
+    ),
+    migration!(169, "pool worker runs", "0169_pool_worker_runs.sql"),
+    migration!(
+        170,
+        "account security email codes",
+        "0170_account_security_codes.sql"
+    ),
+    migration!(
+        171,
+        "organization claims on sessions",
+        "0171_organization_claims.sql"
+    ),
+    migration!(
+        173,
+        "identity matching email",
+        "0173_identity_matching_email.sql"
+    ),
+    migration!(174, "usage pauses", "0174_usage_pauses.sql"),
+    migration!(
+        175,
+        "session revocation signals",
+        "0175_session_revocation_signals.sql"
+    ),
+    migration!(177, "nearby organization", "0177_nearby_organization.sql"),
+    migration!(
+        178,
+        "pending group invitations",
+        "0178_pending_group_invitations.sql"
+    ),
+    migration!(179, "account deletion", "0179_account_deletion.sql"),
+    migration!(180, "AI consent", "0180_ai_consent.sql"),
+    migration!(181, "account blocks", "0181_account_blocks.sql"),
+    migration!(182, "abuse reports", "0182_abuse_reports.sql"),
+    migration!(183, "sign in with apple", "0183_sign_in_with_apple.sql"),
+    migration!(184, "contact permissions", "0184_contact_permissions.sql"),
+    migration!(
+        185,
+        "apple token revocations",
+        "0185_apple_token_revocations.sql"
+    ),
+    migration!(186, "default agent access", "0186_default_agent_access.sql"),
+    migration!(
+        187,
+        "common ground link errors",
+        "0187_common_ground_link_errors.sql"
+    ),
+    migration!(
+        188,
+        "common ground auto rebuild",
+        "0188_common_ground_auto_rebuild.sql"
+    ),
+    migration!(
+        189,
+        "document outside room revision",
+        "0189_document_outside_room_revision.sql"
+    ),
+    migration!(
+        190,
+        "provider login renewal",
+        "0190_provider_login_renewal.sql"
+    ),
+    migration!(191, "profile field modes", "0191_profile_field_modes.sql"),
+    migration!(192, "chat read outbox", "0192_chat_read_outbox.sql"),
 ];

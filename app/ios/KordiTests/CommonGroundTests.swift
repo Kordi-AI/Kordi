@@ -31,6 +31,7 @@ final class CommonGroundTests: XCTestCase {
     """#
 
     static let buildingJSON = #"{"card":null,"sharing":true,"build":{"status":"building","errorCode":null}}"#
+    static let idleJSON = #"{"card":null,"sharing":true,"build":{"status":"idle","errorCode":null}}"#
 
     static let resultsJSON = #"""
     {
@@ -105,6 +106,76 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertTrue(pending.isMatching)
         XCTAssertNil(pending.score)
         XCTAssertTrue(pending.shared.isEmpty)
+    }
+
+    func testResultsKeepEstimatedPeopleAndDefaultTheFlag() throws {
+        let results = try decode(CommonGroundResults.self, #"""
+        {
+          "status": "matching", "topics": [], "suggestion": null,
+          "people": [
+            {"person": {"accountId": "acct_a", "name": "Hana", "avatarUrl": null}, "score": 82, "headline": "Agent memory"},
+            {"person": {"accountId": "acct_b", "name": "Priya", "avatarUrl": null}, "score": 41, "headline": "Evaluation", "estimated": true},
+            {"person": {"accountId": "acct_c", "name": "Maya", "avatarUrl": null}, "score": 12, "estimated": false}
+          ]
+        }
+        """#)
+        XCTAssertTrue(results.isMatching)
+        XCTAssertEqual(results.people.map(\.id), ["acct_a", "acct_b", "acct_c"])
+        XCTAssertEqual(results.people.map(\.estimated), [false, true, false])
+        XCTAssertEqual(results.people[1].score, 41)
+        XCTAssertEqual(results.people[2].headline, "")
+    }
+
+    func testPendingMatchKeepsEstimateTopicsWithEmptyReasons() throws {
+        let match = try decode(CommonGroundMatch.self, #"""
+        {
+          "status": "matching", "profileId": "prof_1",
+          "person": {"accountId": "acct_b", "name": "Priya", "avatarUrl": null},
+          "score": 41, "headline": "Agent memory",
+          "shared": [{"topic": "Agent memory", "theirTopic": "Memory for agents", "why": ""}, {"topic": "Rust"}, {"why": "no topic"}],
+          "youBring": [{"topic": "Evaluation", "for": "Benchmarks", "why": ""}],
+          "theyBring": [],
+          "nextStep": "",
+          "estimated": true
+        }
+        """#)
+        XCTAssertTrue(match.isMatching)
+        XCTAssertFalse(match.isReady)
+        XCTAssertTrue(match.estimated)
+        XCTAssertTrue(match.hasEstimateTopics)
+        XCTAssertEqual(match.score, 41)
+        XCTAssertEqual(match.shared.map(\.topic), ["Agent memory", "Rust"])
+        XCTAssertEqual(match.shared.map(\.why), ["", ""])
+        XCTAssertEqual(match.shared[1].theirTopic, "")
+        XCTAssertEqual(match.youBring.first?.target, "Benchmarks")
+        XCTAssertEqual(match.nextStep, "")
+
+        let older = try decode(CommonGroundMatch.self, #"{"status":"matching","person":{"accountId":"acct_b","name":"Priya","avatarUrl":null}}"#)
+        XCTAssertFalse(older.estimated)
+        XCTAssertFalse(older.hasEstimateTopics)
+
+        let ready = try decode(CommonGroundMatch.self, Self.matchJSON)
+        XCTAssertFalse(ready.estimated)
+        XCTAssertFalse(ready.hasEstimateTopics)
+    }
+
+    func testReadyMatchCanBeOnlyAnEstimate() throws {
+        let match = try decode(CommonGroundMatch.self, #"""
+        {
+          "status": "ready",
+          "person": {"accountId": "acct_b", "name": "Priya", "avatarUrl": null},
+          "score": 41, "headline": "Agent memory",
+          "shared": [{"topic": "Agent memory", "theirTopic": "Memory for agents", "why": ""}],
+          "youBring": [], "theyBring": [], "nextStep": "",
+          "estimated": true
+        }
+        """#)
+        XCTAssertTrue(match.isReady)
+        XCTAssertFalse(match.isMatching, "ready stops polling even when estimated")
+        XCTAssertTrue(match.estimated)
+        XCTAssertFalse(match.hasEstimateTopics)
+        XCTAssertEqual(match.shared.first?.why, "")
+        XCTAssertEqual(match.nextStep, "")
     }
 
     func testRoomDecodesMembersWithRelationship() throws {
@@ -188,6 +259,156 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertFalse(CommonGroundContactAction.canMeet(.init(request: "outgoing")))
     }
 
+    func testPersonCommunicationActionsWaitForAcceptedContact() {
+        for relationship in [
+            CommonGroundRelationship(),
+            .init(request: "outgoing", requestId: "r"),
+            .init(request: "incoming", requestId: "r"),
+            .init(request: "incoming"),
+        ] {
+            let state = CommonGroundPersonActionAvailability(relationship: relationship, busy: false)
+            XCTAssertTrue(state.showsActions)
+            XCTAssertTrue(state.showsContactAction)
+            XCTAssertFalse(state.communicationEnabled, "A pending request must not unlock Message or Meet")
+            XCTAssertEqual(state.contactActionEnabled, state.contactAction == .add || state.contactAction == .accept)
+        }
+        let accepted = CommonGroundPersonActionAvailability(relationship: .init(contact: true), busy: false)
+        XCTAssertTrue(accepted.showsActions)
+        XCTAssertFalse(accepted.showsContactAction, "Contacts should not gain a duplicate Message action")
+        XCTAssertTrue(accepted.communicationEnabled)
+    }
+
+    func testPersonInviteIsOfferedToContactsAndNonContacts() {
+        let stranger = CommonGroundPersonActionAvailability(relationship: CommonGroundRelationship(), busy: false)
+        XCTAssertTrue(stranger.inviteEnabled)
+        XCTAssertEqual(stranger.columns, 4)
+        let contact = CommonGroundPersonActionAvailability(relationship: .init(contact: true), busy: false)
+        XCTAssertTrue(contact.inviteEnabled)
+        XCTAssertEqual(contact.columns, 3)
+        XCTAssertFalse(CommonGroundPersonActionAvailability(relationship: nil, busy: false).inviteEnabled)
+        XCTAssertFalse(CommonGroundPersonActionAvailability(relationship: .init(contact: true), busy: true).inviteEnabled)
+    }
+
+    // MARK: Group invitations
+
+    func testInviteGroupsDecodeStatesAndSkipBadEntries() throws {
+        let list = try decode(CommonGroundInviteGroups.self, #"""
+        {"contact": true, "groups": [
+          {"groupSpaceId": "session:group:a", "conversationId": "c_1", "name": "Infrastructure and CI", "memberCount": 3,
+           "members": [{"accountId": "acct_a", "name": "Alex", "handle": "alex", "avatarUrl": null}], "state": null},
+          {"groupSpaceId": "session:group:b", "name": " ", "memberCount": 2, "members": [], "state": "member"},
+          {"groupSpaceId": "session:group:c", "name": "Reading", "memberCount": 4, "state": "invited"},
+          {"groupSpaceId": "session:group:d", "name": "Later", "memberCount": 1, "state": "something-new"},
+          {"name": "No id"}
+        ]}
+        """#)
+        XCTAssertTrue(list.contact)
+        XCTAssertEqual(list.groups.map(\.groupSpaceId), ["session:group:a", "session:group:b", "session:group:c", "session:group:d"])
+        XCTAssertNil(list.groups[0].state)
+        XCTAssertNil(list.groups[0].stateTitle)
+        XCTAssertEqual(list.groups[0].participants.map(\.accountId), ["acct_a"])
+        XCTAssertEqual(list.groups[1].title, "Group")
+        XCTAssertEqual(list.groups[1].stateTitle, "Member")
+        XCTAssertEqual(list.groups[2].stateTitle, "Invited")
+        XCTAssertEqual(list.groups[3].state, .invited, "An unknown state cannot be picked")
+    }
+
+    func testGroupCandidatesShowTheirRoomOrMatch() throws {
+        let list = try decode(CommonGroundGroupCandidates.self, #"""
+        {"people": [
+          {"person": {"accountId": "acct_c", "name": "Chen Wei", "handle": "chenwei", "avatarUrl": null}, "source": "Build night", "invited": false},
+          {"person": {"accountId": "acct_i", "name": "Ines"}, "source": null, "invited": true},
+          {"person": {"accountId": "acct_c", "name": "Chen Wei"}, "source": "Build night", "invited": false},
+          {"source": "No person"}
+        ]}
+        """#)
+        XCTAssertEqual(list.people.map(\.id), ["acct_c", "acct_i"])
+        XCTAssertEqual(list.people[0].detail, "Build night")
+        XCTAssertEqual(list.people[1].detail, "Match")
+        XCTAssertTrue(list.people[1].invited)
+    }
+
+    func testInviteResultNamesOnlyUnsettledSkips() throws {
+        let settled = try decode(CommonGroundGroupInviteResult.self, #"""
+        {"invited": [{"accountId": "acct_c", "name": "Chen"}], "added": [],
+         "skipped": [{"accountId": "acct_s", "reason": "member"}, {"accountId": "acct_i", "reason": "invited"}]}
+        """#)
+        XCTAssertNil(settled.problem)
+        let declined = try decode(CommonGroundGroupInviteResult.self, #"{"invited": [], "added": [], "skipped": [{"accountId": "acct_d", "reason": "declined"}]}"#)
+        XCTAssertEqual(declined.problem, "Could not invite one person.", "Declining stays quiet")
+        let limited = try decode(CommonGroundGroupInviteResult.self, #"{"skipped": [{"accountId": "a", "reason": "unavailable"}, {"accountId": "b", "reason": "limit"}]}"#)
+        XCTAssertTrue(limited.limitReached)
+        XCTAssertEqual(limited.problem, CommonGroundGroupInviteResult.limitMessage)
+    }
+
+    func testRoomAndPersonInvitationsDecodeAndDeduplicate() throws {
+        let room = try decode(RoomGroupInvitation.self, #"""
+        {"invitationRef": "r_1", "code": "4821", "roomName": "Build night", "groupSpaceId": "session:group:a",
+         "name": "Hackathon", "members": [], "memberCount": 2, "from": {"accountId": "acct_a", "name": "Alex Rivera"}}
+        """#)
+        XCTAssertEqual(room.kind, .room)
+        XCTAssertEqual(room.code, "4821")
+        XCTAssertEqual(room.fromLine, "Alex Rivera · from Build night")
+
+        let person = try decode(RoomGroupInvitation.self, #"""
+        {"kind": "group", "invitationRef": "p_1", "code": null, "roomName": null, "groupSpaceId": "session:group:b",
+         "conversationId": "c_2", "name": "Infra", "members": [], "memberCount": 3, "from": {"accountId": "acct_a", "name": "Alex Rivera"}}
+        """#)
+        XCTAssertEqual(person.kind, .group)
+        XCTAssertNil(person.code)
+        XCTAssertEqual(person.fromLine, "Alex Rivera · from Grounding")
+
+        let fromRoom = try decode(RoomGroupInvitation.self, #"""
+        {"kind": "group", "invitationRef": "p_2", "code": null, "roomName": "Build night", "groupSpaceId": "session:group:a",
+         "name": "Hackathon", "from": {"accountId": "acct_a", "name": "Alex Rivera"}}
+        """#)
+        XCTAssertEqual(fromRoom.fromLine, "Alex Rivera · from Build night")
+
+        XCTAssertThrowsError(try decode(RoomGroupInvitation.self, #"""
+        {"kind": "room", "invitationRef": "r_2", "code": null, "groupSpaceId": "g", "from": {"accountId": "a", "name": "A"}}
+        """#), "A room invitation needs its code")
+        XCTAssertThrowsError(try decode(RoomGroupInvitation.self, #"""
+        {"kind": "other", "invitationRef": "x", "code": "1", "groupSpaceId": "g", "from": {"accountId": "a", "name": "A"}}
+        """#))
+
+        let deduplicated = RoomGroupInvitation.deduplicated([fromRoom, room, person, person])
+        XCTAssertEqual(deduplicated.map(\.invitationRef), ["r_1", "p_1"], "The room invitation wins for the same group")
+    }
+
+    func testInviteGroupsReadAMissingRouteAsNoGroupsAndSendOnePerson() async throws {
+        let model = stubbedModel()
+        guard case .success(let none) = await model.inviteGroups(for: "acct_c") else { return XCTFail("A 404 reads as no groups") }
+        XCTAssertTrue(none.groups.isEmpty)
+        XCTAssertNil(model.notice)
+
+        CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/group-invitations", [
+            (200, #"{"invited": [{"accountId": "acct_c", "name": "Chen"}], "added": [], "skipped": []}"#),
+            (200, #"{"invited": [], "added": [], "skipped": [{"accountId": "acct_c", "reason": "limit"}]}"#),
+        ])
+        let sent = await model.invite("acct_c", toGroup: "session:group:a")
+        XCTAssertNil(sent)
+        let body = try XCTUnwrap(CommonGroundURLProtocol.requests.last?.body)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["groupSpaceId"] as? String, "session:group:a")
+        XCTAssertEqual(json["accountIds"] as? [String], ["acct_c"])
+        let limited = await model.invite("acct_c", toGroup: "session:group:a")
+        XCTAssertEqual(limited?.message, CommonGroundGroupInviteResult.limitMessage)
+        XCTAssertNil(model.busy)
+    }
+
+    func testPersonActionsRemainUnavailableWhileBusyOrRelationshipUnknown() {
+        let unknown = CommonGroundPersonActionAvailability(relationship: nil, busy: false)
+        XCTAssertFalse(unknown.showsActions)
+        XCTAssertFalse(unknown.contactActionEnabled)
+        XCTAssertFalse(unknown.communicationEnabled)
+        for relationship in [CommonGroundRelationship(), .init(request: "incoming", requestId: "r"), .init(contact: true)] {
+            let busy = CommonGroundPersonActionAvailability(relationship: relationship, busy: true)
+            XCTAssertTrue(busy.showsActions)
+            XCTAssertFalse(busy.contactActionEnabled)
+            XCTAssertFalse(busy.communicationEnabled)
+        }
+    }
+
     // MARK: Capability
 
     func testAvailabilityNeedsSignInAndCapability() throws {
@@ -250,6 +471,39 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertNil(model.notice)
     }
 
+    func testCompletedRoomContinuesSyncingWhenAnotherPersonJoins() async throws {
+        let model = stubbedModel()
+        let empty = #"{"code":"4821","open":true,"members":[]}"#
+        let joined = #"{"code":"4821","open":true,"members":[{"accountId":"acct_n","name":"Nadia"}]}"#
+        let ready = #"{"status":"ready","people":[]}"#
+        let updated = #"{"status":"ready","people":[{"person":{"accountId":"acct_n","name":"Nadia"},"score":82,"headline":"Shared interests"}]}"#
+        model.setRoom(try JSONDecoder().decode(CommonGroundRoom.self, from: Data(empty.utf8)), code: "4821")
+        CommonGroundURLProtocol.stub("GET", "/v1/cloud/common-ground/rooms/4821", [(200, empty), (200, joined)])
+        CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/rooms/4821/results", [(200, ready), (200, updated)])
+
+        let polling = Task { await model.followRoomResults("4821", every: .milliseconds(1)) }
+        for _ in 0..<100 {
+            if model.results["4821"]?.people.count == 1 { break }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        polling.cancel()
+        await polling.value
+        XCTAssertEqual(model.rooms["4821"]?.members.count, 1)
+        XCTAssertEqual(model.results["4821"]?.people.first?.person.accountId, "acct_n")
+        let requestCount = CommonGroundURLProtocol.requests.count
+        try await Task.sleep(for: .milliseconds(10))
+        XCTAssertEqual(CommonGroundURLProtocol.requests.count, requestCount, "Leaving the page stops polling")
+    }
+
+    func testClosedRoomRefreshesOnceThenStopsFollowing() async {
+        let model = stubbedModel()
+        CommonGroundURLProtocol.stub("GET", "/v1/cloud/common-ground/rooms/4821", [(200, #"{"code":"4821","open":false,"members":[]}"#)])
+        CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/rooms/4821/results", [(200, #"{"status":"ready","people":[]}"#)])
+        await model.followRoomResults("4821", every: .milliseconds(1))
+        XCTAssertEqual(CommonGroundURLProtocol.paths.filter { $0.hasSuffix("/4821") }.count, 1)
+        XCTAssertEqual(CommonGroundURLProtocol.paths.filter { $0.hasSuffix("/results") }.count, 1)
+    }
+
     func testTopicGroupRequestCarriesTopic() async throws {
         let model = stubbedModel()
         CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/rooms/4821/group", [(201, #"""
@@ -297,7 +551,77 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertEqual((body["device"] as? [[String: Any]])?.first?["source"] as? String, "iPhone Calendar")
     }
 
-    func testCanBuildOnlyWhenSomethingIsSent() {
+    func testABuildStartThatFailedFollowsTheBuildTheServerStarted() async throws {
+        let model = stubbedModel()
+        // A gateway error after the server saved the build: the card shows it running.
+        CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/card/build", [(502, "")])
+        CommonGroundURLProtocol.stub("GET", "/v1/cloud/common-ground/card", [(200, Self.idleJSON), (200, Self.buildingJSON)])
+
+        await model.build(CommonGroundBuildRequest(memory: false, connectors: false, device: [], links: "", notes: "Agents"), checkEvery: .milliseconds(1))
+        XCTAssertTrue(model.isBuilding)
+        XCTAssertNil(model.notice)
+        XCTAssertNil(model.busy)
+    }
+
+    func testABuildStartWithNoBuildOnTheCardSaysItDidNotStart() async throws {
+        let model = stubbedModel()
+        CommonGroundURLProtocol.stub("POST", "/v1/cloud/common-ground/card/build", [(504, "")])
+        CommonGroundURLProtocol.stub("GET", "/v1/cloud/common-ground/card", [(200, Self.idleJSON)])
+
+        await model.build(CommonGroundBuildRequest(memory: false, connectors: false, device: [], links: "", notes: "Agents"), checkEvery: .milliseconds(1))
+        XCTAssertFalse(model.isBuilding)
+        XCTAssertEqual(model.notice, CommonGroundModel.buildNotStarted)
+        XCTAssertEqual(CommonGroundURLProtocol.paths.filter { $0 == "GET /v1/cloud/common-ground/card" }.count, CommonGroundModel.buildStartChecks)
+    }
+
+    func testARunThatEndedWithoutACardSaysWhyAndNamesUnreadLinks() throws {
+        let json = #"{"card":null,"sharing":true,"build":{"status":"failed","errorCode":"build_timed_out","unreadLinks":[{"url":"https://scholar.google.com/citations?user=abc","reason":"blocked"}]}}"#
+        let view = try decode(CommonGroundOwnerView.self, json)
+        XCTAssertEqual(view.build.unreadLinks?.map(\.line), ["scholar.google.com blocked Kordi from reading it."])
+        let model = stubbedModel()
+        model.apply(view)
+        XCTAssertEqual(model.buildFailureMessage, "Building took too long. Try again.")
+        // Older servers send no list.
+        XCTAssertNil(try decode(CommonGroundOwnerView.self, Self.buildingJSON).build.unreadLinks)
+    }
+
+    func testABuildWithOnlyUnreadableLinksNamesTheLink() throws {
+        let json = #"{"card":null,"sharing":true,"build":{"status":"failed","errorCode":"links_unread","unreadLinks":[{"url":"https://www.linkedin.com/in/your-name/","reason":"sign_in"}]}}"#
+        let model = stubbedModel()
+        model.apply(try decode(CommonGroundOwnerView.self, json))
+        XCTAssertEqual(model.buildFailureMessage, "Kordi couldn't read your link, so there's nothing to build from.")
+        XCTAssertEqual(model.owner?.build.unreadLinks?.map(\.line), ["LinkedIn needs sign-in, so Kordi can't read it."])
+    }
+
+    func testUnreadLinksSayWhyAndSignInSitesAreFlaggedBeforeBuild() {
+        let scholar = "https://scholar.google.com/citations?user=abc"
+        XCTAssertEqual(CommonGroundLinks.line(url: scholar, reason: "not_found"), "Nothing found at scholar.google.com.")
+        XCTAssertEqual(CommonGroundLinks.line(url: scholar, reason: "unreachable"), "Couldn't reach scholar.google.com.")
+        XCTAssertEqual(CommonGroundLinks.line(url: scholar, reason: "unreadable"), "scholar.google.com has no text Kordi can read.")
+        // An older server reports LinkedIn's sign-in wall as unreadable.
+        XCTAssertEqual(CommonGroundLinks.line(url: "https://www.linkedin.com/in/your-name/", reason: "unreadable"), "LinkedIn needs sign-in, so Kordi can't read it.")
+        XCTAssertEqual(CommonGroundLinks.entries("linkedin.com/in/your-name; https://example.test/~jane\nworking on evals"), ["https://linkedin.com/in/your-name", "https://example.test/~jane"])
+        XCTAssertEqual(CommonGroundLinks.signInLinks("https://www.linkedin.com/in/your-name/; https://example.test", unread: []), ["https://www.linkedin.com/in/your-name/"])
+        let unread = [CommonGroundUnreadLink(url: "https://www.linkedin.com/in/your-name", reason: "sign_in")]
+        XCTAssertEqual(CommonGroundLinks.signInLinks("https://www.linkedin.com/in/your-name/", unread: unread), [])
+        XCTAssertEqual(CommonGroundLinks.current(unread, in: "https://www.linkedin.com/in/your-name/"), unread)
+        XCTAssertEqual(CommonGroundLinks.current(unread, in: "https://example.test"), [])
+    }
+
+    func testTheSameLinkCitedTwiceIsOneReference() throws {
+        let json = #"""
+        {"latest":[],"earlier":[],"timeline":[],
+         "topics":{"Agents":{"refs":["e1","e2","e3"]}},
+         "evidence":{
+           "e1":{"source":"Link","title":"Scholar","date":null,"url":"https://scholar.google.com/citations?user=abc","snippet":"x"},
+           "e2":{"source":"Link","title":"Scholar","date":null,"url":"https://scholar.google.com/citations?user=abc/","snippet":"x"},
+           "e3":{"source":"Notes","title":"Your notes","date":null,"url":null,"snippet":"Agents"}}}
+        """#
+        let profile = try decode(CommonGroundProfile.self, json)
+        XCTAssertEqual(profile.evidence(for: "Agents").map(\.id), ["e1", "e3"])
+    }
+
+    func testCanBuildWithSavedFocusOrSelectedSources() {
         var choices = CommonGroundBuildChoices(memoryOn: true, memoryCount: 0)
         XCTAssertFalse(choices.canBuild, "memory on with no memories sends nothing")
         choices.memoryCount = nil
@@ -315,6 +639,8 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertTrue(CommonGroundBuildChoices(links: "https://example.com").canBuild)
         XCTAssertTrue(CommonGroundBuildChoices(connectedCount: 1).canBuild)
         XCTAssertFalse(CommonGroundBuildChoices().canBuild)
+        XCTAssertFalse(CommonGroundBuildChoices(profileFocus: "  \n ").canBuild)
+        XCTAssertTrue(CommonGroundBuildChoices(profileFocus: "Field interviews").canBuild)
     }
 
     func testBuildRequestSendsConnectorsOnlyWhenConnected() throws {
@@ -339,6 +665,11 @@ final class CommonGroundTests: XCTestCase {
         XCTAssertEqual(CommonGroundBuildCopy.connectorLine(.github, status: .connected), "Connected")
         XCTAssertEqual(CommonGroundBuildCopy.connectorLine(.slack, status: .needsReauth), "Sign in again")
         XCTAssertEqual(CommonGroundModel.messages["common_ground_no_card"], "Build your profile first.")
+        XCTAssertEqual(CommonGroundModel.messages["no_topics"], "Nothing here fits this profile. Add a note or choose other sources.")
+        XCTAssertEqual(CommonGroundProfileKind.work.notesHint, "What are you working on?")
+        XCTAssertEqual(CommonGroundProfileKind.health.notesHint, "How do you stay active?")
+        XCTAssertEqual(CommonGroundProfileKind.daily.notesHint, "What do you enjoy doing?")
+        XCTAssertEqual(CommonGroundProfileKind.custom.notesHint, "What should this profile show?")
     }
 }
 
@@ -352,6 +683,16 @@ final class CommonGroundURLProtocol: URLProtocol {
 
     private static var responses: [String: [(status: Int, body: String)]] = [:]
     private(set) static var requests: [Recorded] = []
+    private static var heldPaths: Set<String> = []
+    private static var pending: [String: [() -> Void]] = [:]
+
+    static func hold(_ path: String) { heldPaths.insert(path) }
+    static func hasHeldResponse(_ path: String) -> Bool { !(pending[path] ?? []).isEmpty }
+    static func release(_ path: String) {
+        heldPaths.remove(path)
+        let callbacks = pending.removeValue(forKey: path) ?? []
+        callbacks.forEach { $0() }
+    }
 
     static var paths: [String] {
         requests.map { "\($0.request.httpMethod ?? "GET") \($0.request.url?.path ?? "")" }
@@ -360,6 +701,8 @@ final class CommonGroundURLProtocol: URLProtocol {
     static func reset() {
         responses = [:]
         requests = []
+        heldPaths = []
+        pending = [:]
     }
 
     static func stub(_ method: String, _ path: String, _ queue: [(Int, String)]) {
@@ -383,9 +726,14 @@ final class CommonGroundURLProtocol: URLProtocol {
             httpVersion: "HTTP/1.1",
             headerFields: ["Content-Type": "application/json"]
         )!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(stubbed.body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let deliver = {
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: Data(stubbed.body.utf8))
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        let path = request.url?.path ?? ""
+        if Self.heldPaths.contains(path) { Self.pending[path, default: []].append(deliver) }
+        else { deliver() }
     }
 
     override func stopLoading() {}

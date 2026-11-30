@@ -39,7 +39,15 @@ pub async fn requester_can_target_owner(
     if requester_account_id == owner_account_id {
         return Ok(true);
     }
-    if is_service_owner(owner_account_id) {
+    if is_service_owner(owner_account_id)
+        || !crate::contact_permissions::agent_allowed(pool, owner_account_id, requester_account_id)
+            .await?
+    {
+        return Ok(false);
+    }
+    if crate::safety::blocks::blocked_either_way(pool, requester_account_id, owner_account_id)
+        .await?
+    {
         return Ok(false);
     }
     let row: Option<(String,)> = query_as(
@@ -52,7 +60,50 @@ pub async fn requester_can_target_owner(
     Ok(row.is_some())
 }
 
+/// False when the owner stopped the requester from using their agents, or
+/// the agent this claim runs is not open to the requester under its Access
+/// (docs/contact-permissions.md). The owner is always allowed.
+pub async fn requester_may_use_owner_agents(
+    pool: &PgPool,
+    input: &ClaimRunRequest,
+) -> RunResult<bool> {
+    if input.owner_account_id.trim() == input.requester_account_id.trim() {
+        return Ok(true);
+    }
+    let agent_id = execution_agent_id(pool, input).await?;
+    Ok(crate::agent_access::agent_usable(
+        pool,
+        &input.owner_account_id,
+        &input.requester_account_id,
+        &agent_id,
+    )
+    .await?)
+}
+
 pub async fn validate_group_agent_claim(pool: &PgPool, input: &ClaimRunRequest) -> RunResult<bool> {
+    // The assignee's approval owns the run for a Facilitator handoff.
+    if input
+        .request_message_id
+        .starts_with(super::facilitator_handoff::REQUEST_PREFIX)
+    {
+        return Ok(false);
+    }
+    // Neither side of a block can use the other's agents, in any chat.
+    let (requester, owner) = (
+        input.requester_account_id.trim(),
+        input.owner_account_id.trim(),
+    );
+    if requester != owner
+        && crate::safety::blocks::blocked_either_way(pool, requester, owner).await?
+    {
+        return Ok(false);
+    }
+    if !requester_may_use_owner_agents(pool, input).await? {
+        return Ok(false);
+    }
+    if let Some(allowed) = super::exchanges::validate_claim(pool, input).await? {
+        return Ok(allowed);
+    }
     let Some(envelope) =
         cloud_group_request_envelope_for_run(pool, &input.session_id, &input.request_message_id)
             .await?
@@ -80,13 +131,17 @@ pub async fn validate_group_agent_claim(pool: &PgPool, input: &ClaimRunRequest) 
     {
         return Ok(false);
     }
-    if message.sender_kind.as_deref() != Some("agent") {
-        return Ok(human_group_target(message, &envelope.participants)
+    // Only a person's message starts an agent's run. An agent reaches another
+    // agent through reach_out, never by mentioning it in its reply text. The
+    // one exception is the System agent pushing a stalled chat forward: its
+    // structured mention starts that agent's run with itself as requester,
+    // which leaves the run a non-owner's restricted authority.
+    if message.sender_kind.as_deref() == Some("agent") {
+        return Ok(system_agent_target(message, &envelope.participants)
             .is_some_and(|target| target.owner_account_id == input.owner_account_id.trim()));
     }
-    Ok(agent_handoff_target(&envelope).is_some_and(|target| {
-        target.participant.account_id.trim() == input.owner_account_id.trim()
-    }))
+    Ok(human_group_target(message, &envelope.participants)
+        .is_some_and(|target| target.owner_account_id == input.owner_account_id.trim()))
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +209,7 @@ pub(super) async fn shared_cloud_agent_target_for_claim(
     .fetch_optional(pool)
     .await?;
     let Some(target) = row.and_then(|(body,)| direct_cloud_agent_target(&body)) else {
-        return Ok(None);
+        return personal_session_target(pool, input).await;
     };
     if is_default_kordi_target(
         &target.agent_id,
@@ -171,8 +226,37 @@ pub(super) async fn shared_cloud_agent_target_for_claim(
     }))
 }
 
-/// PiP lives in every group and runs on a Kordi-operated key, so members may
-/// never start an agent run on PiP's account; PiP's sweep queues its own runs.
+/// A request with no target in the personal session of an owned definition
+/// goes to that agent (docs/development/personal-agent.md).
+async fn personal_session_target(
+    pool: &PgPool,
+    input: &ClaimRunRequest,
+) -> Result<Option<SharedCloudAgentTarget>, sqlx_core::Error> {
+    let Some(agent_id) = crate::personal_agent::sessions::default_target(
+        pool,
+        &input.session_id,
+        &input.owner_account_id,
+        &input.requester_account_id,
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    let owner: Option<(Option<String>,)> =
+        query_as("SELECT display_name FROM cloud_accounts WHERE account_id = $1")
+            .bind(&input.owner_account_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(Some(SharedCloudAgentTarget {
+        agent_id,
+        owner_account_id: input.owner_account_id.clone(),
+        owner_name: owner.and_then(|(name,)| name),
+    }))
+}
+
+/// The System agent lives in every group and runs on a Kordi-operated key, so
+/// members may never start an agent run on its account; its own sweep queues
+/// its runs.
 /// System posts notices only and never runs an agent for anyone.
 fn is_service_owner(owner_account_id: &str) -> bool {
     crate::system_account::is_service_account(owner_account_id)
@@ -199,6 +283,9 @@ pub(super) fn is_local_default_agent_alias(agent_id: &str) -> bool {
 }
 
 pub async fn execution_agent_id(pool: &PgPool, input: &ClaimRunRequest) -> RunResult<String> {
+    if let Some(agent) = super::exchanges::agent_for_claim(pool, input).await? {
+        return Ok(agent);
+    }
     Ok(shared_cloud_agent_target_for_claim(pool, input)
         .await?
         .map(|target| target.agent_id)
@@ -218,6 +305,12 @@ pub async fn validate_shared_cloud_agent_claim(
     pool: &PgPool,
     input: &ClaimRunRequest,
 ) -> RunResult<bool> {
+    if !requester_may_use_owner_agents(pool, input).await? {
+        return Ok(false);
+    }
+    if let Some(allowed) = super::exchanges::validate_claim(pool, input).await? {
+        return Ok(allowed);
+    }
     let Some(target) = shared_cloud_agent_target_for_claim(pool, input).await? else {
         return Ok(true);
     };
@@ -292,5 +385,79 @@ mod tests {
             "acct_owner",
             "acct_owner"
         ));
+    }
+}
+
+/// The agent a System agent message names by structured mention or target,
+/// resolved as a person's request would be; never by text alone.
+pub(super) fn system_agent_target(
+    message: &super::envelopes::CloudGroupMessage,
+    participants: &[super::envelopes::CloudGroupParticipant],
+) -> Option<super::group_target::GroupAgentTarget> {
+    let sender = message.sender_account_id.trim();
+    if crate::system_agent::service_account_id() != Some(sender) {
+        return None;
+    }
+    let structured = message.target_cloud_agent_id.is_some()
+        || message
+            .mentions
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|m| m["targetKind"] == "agent");
+    if !structured {
+        return None;
+    }
+    let mut as_request = message.clone();
+    as_request.sender_kind = Some("human".into());
+    let mut participants = participants.to_vec();
+    if !participants.iter().any(|p| p.account_id == sender) {
+        participants.push(super::envelopes::CloudGroupParticipant {
+            account_id: sender.into(),
+            display_name: crate::system_agent::DEFAULT_SYSTEM_AGENT_NAME.into(),
+            avatar_url: None,
+            agent_id: None,
+            agent_display_name: None,
+            agent_avatar_url: None,
+            role: Some("system".into()),
+        });
+    }
+    human_group_target(&as_request, &participants)
+}
+
+#[cfg(test)]
+mod system_agent_mention_tests {
+    use super::super::envelopes::CloudGroupEnvelope;
+
+    fn envelope(sender: &str, structured: bool) -> CloudGroupEnvelope {
+        let mut message = serde_json::json!({"id":"m","senderAccountId":sender,"senderKind":"agent","text":"@KordiOwner please continue","createdAtMs":1});
+        if structured {
+            message["mentions"] = serde_json::json!([{"targetKind":"agent","agentId":"cloud-agent:owner","humanId":"owner","label":"KordiOwner","displayText":"@KordiOwner","startUtf16":0,"lengthUtf16":11}]);
+        }
+        serde_json::from_value(serde_json::json!({"kind":"group-message","groupId":"g","createdByAccountId":"owner","actor":{"accountId":"owner","displayName":"Owner"},
+            "participants":[{"accountId":"owner","displayName":"Owner"},{"accountId":"person","displayName":"Person"}],"message":message})).unwrap()
+    }
+
+    #[test]
+    fn only_the_system_agents_structured_mention_names_an_agent() {
+        let system = crate::system_agent::test_service_account();
+        let pushed = envelope(system, true);
+        let target =
+            super::system_agent_target(pushed.message.as_ref().unwrap(), &pushed.participants)
+                .unwrap();
+        assert_eq!(target.owner_account_id, "owner");
+        assert_eq!(target.agent_id, "cloud-agent:owner");
+        let text_only = envelope(system, false);
+        assert!(super::system_agent_target(
+            text_only.message.as_ref().unwrap(),
+            &text_only.participants
+        )
+        .is_none());
+        let person_agent = envelope("person", true);
+        assert!(super::system_agent_target(
+            person_agent.message.as_ref().unwrap(),
+            &person_agent.participants
+        )
+        .is_none());
     }
 }

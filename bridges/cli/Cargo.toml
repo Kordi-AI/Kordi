@@ -1,4 +1,5 @@
 [package]
+license = "MIT"
 name = "bridges"
 version = "0.0.1-beta"
 edition = "2021"

@@ -1,3 +1,4 @@
+use crate::auth::rate_limit::{SIGNUP_CODE_ADDRESS_LIMIT, SIGNUP_CODE_EMAIL_LIMIT};
 use crate::auth::signup_email::{request_signup_code, SignupCodeError};
 
 use super::*;
@@ -15,7 +16,10 @@ pub(super) async fn send_signup_code(
     Json(req): Json<SignupCodeRequest>,
 ) -> Response {
     if let RateLimitDecision::Limited { retry_after } = rate_limiter
-        .observe_ip(client_ip(&headers, connect_info.as_ref()))
+        .observe_address_limit(
+            SIGNUP_CODE_ADDRESS_LIMIT,
+            client_ip(&headers, connect_info.as_ref()),
+        )
         .await
     {
         return limited_response(retry_after);
@@ -24,16 +28,28 @@ pub(super) async fn send_signup_code(
         Ok(email) => email,
         Err(error) => return map_email_format(error),
     };
+    if let RateLimitDecision::Limited { retry_after } = rate_limiter
+        .observe_identifier_limit(SIGNUP_CODE_EMAIL_LIMIT, &email)
+        .await
+    {
+        return limited_response(retry_after);
+    }
     let Some(service) = state.signup_email() else {
         return signup_code_error(SignupCodeError::Unavailable);
     };
-    let existing: Result<Option<(String,)>, _> =
-        query_as("SELECT account_id FROM cloud_accounts WHERE LOWER(primary_email) = $1")
-            .bind(&email)
-            .fetch_optional(state.db_pool())
-            .await;
+    // An account without a password whose email is verified, such as one
+    // created through Google or GitHub, may add a password with a code, so it
+    // gets one exactly like a new address. Every other existing account must
+    // sign in instead.
+    let existing: Result<Option<(bool, bool)>, _> = query_as(
+        "SELECT password_hash IS NOT NULL, primary_email_verified_at IS NOT NULL \
+         FROM cloud_accounts WHERE LOWER(primary_email) = $1",
+    )
+    .bind(&email)
+    .fetch_optional(state.db_pool())
+    .await;
     match existing {
-        Ok(Some(_)) => {
+        Ok(Some((has_password, email_verified))) if has_password || !email_verified => {
             return err(
                 "email_in_use",
                 "An account with this email already exists. Sign in instead.",
@@ -41,7 +57,7 @@ pub(super) async fn send_signup_code(
             )
         }
         Err(_) => return signup_code_error(SignupCodeError::Database),
-        Ok(None) => {}
+        Ok(_) => {}
     }
     match request_signup_code(state.db_pool(), service, &email).await {
         Ok(challenge) => (StatusCode::OK, Json(challenge)).into_response(),

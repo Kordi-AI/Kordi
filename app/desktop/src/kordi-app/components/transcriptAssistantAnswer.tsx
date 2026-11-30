@@ -9,6 +9,8 @@ import {
 import { useSupportReportSubmission } from '@/features/support/supportReportSubmission';
 import { cn } from '@/lib/utils';
 import { MarkdownContent } from './markdown';
+import type { MessageMention } from '../types';
+import { KORDI_SUPPORT_NAME } from '@/features/support/supportIdentity';
 
 const ASSISTANT_ANSWER_FOLDED_VISIBLE_LINES = 6;
 
@@ -57,9 +59,9 @@ export function SupportContactTypingIndicator() {
       className="app-support-contact-typing"
       data-support-contact-typing="true"
       role="status"
-      aria-label="Kordi Support is typing"
+      aria-label={`${KORDI_SUPPORT_NAME} is typing`}
     >
-      <span className="sr-only">Kordi Support is typing</span>
+      <span className="sr-only">{KORDI_SUPPORT_NAME} is typing</span>
       <span className="app-support-contact-typing-dot app-support-contact-typing-dot-1" aria-hidden="true" />
       <span className="app-support-contact-typing-dot app-support-contact-typing-dot-2" aria-hidden="true" />
       <span className="app-support-contact-typing-dot app-support-contact-typing-dot-3" aria-hidden="true" />
@@ -69,10 +71,12 @@ export function SupportContactTypingIndicator() {
 
 export function FoldableAssistantAnswer({
   text,
+  mentions,
   foldable = true,
   tone = 'default',
 }: {
   text: string;
+  mentions?: MessageMention[];
   foldable?: boolean;
   tone?: 'default' | 'cancelled';
 }) {
@@ -86,16 +90,17 @@ export function FoldableAssistantAnswer({
   return (
     <div className={cn(
       'app-live-assistant-answer w-full text-[13px]',
-      cancelled && 'app-live-assistant-answer-cancelled text-rose-300',
+      cancelled && 'app-live-assistant-answer-cancelled text-[color:var(--app-error-text)]',
     )}>
       <div className={cn('app-live-assistant-answer-content', folded && 'app-live-assistant-answer-folded')}>
         <MarkdownContent
           text={visibleText}
+          mentions={mentions}
           showLinkIcons
           copySurface="message"
           className={cn(
             'app-live-assistant-answer-markdown',
-            cancelled && '[&_p]:!text-rose-300 [&_li]:!text-rose-300 [&_blockquote]:!text-rose-300',
+            cancelled && '[&_:is(p,li,blockquote)]:!text-[color:var(--app-error-text)]',
           )}
         />
       </div>

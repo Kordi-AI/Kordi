@@ -8,6 +8,7 @@ import {
   AppDialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import type {
   CloudSupportTicketInput,
   CloudSupportTicketResult,
@@ -17,6 +18,7 @@ import {
   type SupportReportDraft,
   type SupportReportDiagnosticValues,
 } from '@/features/support/supportReport';
+import { KORDI_SUPPORT_NAME } from '@/features/support/supportIdentity';
 
 type SupportReportDialogProps = {
   sessionId: string;
@@ -94,7 +96,7 @@ function SupportCheckbox({
           disabled={disabled}
         />
         <span
-          className="grid h-4 w-4 place-items-center rounded-[5px] border border-[color:var(--app-transient-border)] bg-transparent text-transparent transition-colors peer-checked:border-[color:var(--app-sidebar-accent)] peer-checked:bg-[color:var(--app-sidebar-accent)] peer-checked:text-[color:var(--app-sidebar-accent-text)] peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[color:var(--app-transient-focus-ring)]"
+          className="grid h-4 w-4 place-items-center rounded-[5px] border border-[color:var(--app-transient-border)] bg-transparent text-transparent transition-colors peer-checked:border-[color:var(--app-sidebar-accent)] peer-checked:bg-[color:var(--app-sidebar-accent)] peer-checked:text-[color:var(--app-sidebar-accent-text)] peer-focus-visible:border-[color:var(--app-focus-border)]"
           aria-hidden="true"
         >
           <Check className="h-3 w-3" strokeWidth={2.5} />
@@ -178,7 +180,7 @@ export function SupportReportDialog({
               {stage === 'draft'
                 ? 'Describe the request first. Nothing is sent until you review and approve it.'
                 : stage === 'sent'
-                  ? 'Kordi Support can now follow up using your signed-in account email.'
+                  ? `${KORDI_SUPPORT_NAME} can now follow up using your signed-in account email.`
                   : 'Review every item below, then choose whether to allow the report to be sent.'}
             </AppDialogDescription>
           </div>
@@ -240,7 +242,7 @@ export function SupportReportDialog({
                       const category = event.currentTarget.value as SupportReportDraft['category'];
                       setDraft((current) => ({ ...current, category }));
                     }}
-                    className="h-9 w-full rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 text-[12px] outline-none focus:border-[color:var(--app-transient-focus-ring)]"
+                    className="h-9 w-full rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 text-[12px] outline-none"
                   >
                     <option value="issue">Issue</option>
                     <option value="question">Question</option>
@@ -260,7 +262,7 @@ export function SupportReportDialog({
                     }}
                     maxLength={160}
                     placeholder="Brief summary"
-                    className="h-9 w-full rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 text-[12px] outline-none placeholder:text-[color:var(--app-transient-disabled-text)] focus:border-[color:var(--app-transient-focus-ring)]"
+                    className="h-9 w-full rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 text-[12px] outline-none placeholder:text-[color:var(--app-transient-disabled-text)]"
                   />
                 </label>
 
@@ -276,7 +278,7 @@ export function SupportReportDialog({
                     maxLength={12_000}
                     rows={5}
                     placeholder="What happened, what did you expect, and how can we reproduce it?"
-                    className="min-h-24 w-full resize-y rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 py-2 text-[12px] leading-[1.45] outline-none placeholder:text-[color:var(--app-transient-disabled-text)] focus:border-[color:var(--app-transient-focus-ring)]"
+                    className="min-h-24 w-full resize-y rounded-[9px] border border-[color:var(--app-transient-border)] bg-transparent px-3 py-2 text-[12px] leading-[1.45] outline-none placeholder:text-[color:var(--app-transient-disabled-text)]"
                   />
                 </label>
 
@@ -350,13 +352,11 @@ export function SupportReportDialog({
                   checked={permissionGranted}
                   onChange={setPermissionGranted}
                   disabled={busy}
-                  label="I allow Kordi to send the report shown above to Kordi Support."
+                  label={`I allow Kordi to send the report shown above to ${KORDI_SUPPORT_NAME}.`}
                 />
               </div>
 
-              <div className="app-error-text mt-3 min-h-4 text-[11px] leading-4" aria-live="polite">
-                {error}
-              </div>
+              {error ? <ErrorLine className="mt-3">{error}</ErrorLine> : null}
             </div>
 
             <AppDialogActions className="app-transient-divider mt-0 shrink-0 border-t px-4 py-3">
@@ -422,7 +422,7 @@ export function SupportConversationEmptyState() {
   return (
     <div className="mx-auto flex max-w-md flex-col items-center px-6 py-12 text-center">
       <ShieldCheck className="h-7 w-7 text-[color:var(--utility-muted-text)]" aria-hidden="true" />
-      <h3 className="mt-3 text-[15px] font-semibold">Kordi Support</h3>
+      <h3 className="mt-3 text-[15px] font-semibold">{KORDI_SUPPORT_NAME}</h3>
       <p className="app-transient-muted mt-1.5 text-[12px] leading-5">
         Ask a product question in this chat, or use Send report above to contact the Kordi team.
       </p>

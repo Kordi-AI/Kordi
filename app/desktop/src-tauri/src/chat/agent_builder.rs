@@ -45,14 +45,13 @@ use self::catalog::{
     is_untouched_creation,
 };
 use self::models::DesktopAgentBuilderMetadata;
-#[cfg(test)]
-use self::models::DesktopAgentBuilderSkillFile;
 pub use self::models::{
     DesktopAgentBuilderDraft, DesktopAgentBuilderFileStatus, DesktopAgentBuilderOpenResult,
-    DesktopAgentBuilderSeed, DesktopAgentBuilderSkillDraft, DesktopAgentBuilderSkillSeed,
-    DesktopAgentBuilderStatus, DesktopAgentBuilderSummary, DesktopAgentBuilderTestReport,
-    DesktopAgentBuilderValidation,
+    DesktopAgentBuilderSeed, DesktopAgentBuilderSkillDraft, DesktopAgentBuilderStatus,
+    DesktopAgentBuilderSummary, DesktopAgentBuilderTestReport, DesktopAgentBuilderValidation,
 };
+#[cfg(test)]
+use self::models::{DesktopAgentBuilderSkillFile, DesktopAgentBuilderSkillSeed};
 
 mod storage;
 
@@ -71,16 +70,23 @@ mod validation;
 use self::validation::{frontmatter_field, frontmatter_name, skill_path, workspace_fingerprint};
 use self::validation::{read_limited, validate_workspace};
 
+mod skill_seed;
 mod workspace;
 
 #[cfg(test)]
-use self::workspace::is_canonical_skill_file_path;
+use self::skill_seed::InstalledSkill;
+use self::skill_seed::{installed_skill_resolver, upgrade_placeholder_skills};
 use self::workspace::{
     atomically_update_workspace, canonical_skill_path, checked_draft_file_path, clean_slug,
     ensure_expected_fingerprint, is_safe_relative_path, is_skill_bundle_file_path,
-    materialize_builder_skills, materialize_seed, migrate_legacy_workspace, write_draft,
+    materialize_builder_skills, materialize_seed_with, migrate_legacy_workspace, write_draft,
+};
+#[cfg(test)]
+use self::workspace::{
+    is_canonical_skill_file_path, is_placeholder_skill_content, materialize_seed,
 };
 
+mod hosted_test;
 mod runtime;
 
 pub(super) use self::runtime::{is_agent_builder_session_id, resume_agent_builder_runtime};
@@ -192,6 +198,8 @@ pub async fn desktop_agent_builder_update_draft(
 pub async fn desktop_agent_builder_test(
     draft_id: String,
     expected_fingerprint: String,
+    run_id: Option<String>,
+    claim_id: Option<String>,
 ) -> Result<DesktopAgentBuilderStatus, String> {
     let _mutation_guard = builder_mutation_lock().lock().await;
     let (workspace, metadata) = load_metadata(&draft_id)?;
@@ -209,7 +217,8 @@ pub async fn desktop_agent_builder_test(
     drop(_mutation_guard);
     if validation.valid {
         let draft = draft.ok_or_else(|| "Validated draft is unavailable".to_string())?;
-        match run_draft_smoke_test(&workspace, &draft).await {
+        match run_draft_smoke_test(&workspace, &draft, run_id.as_deref(), claim_id.as_deref()).await
+        {
             Ok(summary) => {
                 report.passed = true;
                 report.summary = format!("Runtime responded successfully: {summary}");

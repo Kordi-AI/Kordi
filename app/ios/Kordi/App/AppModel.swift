@@ -36,13 +36,17 @@ enum KordiPreviewModePersistence {
     private static let launchArguments: Set<String> = [
         "--preview-launching", "--preview-data", "--preview-background-stop", "--preview-markdown",
         "--preview-native-design", "--preview-native-agent", "--preview-native-thread", "--preview-native-samples",
-        "--preview-login", "--preview-signup", "--preview-account", "--preview-devices", "--preview-memory",
+        "--preview-login", "--preview-signup", "--preview-email-sign-in", "--preview-account", "--preview-devices", "--preview-memory",
         "--preview-authentication", "--preview-authentication-detail", "--preview-codex-device-login",
         "--preview-contacts", "--preview-new-chat", "--preview-add-contact", "--preview-companion-panel",
         "--preview-companion-return", "--preview-contact-chat", "--preview-direct-call", "--preview-group-call",
         "--preview-group-detail", "--preview-group-memory", "--preview-group-invite", "--preview-media", "--preview-media-messages",
         "--preview-media-expanded", "--preview-media-separated", "--preview-photo-send",
         "--preview-connectors", "--preview-shared-document", "--preview-common-ground", "--preview-contact-profile",
+        "--preview-consent", "--preview-privacy-settings", "--preview-delete-account", "--preview-delete-account-confirm",
+        "--preview-settings-about",
+        "--preview-blocked", "--preview-report", "--preview-blocked-message",
+        "--preview-contact-permissions", "--preview-contact-blocked",
     ]
 
     static func launchRequested(by arguments: [String]) -> Bool {
@@ -92,48 +96,6 @@ enum SessionVisibilitySnapshotPolicy {
         pendingMutationCount: Int
     ) -> Bool {
         startRevision == currentRevision && pendingMutationCount == 0
-    }
-}
-
-private struct CloudRealtimeConnectFrame: Encodable {
-    let type = "connect"
-    let protocolVersion = 2
-    let deviceId: String
-    let cursor: String
-
-    enum CodingKeys: String, CodingKey {
-        case type, cursor
-        case protocolVersion = "protocol_version"
-        case deviceId = "device_id"
-    }
-}
-
-private struct CloudRealtimeHeartbeatFrame: Encodable {
-    let type = "heartbeat"
-    let lastAppliedSequence: Int64
-
-    enum CodingKeys: String, CodingKey {
-        case type
-        case lastAppliedSequence = "last_applied_seq"
-    }
-}
-
-struct CloudRealtimeServerFrame: Decodable {
-    let type: String
-    let streamSequence: Int64?
-    let event: CloudChatEvent?
-
-    var call: CloudCall? {
-        guard let event,
-              event.eventType == "call.created" || event.eventType == "call.updated" else {
-            return nil
-        }
-        return event.payload.call
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case type, event
-        case streamSequence = "stream_seq"
     }
 }
 
@@ -212,9 +174,14 @@ final class AppModel: ObservableObject {
             if oldValue?.accountId != account?.accountId {
                 resetDigestReads()
                 voiceTranscriptions.activate(accountId: account?.accountId)
+                profilesAnsweredMissing = []
             }
         }
     }
+    /// Accounts whose profile answered 404 for the signed-in account, such as
+    /// a deleted group member: their profile is not requested again. Someone
+    /// who becomes a contact leaves the set.
+    var profilesAnsweredMissing = Set<String>()
     @Published var rollingDigestSnapshot: RollingDigestResponse?
     @Published var digestCalendarSnapshot: DigestCalendarResponse?
     @Published var digestMutationState = DigestMutationState()
@@ -223,12 +190,28 @@ final class AppModel: ObservableObject {
     let digestCalendarRead = DigestReadCoordinator<DigestCalendarResponse>()
     let digestWarmup = DigestWarmupCoordinator()
     let digestCalendarSync = DigestCalendarSyncCoordinator()
-    @Published private(set) var contacts: [CloudContact] = []
+    @Published private(set) var contacts: [CloudContact] = [] {
+        didSet {
+            guard !profilesAnsweredMissing.isEmpty else { return }
+            profilesAnsweredMissing.subtract(Set(contacts.map(\.accountId)).subtracting(oldValue.map(\.accountId)))
+        }
+    }
     @Published private(set) var contactPresenceByAccountID: [String: CloudPresenceAccount] = [:]
     @Published private(set) var contactRequests: [CloudContactRequest] = []
+    /// Pending invitations to groups started in Grounding rooms.
+    @Published var roomGroupInvitations: [RoomGroupInvitation] = []
+    /// Invitations answered on this device, kept out of lists fetched before the answer landed.
+    var answeredRoomInvitationRefs = Set<String>()
+    /// The debounced refetch after a Grounding room hint.
+    var roomInvitationRefreshTask: Task<Void, Never>?
     @Published private(set) var conversations: [ConversationSummary] = []
     @Published var projectDevices: [ChatProjectDevice] = []
     @Published var projectError: String?
+    /// The owner's personal sessions in server order (#2091); nil until loaded or restored.
+    @Published var personalAgents: [CloudPersonalAgent]?
+    var loadedActiveOwnedAgentIds: Set<String>? {
+        hasObservedOwnedAgentRouting ? PersonalAgentSessionCatalog.activeAgentIds(ownedCloudAgents) : nil
+    }
 
     func projectContext() throws -> (CloudAPIClient, String, String) {
         guard let token, let account else { throw ChatProjectFailure(message: "Sign in to use your projects.") }
@@ -253,9 +236,11 @@ final class AppModel: ObservableObject {
     @Published private(set) var threadAttentionBySession: [String: CloudThreadAttention] = [:]
     @Published var pendingThreadRoute: KordiMessageNotificationRoute?
     @Published private(set) var threadNextPage: [String: Int64] = [:]
-
     @Published private(set) var threadReadCursors: [String: [String: Int64]] = [:]
     @Published private(set) var pinnedGroupSpaceIds = Set<String>()
+    /// Sessions of closed groups and channels. Closing is final, so entries
+    /// are only added (docs/development/group-closed-state.md).
+    @Published private(set) var closedSessionIds = Set<String>()
     @Published private(set) var messagesByConversation: [String: [ChatMessage]] = [:]
     @Published private(set) var subsessions: [String: CloudAgentSubsession] = [:]
     @Published private(set) var stoppingSubsessionIDs: Set<String> = []
@@ -295,10 +280,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var isRefreshingFactory = false
     @Published private(set) var providerAuthenticationErrorMessage: String?
     @Published private(set) var sessionRuntimeRouteRevision = 0
+    @Published private(set) var hasLoadedProviderAuthentication = false
+    var appliedRouteAccountFallbacks = Set<String>()
     @Published private(set) var devices: [CloudDeviceAuthorization] = []
     @Published private(set) var isRefreshingDevices = false
     @Published private(set) var deviceErrorMessage: String?
     @Published private(set) var deviceReviewRequired = false
+    @Published var blockedAccountList: BlockedAccountList?
     @Published private(set) var isRefreshing = false
     @Published private(set) var agentRunState: [String: AgentActivity] = [:]
     @Published private(set) var agentExecutionLocation: [String: AgentExecutionLocation] = [:]
@@ -315,11 +303,14 @@ final class AppModel: ObservableObject {
     /// Server capabilities for the Memory screen. Nil until loaded or when the
     /// request fails, which keeps the Memory entry hidden.
     @Published private(set) var memoryCapabilities: CloudAuthCapabilities?
+    /// The AI data-sharing choice; nil until loaded or on a server without it.
+    @Published var aiConsent: CloudAIConsent?
 
-    private let api: CloudAPIClient
+    let api: CloudAPIClient
     private let oauth: CloudOAuthSession
-    private let keychain: KeychainSessionStore
-    private let shareCredentialStore: ShareExtensionCredentialStore
+    let keychain: KeychainSessionStore
+    let browserSignIn: AppSignInController
+    let shareCredentialStore: ShareExtensionCredentialStore
     private let cache: LocalMessageStore?
     private let wireCache: CloudWireCache
     private let sessionRuntimeRouteStore: SessionRuntimeRouteStore
@@ -327,7 +318,9 @@ final class AppModel: ObservableObject {
     private let attachmentFileStore = AttachmentFileStore()
     private let expressiveMediaLibrary = ExpressiveMediaLibraryStore()
     let conversationViewportMemory = ConversationViewportMemory()
-    private var token: String?
+    /// Every value joins `sessionIdentity`; nil ends the sign-in.
+    private var token: String? { didSet { sessionIdentity.follow(token) } }
+    private var sessionIdentity = CloudSessionIdentity()
     private var currentDeviceId: String?
     private var isRefreshingConnectorsCapability = false
     /// True until a capabilities fetch succeeds, so the account sheet retries.
@@ -335,8 +328,10 @@ final class AppModel: ObservableObject {
     private var connectorsClientCache: CloudConnectorsClient?
     private var deviceOperationIds: [String: String] = [:]
     private var cloudSyncTask: Task<Void, Never>?
+    private var cloudSyncLoopToken: String?
     private var cloudRealtimeTask: Task<Void, Never>?
-    private var cloudRealtimeSyncWakeTask: Task<Void, Never>?
+    /// Wakes the sync loop between passes; a wake never cancels a running pass.
+    private let cloudSyncPasses = CoalescingWakeSignal()
     private var expressiveMediaSyncTask: Task<Void, Never>?
     private var agentRunTasks: [String: Task<Void, Never>] = [:]
     private var expressiveMediaSyncTaskID: UUID?
@@ -344,7 +339,7 @@ final class AppModel: ObservableObject {
     private var cloudSyncCursor = "0"
     private var cloudSyncLastStreamSequence: Int64 = 0
     private var cloudSyncHasCurrentSequence = false
-    private var cloudRealtimeLastReceivedSequence: Int64 = 0
+    private var hasPendingDirectoryRefresh = false
     private var hasHydratedWireSnapshot = false
     private var hasHydratedSessionVisibility = false
     private var hasHydratedForkLineage = false
@@ -358,6 +353,13 @@ final class AppModel: ObservableObject {
     private var canonicalConversationIDBySessionID: [String: String] = [:]
     @Published private var ownedCloudAgents: [CloudAgent] = []
     @Published private var sharedCloudAgents: [CloudAgent] = []
+    @Published private var groupMemberDefaultAgents: [CloudGroupMemberDefaultAgent] = []
+    /// Owners whose default agent this account may not use; never offered.
+    @Published private var unavailableDefaultAgentOwnerIDs = Set<String>()
+    /// Bumped when another account's agents change (`agent.directory.changed`,
+    /// such as a default agent's Access), so an open conversation refetches
+    /// which agents its composer may offer.
+    @Published private(set) var agentDirectoryRevision = 0
     private var hiddenCloudSessionIds = Set<String>()
     private var deletedCloudSessionIds = Set<String>()
     private var sessionVisibilityMutationRevision = 0
@@ -372,6 +374,7 @@ final class AppModel: ObservableObject {
     private var pendingProviderAuthBindingsBySessionID: [String: String] = [:]
     private var providerAuthenticationSyncTask: Task<Void, Never>?
     private let conversationSendQueue: ConversationSendQueue
+    private let sendOutbox = MessageSendOutbox()
     private var pendingAttachmentDraftsByMessageId: [String: [PendingAttachment]] = [:]
     private var videoCacheTasks: [String: Task<Void, Never>] = [:]
     private var pendingVoiceDraftsByMessageId: [String: PendingVoiceMessage] = [:]
@@ -394,6 +397,16 @@ final class AppModel: ObservableObject {
     private let previewMode: Bool
     private let previewLaunchFlow: Bool
     private let previewHistoryLoadDelay: Duration
+    /// Defaults a sign-out and an account wipe clear.
+    let localDefaults: UserDefaults
+    /// Removes the account's delivered and scheduled notifications at sign-out.
+    let removeAccountNotifications: @MainActor () async -> Void
+    /// Ends calls before a deleted account is torn down; the call coordinator sets it.
+    var prepareCallsForAccountTeardown: (@MainActor () async -> Void)?
+    /// The teardown after the server ended the session; one runs at a time.
+    var serverSessionEndTask: Task<Void, Never>?
+    /// The running teardown also wipes the account, because it was deleted.
+    var serverSessionEndWipesAccount = false
 
     var isPreviewMode: Bool { previewMode }
 
@@ -405,6 +418,8 @@ final class AppModel: ObservableObject {
         sendQueue: ConversationSendQueue? = nil,
         wireCache: CloudWireCache = CloudWireCache(),
         sessionRuntimeRouteStore: SessionRuntimeRouteStore = SessionRuntimeRouteStore(),
+        localDefaults: UserDefaults = .standard,
+        removeAccountNotifications: @escaping @MainActor () async -> Void = AccountNotificationCleanup.removeAll,
         previewMode: Bool = KordiPreviewModePersistence.resolve(
             arguments: ProcessInfo.processInfo.arguments,
             launchRequested: KordiPreviewModePersistence.launchRequested(by: ProcessInfo.processInfo.arguments)
@@ -415,12 +430,15 @@ final class AppModel: ObservableObject {
     ) {
         self.api = api
         self.oauth = CloudOAuthSession(api: api)
+        self.browserSignIn = AppSignInController(api: api, keychain: keychain)
         self.keychain = keychain
         self.shareCredentialStore = shareCredentialStore
         self.cache = cache ?? (try? LocalMessageStore())
         self.conversationSendQueue = sendQueue ?? ConversationSendQueue()
         self.wireCache = wireCache
         self.sessionRuntimeRouteStore = sessionRuntimeRouteStore
+        self.localDefaults = localDefaults
+        self.removeAccountNotifications = removeAccountNotifications
         self.presencePublisher = CloudPresencePublisher(api: api)
         self.previewMode = previewMode
         self.previewLaunchFlow = previewLaunchFlow
@@ -435,7 +453,7 @@ final class AppModel: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("--preview-launching") {
             // Keep the initial phase so the network-free launch surface remains visible.
         } else if ProcessInfo.processInfo.arguments.contains("--preview-login")
-            || ProcessInfo.processInfo.arguments.contains("--preview-signup") {
+            || ["--preview-signup", "--preview-email-sign-in"].contains(where: ProcessInfo.processInfo.arguments.contains) {
             phase = .signedOut
         } else if previewMode && !previewLaunchFlow {
             installPreviewData()
@@ -445,7 +463,6 @@ final class AppModel: ObservableObject {
     deinit {
         cloudSyncTask?.cancel()
         cloudRealtimeTask?.cancel()
-        cloudRealtimeSyncWakeTask?.cancel()
         expressiveMediaSyncTask?.cancel()
         agentRunTasks.values.forEach { $0.cancel() }
     }
@@ -463,31 +480,28 @@ final class AppModel: ObservableObject {
             return
         }
         do {
-            guard let savedToken = try keychain.loadToken() else {
+            guard let savedToken = try await browserSessionTokenForLaunch(keychain.loadToken()) else {
                 phase = .signedOut
                 return
             }
             let restoredAccount = try await api.me(token: savedToken)
-            let existingShareCredential = try? shareCredentialStore.load()
             try? shareCredentialStore.save(ShareExtensionCredential(
                 token: savedToken,
                 accountID: restoredAccount.accountId,
-                expiresAt: existingShareCredential?.token == savedToken
-                    && existingShareCredential?.isExpired == false
-                    ? existingShareCredential?.expiresAt
-                    : nil
+                expiresAt: await shareExpiry(forLaunchToken: savedToken, existing: try? shareCredentialStore.load()),
+                organizationID: await launchOrganization(token: savedToken, accountId: restoredAccount.accountId)
             ))
             token = savedToken
             account = restoredAccount.preservingEmailVerification(from: account)
             conversations = []
+            archivedConversations = []
             projectDevices = []
             projectError = nil
             if let snapshot = await wireCache.load(accountId: restoredAccount.accountId) {
+                personalAgents = snapshot.personalAgents
+                closedSessionIds = Set(snapshot.closedSessionIds ?? [])
                 if let visibility = snapshot.visibility {
-                    applyCloudSessionVisibility(visibility)
-                    conversations = restoredConversations(accountId: restoredAccount.accountId).filter {
-                        !hiddenCloudSessionIds.contains($0.sessionId) && !deletedCloudSessionIds.contains($0.sessionId)
-                    }
+                    restoreCachedConversationCatalog(accountId: restoredAccount.accountId, visibility: visibility)
                 }
                 sessionPinsByID = snapshot.sessionPinsByID ?? [:]
                 cloudMessagesByPeer = snapshot.messagesByPeer
@@ -514,8 +528,13 @@ final class AppModel: ObservableObject {
         } catch {
             if CloudTransportErrorPolicy.isCancellation(error) || Task.isCancelled { return }
             presencePublisher.stop()
-            try? keychain.deleteToken()
-            try? shareCredentialStore.delete()
+            if let end = ServerSessionEnd(error) {
+                // The server refused the stored session: clear what a sign-out clears.
+                await endStoredSession(end, showsNotice: false)
+                return
+            }
+            if await keepsBrowserSession(afterLaunchFailure: error) { errorMessage = userFacing(error, fallback: "Could not reach Kordi Cloud.") }
+            else { await discardStoredSession(); try? shareCredentialStore.delete() }
             token = nil
             currentDeviceId = nil
             account = nil
@@ -567,8 +586,8 @@ final class AppModel: ObservableObject {
             errorMessage = "Enter your email address."
             return false
         }
-        guard password.count >= 8 else {
-            errorMessage = "Password must be at least 8 characters."
+        guard KordiLoginCopy.isStrongPassword(password) else {
+            errorMessage = KordiLoginCopy.weakPasswordMessage
             return false
         }
         errorMessage = nil
@@ -620,7 +639,7 @@ final class AppModel: ObservableObject {
         }
         do {
             let challenge = try await api.requestAccountEmailCode(token: token)
-            guard self.token == token, account?.accountId == accountId else { return nil }
+            guard sessionIdentity.contains(token), account?.accountId == accountId else { return nil }
             recordAccountEmailCode(
                 accountId: accountId,
                 challenge: challenge,
@@ -704,7 +723,7 @@ final class AppModel: ObservableObject {
 
     private func refreshAccountAfterEmailVerification(token: String, accountId: String) async {
         let refreshed = try? await api.me(token: token)
-        guard self.token == token, account?.accountId == accountId else { return }
+        guard sessionIdentity.contains(token), account?.accountId == accountId else { return }
         if let refreshed, refreshed.accountId == accountId, refreshed.primaryEmailVerified == true {
             account = refreshed
         } else {
@@ -742,11 +761,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func signOut() async {
+    /// `accountDeleted` and `sessionEnded` skip the calls that need the
+    /// session (offline presence, Nearby withdrawal, revoke and logout): the
+    /// server already ended it.
+    func signOut(accountDeleted: Bool = false, sessionEnded: Bool = false) async {
+        let endedByServer = accountDeleted || sessionEnded
         digestWarmup.reset()
+        let endedBrowserSignIn = await browserSignIn.endForSignOut()
         let oldToken = token
         let oldAccountId = account?.accountId
-        if let oldToken {
+        // Nearby stops even without a token, for example after a refused launch.
+        await CommonGroundNearbyLocator.shared.signOut(api: api, token: endedByServer ? nil : oldToken)
+        if let oldToken, !endedByServer {
             await presencePublisher.stopAndPublishOffline(token: oldToken)
         } else {
             presencePublisher.stop()
@@ -755,8 +781,7 @@ final class AppModel: ObservableObject {
         cloudSyncTask = nil
         cloudRealtimeTask?.cancel()
         cloudRealtimeTask = nil
-        cloudRealtimeSyncWakeTask?.cancel()
-        cloudRealtimeSyncWakeTask = nil
+        sendOutbox.reset()
         expressiveMediaSyncTask?.cancel()
         expressiveMediaSyncTask = nil
         expressiveMediaSyncTaskID = nil
@@ -765,7 +790,6 @@ final class AppModel: ObservableObject {
         cloudSyncCursor = "0"
         cloudSyncLastStreamSequence = 0
         cloudSyncHasCurrentSequence = false
-        cloudRealtimeLastReceivedSequence = 0
         hasHydratedWireSnapshot = false
         hasHydratedSessionVisibility = false
         hasHydratedForkLineage = false
@@ -775,13 +799,20 @@ final class AppModel: ObservableObject {
         messageSyncState = .syncing
         token = nil
         isRefreshing = false
+        hasPendingDirectoryRefresh = false
         currentDeviceId = nil
         account = nil
+        aiConsent = nil
         contacts = []
         contactPresenceByAccountID = [:]
         contactRequests = []
+        roomGroupInvitations = []
+        answeredRoomInvitationRefs = []
+        roomInvitationRefreshTask?.cancel()
+        roomInvitationRefreshTask = nil
         conversations = []
         projectDevices = []
+        personalAgents = nil
         projectError = nil
         messagesByConversation = [:]
         subsessions = [:]
@@ -794,9 +825,10 @@ final class AppModel: ObservableObject {
         sessionActivityByID = [:]
         sessionPinsByID = [:]
         pendingSessionPinActions = [:]
-        providerAuthSnapshot = nil
-        providerAuthSnapshots = [:]
-        providerAuthProfiles = []
+        applyProviderAuthProfiles([], loaded: false)
+        appliedRouteAccountFallbacks.removeAll()
+        isRefreshingProviderAuthentication = false
+        providerAuthenticationErrorMessage = nil
         ompProviderCatalog = OMPProviderCatalog.pinned
         hasLiveOMPProviderCatalog = false
         ompBackendUnavailable = false
@@ -812,6 +844,8 @@ final class AppModel: ObservableObject {
         canonicalConversationIDBySessionID = [:]
         ownedCloudAgents = []
         sharedCloudAgents = []
+        groupMemberDefaultAgents = []
+        unavailableDefaultAgentOwnerIDs = []
         connectorsClientCache = nil
         connectorsVersion = nil
         connectorsCapabilityNeedsRetry = true
@@ -827,6 +861,7 @@ final class AppModel: ObservableObject {
         threadNextPage = [:]
         pendingThreadRoute = nil
         pinnedGroupSpaceIds = []
+        closedSessionIds = []
         archivedConversations = []
         agentRunState = [:]
         agentExecutionLocation = [:]
@@ -864,15 +899,54 @@ final class AppModel: ObservableObject {
         pendingAgentContextByMessageId = [:]
         if let oldAccountId { cache?.clear(accountId: oldAccountId) }
         if let oldAccountId { await wireCache.clear(accountId: oldAccountId) }
+        DocumentReaderModel.forgetReaderIdentity(in: localDefaults)
         try? keychain.deleteToken()
         if !previewMode { try? shareCredentialStore.delete() }
         phase = .signedOut
         await DigestCalendarService.clearReminders()
-        if let oldToken { try? await api.logout(token: oldToken) }
+        await removeAccountNotifications()
+        if endedByServer {
+            await api.forgetActiveAccount()
+        } else {
+            await endSignIn(token: oldToken, browserSignIn: endedBrowserSignIn)
+        }
     }
 
-    func refreshWorkspace(showSyncActivity: Bool = true) async {
-        guard !previewMode, let token, let account, !isRefreshing else { return }
+    /// The access token requests use now; nil when signed out.
+    var sessionToken: String? { token }
+
+    /// Whether `token` belongs to the current sign-in, including tokens a
+    /// browser sign-in rotated out.
+    func isCurrentSignIn(_ token: String?) -> Bool {
+        sessionIdentity.contains(token)
+    }
+
+    /// Stops everything that retries with the session token: the sync loop,
+    /// realtime, presence, the media library sync and the sign-in refresh.
+    func stopSessionRetries() {
+        cloudSyncTask?.cancel()
+        cloudSyncTask = nil
+        cloudRealtimeTask?.cancel()
+        cloudRealtimeTask = nil
+        presencePublisher.stop()
+        expressiveMediaSyncTask?.cancel()
+        expressiveMediaSyncTask = nil
+        expressiveMediaSyncTaskID = nil
+        browserSignIn.cancelScheduledRefresh()
+    }
+
+    /// Removes every account's cached conversations, messages and sync
+    /// snapshot, for a phone with nobody signed in.
+    func clearCachedAccounts() async {
+        cache?.clearAll()
+        await wireCache.clearAll()
+    }
+
+    /// Returns whether this request applied a current account/contact directory.
+    @discardableResult
+    func refreshWorkspace(showSyncActivity: Bool = true) async -> Bool {
+        guard !previewMode, let token, let account, !isRefreshing else { return false }
+        var didRefreshDirectory = false
         let callSnapshotGenerationAtStart = callSnapshotGeneration
         let sessionVisibilityRevisionAtStart = sessionVisibilityMutationRevision
         let previousOwnedAgents = Dictionary(
@@ -881,7 +955,7 @@ final class AppModel: ObservableObject {
         let shouldRecordRemoteModelChanges = hasObservedOwnedAgentRouting
         isRefreshing = true
         if showSyncActivity { messageSyncState = .syncing }
-        defer { if self.token == token { isRefreshing = false } }
+        defer { if sessionIdentity.contains(token) { isRefreshing = false } }
         do {
             async let refreshedAccount = api.me(token: token)
             async let fetchedContacts = api.listContacts(token: token)
@@ -893,17 +967,20 @@ final class AppModel: ObservableObject {
             async let fetchedDevices = try? api.listDevices(token: token)
             async let canonicalLatestMessages = api.bootstrapChatLatestMessages(token: token)
             async let fetchedActiveCalls = try? api.activeCalls(token: token)
+            async let fetchedPersonalAgents = try? api.listPersonalAgents(token: token)
+            let fetchesRoomInvitations = isCommonGroundAvailable
+            async let fetchedRoomInvitations = fetchesRoomInvitations ? try? api.listRoomGroupInvitations(token: token) : nil
             let (canonicalAccount, contactList) = try await (refreshedAccount, fetchedContacts)
-            guard self.token == token, self.account?.accountId == canonicalAccount.accountId else { return }
-            self.account = canonicalAccount.preservingEmailVerification(from: self.account)
-            contacts = contactList.sorted { $0.preferredName.localizedCaseInsensitiveCompare($1.preferredName) == .orderedAscending }
+            guard sessionIdentity.contains(token), self.account?.accountId == canonicalAccount.accountId else { return false }
+            applyWorkspaceDirectory(account: canonicalAccount, contacts: contactList)
+            didRefreshDirectory = true
             // Profile updates must not be discarded if unrelated workspace data fails.
-            let (presence, requests, owned, visibility, authProfiles, deviceList, latestCanonical, activeCalls) = try await (
+            let (presence, requests, owned, visibility, authProfiles, deviceList, latestCanonical, activeCalls, listedPersonalAgents) = try await (
                 fetchedPresence, fetchedRequests, ownedAgents,
                 fetchedVisibility, fetchedAuth, fetchedDevices, canonicalLatestMessages,
-                fetchedActiveCalls
+                fetchedActiveCalls, fetchedPersonalAgents
             )
-            guard self.token == token, self.account?.accountId == account.accountId, !Task.isCancelled else { return }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId, !Task.isCancelled else { return false }
             let sharedAgentOwnerIDs = Set(
                 contactList.map(\.accountId)
                     + (await api.cachedChatConversations()).flatMap(\.members).map(\.accountId)
@@ -912,13 +989,16 @@ final class AppModel: ObservableObject {
                 token: token,
                 ownerAccountIds: Array(sharedAgentOwnerIDs)
             )
-            guard self.token == token, self.account?.accountId == account.accountId, !Task.isCancelled else { return }
-            contacts = contactList.sorted { $0.preferredName.localizedCaseInsensitiveCompare($1.preferredName) == .orderedAscending }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId, !Task.isCancelled else { return false }
             if let presence {
                 applyContactPresenceSnapshot(presence)
             }
-            contactRequests = requests
-            ownedCloudAgents = owned
+            if contactRequests != requests { contactRequests = requests }
+            if let roomInvitations = await fetchedRoomInvitations {
+                applyRoomGroupInvitations(roomInvitations, accountId: canonicalAccount.accountId)
+            }
+            if let listedPersonalAgents, personalAgents != listedPersonalAgents { personalAgents = listedPersonalAgents }
+            if ownedCloudAgents != owned { ownedCloudAgents = owned }
             if shouldRecordRemoteModelChanges {
                 recordSyncedAgentModelChanges(
                     previousAgentsByID: previousOwnedAgents,
@@ -926,13 +1006,20 @@ final class AppModel: ObservableObject {
                 )
             }
             hasObservedOwnedAgentRouting = true
-            if let authProfiles { applyProviderAuthProfiles(authProfiles) }
-            if let deviceList {
-                devices = deviceList
-                currentDeviceId = deviceList.first(where: \.currentDevice)?.deviceId
-                deviceReviewRequired = deviceList.contains { $0.needsReview && !$0.currentDevice }
+            if let authProfiles {
+                applyProviderAuthProfiles(authProfiles, loaded: true)
+            } else {
+                if hasLoadedProviderAuthentication { hasLoadedProviderAuthentication = false }
             }
-            sharedCloudAgents = normalizedSharedCloudAgents(shared)
+            if let deviceList {
+                if devices != deviceList { devices = deviceList }
+                let currentID = deviceList.first(where: \.currentDevice)?.deviceId
+                if currentDeviceId != currentID { currentDeviceId = currentID }
+                let needsReview = deviceList.contains { $0.needsReview && !$0.currentDevice }
+                if deviceReviewRequired != needsReview { deviceReviewRequired = needsReview }
+            }
+            let normalizedShared = normalizedSharedCloudAgents(shared)
+            if sharedCloudAgents != normalizedShared { sharedCloudAgents = normalizedShared }
             if SessionVisibilitySnapshotPolicy.shouldApply(
                 startRevision: sessionVisibilityRevisionAtStart,
                 currentRevision: sessionVisibilityMutationRevision,
@@ -954,7 +1041,7 @@ final class AppModel: ObservableObject {
                 + shared.map(\.ownerAccountId)
             )
             let history = await loadMessageHistories(token: token, peerAccountIds: peerAccountIds)
-            guard self.token == token, self.account?.accountId == account.accountId, !Task.isCancelled else { return }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId, !Task.isCancelled else { return false }
             let canonicalGroupSessionIds = await api.cachedChatConversations()
                 .filter { $0.kind == "group" && $0.latestMessageSequence > 0 }
                 .compactMap { $0.legacySessionId?.nonEmpty ?? $0.id.nonEmpty }
@@ -962,10 +1049,20 @@ final class AppModel: ObservableObject {
                 token: token,
                 sessionIds: canonicalGroupSessionIds
             )
-            guard self.token == token, self.account?.accountId == account.accountId, !Task.isCancelled else { return }
-            let groupParticipantIds = Set(cloudMessagesByPeer.values.flatMap { messages in
-                messages.flatMap { CloudGroupMessageCodec.parse($0.body)?.participants.map(\.accountId) ?? [] }
-            })
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId, !Task.isCancelled else { return false }
+            let participantSnapshot = cloudMessagesByPeer
+            // Decoding the full wire cache can exceed a frame budget even in
+            // Release. Transfer an immutable snapshot off the main actor.
+            let participantScan = Task.detached(priority: .utility) {
+                CloudMessageStateProjector.groupParticipantAccountIDs(in: participantSnapshot)
+            }
+            let groupParticipantIds = await withTaskCancellationHandler {
+                await participantScan.value
+            } onCancel: {
+                participantScan.cancel()
+            }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId,
+                  !Task.isCancelled else { return false }
             let alreadyLoadedOwners = Set(shared.map(\.ownerAccountId))
             let additionalOwners = groupParticipantIds
                 .subtracting(alreadyLoadedOwners)
@@ -975,14 +1072,14 @@ final class AppModel: ObservableObject {
                     token: token,
                     ownerAccountIds: Array(additionalOwners)
                 )
-                guard self.token == token, self.account?.accountId == account.accountId, !Task.isCancelled else { return }
+                guard sessionIdentity.contains(token), self.account?.accountId == account.accountId, !Task.isCancelled else { return false }
                 shared = normalizedSharedCloudAgents(shared + additional)
-                sharedCloudAgents = shared
+                if sharedCloudAgents != shared { sharedCloudAgents = shared }
             }
             mergeMessageHistories(history.messagesByPeer)
             await rebuildConversationCatalog()
             await refreshProviderAuthentication()
-            cloudConnectionState = .connected
+            if cloudConnectionState != .connected { cloudConnectionState = .connected }
             messageSyncState = history.complete
                 && groupHistoryComplete
                 ? (hasHydratedWireSnapshot ? .upToDate : .syncing)
@@ -991,23 +1088,40 @@ final class AppModel: ObservableObject {
                 lastMessageSyncAt = Date()
             }
             await persistCloudSnapshot(accountId: account.accountId)
-            errorMessage = nil
+            if errorMessage != nil { errorMessage = nil }
         } catch {
-            if CloudTransportErrorPolicy.isCancellation(error) || Task.isCancelled { return }
-            guard self.token == token, self.account?.accountId == account.accountId else { return }
+            if CloudTransportErrorPolicy.isCancellation(error) || Task.isCancelled { return false }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
+            if let end = ServerSessionEnd(error) {
+                // The session handler signs out instead of a banner that keeps the session.
+                endSession(end, token: token)
+                return false
+            }
             await rebuildConversationCatalog()
             recordCloudConnectionFailure(error)
             messageSyncState = .offline
             errorMessage = userFacing(error, fallback: "Could not refresh conversations.")
         }
+        return didRefreshDirectory
+    }
+
+    /// Refreshes profile data without invalidating every observing page for an
+    /// identical server snapshot. Directory order is canonical before comparison.
+    func applyWorkspaceDirectory(account: CloudAccount, contacts: [CloudContact]) {
+        let nextAccount = account.preservingEmailVerification(from: self.account)
+        if self.account != nextAccount { self.account = nextAccount }
+        let nextContacts = contacts.sorted {
+            $0.preferredName.localizedCaseInsensitiveCompare($1.preferredName) == .orderedAscending
+        }
+        if self.contacts != nextContacts { self.contacts = nextContacts }
     }
 
     func refreshContactRequests() async {
         guard let token, !previewMode else { return }
         do {
             let requests = try await api.listContactRequests(token: token)
-            guard token == self.token else { return }
-            contactRequests = requests
+            guard sessionIdentity.contains(token) else { return }
+            if contactRequests != requests { contactRequests = requests }
         } catch {
             // The chat sync loop retries this best-effort inbox refresh. User-triggered
             // contact actions continue to surface their own actionable errors.
@@ -1018,7 +1132,7 @@ final class AppModel: ObservableObject {
         guard let token else { return }
         do {
             let presence = try await api.listContactPresence(token: token)
-            guard token == self.token else { return }
+            guard sessionIdentity.contains(token) else { return }
             applyContactPresenceSnapshot(presence)
         } catch {
             // Presence is best effort. Keep the most recent snapshot while the
@@ -1033,6 +1147,7 @@ final class AppModel: ObservableObject {
     }
 
     func appDidBecomeActive() async {
+        await refreshBrowserSessionIfNeeded()
         guard phase == .signedIn, !previewMode, let token else { return }
         Task { await refreshConnectorsCapability() }
         scheduleDigestWarmup()
@@ -1132,7 +1247,7 @@ final class AppModel: ObservableObject {
         defer { isRefreshingDevices = false }
         do {
             let refreshed = try await api.listDevices(token: token)
-            guard self.token == token, self.account?.accountId == account.accountId else { return }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return }
             devices = refreshed
             currentDeviceId = refreshed.first(where: \.currentDevice)?.deviceId
             deviceReviewRequired = refreshed.contains { $0.needsReview && !$0.currentDevice }
@@ -1144,7 +1259,7 @@ final class AppModel: ObservableObject {
 
     var isMemoryAvailable: Bool { MemoryPresentation.isAvailable(memoryCapabilities) }
 
-    private static let previewMemoryCapabilities = CloudAuthCapabilities(password: true, memoryVersion: 3)
+    private static let previewMemoryCapabilities = CloudAuthCapabilities(password: true, memoryVersion: 4)
 
     /// Fetches the memory capability in the background right after sign-in or a
     /// restored session, so it is cached before any detail view appears.
@@ -1170,7 +1285,19 @@ final class AppModel: ObservableObject {
         if previewMode { return PreviewMemoryService() }
         return CloudMemoryService(api: api) { [weak self] in self?.token }
     }
-    func makeDocumentService() -> any DocumentService { previewMode ? PreviewDocumentService() : CloudDocumentService(api: api) { [weak self] in self?.token } }
+    func makeUsageService() -> any UsageService {
+        if previewMode { return PreviewUsageService() }
+        return CloudUsageService(api: api) { [weak self] in self?.token }
+    }
+    func makeDocumentService() -> any DocumentService {
+        if previewMode { return PreviewDocumentService() }
+        return CloudDocumentService(
+            api: api,
+            tokenProvider: { [weak self] in self?.token },
+            // A refused collaboration ticket or a 4410 close of the editing socket.
+            sessionEnded: { [weak self] end, token in _ = self?.endSession(end, token: token) }
+        )
+    }
 
     func markDeviceReviewSeen() { deviceReviewRequired = false }
 
@@ -1312,18 +1439,23 @@ final class AppModel: ObservableObject {
         guard let token, !previewMode, !isRefreshingProviderAuthentication else { return }
         isRefreshingProviderAuthentication = true
         providerAuthenticationErrorMessage = nil
-        defer { isRefreshingProviderAuthentication = false }
+        defer {
+            if sessionIdentity.contains(token) { isRefreshingProviderAuthentication = false }
+        }
 
         do {
             let profiles = try await api.listProviderAuthSnapshots(token: token)
+            guard sessionIdentity.contains(token), !Task.isCancelled else { return }
             let authenticationChanged = providerAuthProfiles != profiles
-            applyProviderAuthProfiles(profiles)
+            applyProviderAuthProfiles(profiles, loaded: true)
             reconcilePendingProviderAuthentication()
             if authenticationChanged {
                 sessionRuntimeRouteRevision &+= 1
             }
             providerAuthenticationErrorMessage = nil
         } catch {
+            guard sessionIdentity.contains(token), !Task.isCancelled else { return }
+            hasLoadedProviderAuthentication = false
             providerAuthenticationErrorMessage = authenticationUserFacing(
                 error,
                 fallback: "Authentication could not be refreshed. Your saved access is unchanged."
@@ -1471,8 +1603,7 @@ final class AppModel: ObservableObject {
             return account.modelHint?.nonEmpty
         }
         return account.modelHint?.nonEmpty
-            // The pinned catalog's ChatGPT default predates the newest model.
-            ?? (account.provider == "openai-codex" ? AgentModelPicker.modelNamesByProvider["openai"]?.first : nil)
+            ?? ProviderAuthenticationDefinition.curatedModels(for: account.provider)?.first
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.kordiDefaultModel
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.models.first
             ?? provider.defaultModel?.nonEmpty
@@ -1483,6 +1614,7 @@ final class AppModel: ObservableObject {
     /// account, or the provider's active one, and its preferred model.
     @discardableResult
     func startAgentChat(with provider: ProviderAuthenticationDefinition, snapshotID: String? = nil) async -> ConversationSummary? {
+        guard requireAIConsent() else { return nil }
         let chosen = snapshotID.flatMap { id in authenticationSnapshots(for: provider.id).first { $0.snapshotId == id } }
         guard let active = chosen ?? activeAccount(for: provider.id),
               let modelID = preferredModel(for: active, provider: provider),
@@ -1538,20 +1670,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func applyProviderAuthProfiles(_ profiles: [CloudProviderAuthSnapshot]) {
+    func applyProviderAuthProfiles(_ profiles: [CloudProviderAuthSnapshot], loaded: Bool? = nil) {
+        if let loaded, hasLoadedProviderAuthentication != loaded { hasLoadedProviderAuthentication = loaded }
         let ordered = profiles.sorted {
             $0.createdAt == $1.createdAt
                 ? $0.snapshotId > $1.snapshotId
                 : $0.createdAt > $1.createdAt
         }
-        providerAuthProfiles = ordered
-        providerAuthSnapshot = ordered.first
+        if providerAuthProfiles != ordered { providerAuthProfiles = ordered }
+        if providerAuthSnapshot != ordered.first { providerAuthSnapshot = ordered.first }
         var latest: [String: CloudProviderAuthSnapshot] = [:]
         for profile in ordered {
             let providerID = ProviderAuthenticationDefinition.canonicalID(profile.provider)
             if latest[providerID] == nil { latest[providerID] = profile }
         }
-        providerAuthSnapshots = latest
+        if providerAuthSnapshots != latest { providerAuthSnapshots = latest }
     }
 
     private func upsertProviderAuthProfile(_ profile: CloudProviderAuthSnapshot) {
@@ -1835,9 +1968,9 @@ final class AppModel: ObservableObject {
             reuseCompleted: !forceReload && messagesByConversation[conversation.id] != nil
                 && messageSyncState == .upToDate && (previewMode || cloudSyncTask != nil)
         ) { [weak self] in
-            guard let self, self.token == token, self.account?.accountId == accountID else { return false }
+            guard let self, sessionIdentity.contains(token), self.account?.accountId == accountID else { return false }
             let succeeded = await self.fetchConversationHistory(conversation)
-            guard succeeded, !Task.isCancelled, self.token == token,
+            guard succeeded, !Task.isCancelled, sessionIdentity.contains(token),
                   self.account?.accountId == accountID else { return false }
             // A successfully fetched empty session is cached too.
             if self.messagesByConversation[conversation.id] == nil {
@@ -1879,23 +2012,23 @@ final class AppModel: ObservableObject {
                 sessionId: conversation.sessionId
             )
             try Task.checkCancellation()
-            guard self.token == token, self.account?.accountId == account.accountId else { return false }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
             let loadedPin = await fetchedPin
             try Task.checkCancellation()
-            guard self.token == token, self.account?.accountId == account.accountId else { return false }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
             if let loadedPin {
                 sessionPinsByID[conversation.sessionId] = loadedPin.mergingHistory(from: sessionPinsByID[conversation.sessionId])
             }
             _ = await applyConversationHistoryPage(page, to: conversation, account: account, knownMessageIDs: knownMessageIDs)
             try Task.checkCancellation()
-            guard self.token == token, self.account?.accountId == account.accountId else { return false }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
             reconcilePendingAgentRequest(
                 conversationId: conversation.id,
                 wireMessages: page.messages
             )
             await rebuildConversationCatalog()
             try Task.checkCancellation()
-            guard self.token == token, self.account?.accountId == account.accountId else { return false }
+            guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
             if errorMessage == Self.cloudUnavailableMessage {
                 errorMessage = nil
             }
@@ -1903,7 +2036,7 @@ final class AppModel: ObservableObject {
         } catch {
             if CloudTransportErrorPolicy.isCancellation(error) || Task.isCancelled { return false }
             if let pin = await fetchedPin {
-                guard self.token == token, self.account?.accountId == account.accountId else { return false }
+                guard sessionIdentity.contains(token), self.account?.accountId == account.accountId else { return false }
                 sessionPinsByID[conversation.sessionId] = pin.mergingHistory(from: sessionPinsByID[conversation.sessionId])
             }
             recordCloudConnectionFailure(error)
@@ -1922,7 +2055,7 @@ final class AppModel: ObservableObject {
         guard let token, let accountId = account?.accountId, !previewMode else { return }
         do {
             let rows = try await api.threadAttention(token: token)
-            guard self.token == token, account?.accountId == accountId, !Task.isCancelled else { return }
+            guard sessionIdentity.contains(token), account?.accountId == accountId, !Task.isCancelled else { return }
             var next: [String: CloudThreadAttention] = [:]
             for row in rows { next[row.sessionId] = row; next[row.conversationId] = row }
             guard next != threadAttentionBySession else { return }
@@ -1946,7 +2079,7 @@ final class AppModel: ObservableObject {
         guard let token, let accountId = account?.accountId else { throw URLError(.userAuthenticationRequired) }
         let page = try await api.threadPage(token: token, sessionId: conversation.sessionId, messageId: messageId, after: after)
         try Task.checkCancellation()
-        guard self.token == token, account?.accountId == accountId else { throw CancellationError() }
+        guard sessionIdentity.contains(token), account?.accountId == accountId else { throw CancellationError() }
         for message in [page.root] + page.messages { mergeCloudMessage(message, peerHint: nil) }
         let wires = conversation.kind == .group ? Self.groupWireMessages(for: conversation, in: cloudMessagesByPeer.values.flatMap { $0 }) : Self.directWireMessages(for: conversation, in: cloudMessagesByPeer)
         let projected = conversation.kind == .group ? Self.mapGroupMessages(wires, conversation: conversation, ownAccountId: accountId) : CloudDirectMessageProjector.project(wires, conversation: conversation, ownAccountId: accountId)
@@ -2201,9 +2334,15 @@ final class AppModel: ObservableObject {
         if let id = conversation.subsessionId {
             guard outgoingAttachments.isEmpty else { errorMessage = "This session supports text messages."; return }
             let messageId = retryMessage?.clientMessageId ?? UUID().uuidString.lowercased()
-            let mentions = retryMessage?.mentions ?? ComposerMentionTargetCatalog.mentions(in: text, selectedTarget: mentionTarget, targets: mentionTargets(for: conversation))
+            let typedMentions = retryMessage?.mentions ?? ComposerMentionTargetCatalog.mentions(in: text, selectedTarget: mentionTarget, targets: mentionTargets(for: conversation))
+            // The owner's plain message reaches their own agent, as on the Mac.
+            let addressed = retryMessage == nil
+                ? subsessions[id]?.ownerMessageToAgent(text: text, mentions: typedMentions, accountId: account.accountId)
+                : nil
+            let sentText = addressed?.text ?? text
+            let mentions = addressed?.mentions ?? typedMentions
             let optimistic = ChatMessage(id: messageId, clientMessageId: messageId, conversationId: conversation.id,
-                author: .me, authorName: "You", text: text, createdAt: retryMessage?.createdAt ?? Date(),
+                author: .me, authorName: "You", text: sentText, createdAt: retryMessage?.createdAt ?? Date(),
                 deliveryState: .sending, errorMessage: nil, requestMessageId: nil, mentions: mentions)
             messagesByConversation[conversation.id, default: []].removeAll { $0.id == retryMessage?.id }
             messagesByConversation[conversation.id, default: []].append(optimistic)
@@ -2213,7 +2352,7 @@ final class AppModel: ObservableObject {
             defer { conversationSendQueue.release(conversation.id) }
             guard self.account?.accountId == account.accountId else { return }
             do {
-                let result = try await api.sendSubsessionMessage(token: token, id: id, clientMessageId: messageId, text: text, mentions: mentions)
+                let result = try await api.sendSubsessionMessage(token: token, id: id, clientMessageId: messageId, text: sentText, mentions: mentions)
                 guard self.account?.accountId == account.accountId else { return }
                 if (subsessions[id]?.version ?? -1) <= result.version { subsessions[id] = result }
                 messagesByConversation[conversation.id]?.removeAll { $0.id == messageId }
@@ -2247,8 +2386,8 @@ final class AppModel: ObservableObject {
         let requestsAgentRun = conversation.kind == .agent
             || routedAgent != nil
             || routesToSupportAgent
-        let isNewAgentSession = conversation.kind == .agent
-            && !conversations.contains { $0.sessionId == conversation.sessionId }
+        let isNewAgentSession = PersonalAgentSessionCatalog.isNewAgentSession(
+            conversation, existingSessionIds: Set(conversations.map(\.sessionId)))
         // A voice request gets its title once the transcript is ready.
         let initialAgentSessionTitle = isNewAgentSession
             ? (voiceMessage == nil
@@ -2401,6 +2540,7 @@ final class AppModel: ObservableObject {
                 let sentRows = try await sendGroupMessage(
                     text: text,
                     localMessageId: localId,
+                    createdAt: optimistic.createdAt,
                     conversation: conversation,
                     token: token,
                     account: account,
@@ -2420,7 +2560,7 @@ final class AppModel: ObservableObject {
                     authorName: "You",
                     text: text,
                     createdAt: optimistic.createdAt,
-                    deliveryState: .delivered,
+                    deliveryState: .sent,
                     errorMessage: nil,
                     requestMessageId: nil,
                     readByCount: 0,
@@ -2575,11 +2715,31 @@ final class AppModel: ObservableObject {
             }
         } catch {
             recordCloudConnectionFailure(error)
+            // A network failure or timeout is an unknown outcome, not a failure: the
+            // outbox sends it again with the same client message id until the
+            // response or the sync confirms it.
+            if self.account?.accountId == account.accountId, sendOutbox.keep(optimistic, in: conversation, after: error,
+                resend: { [weak self] in await self?.resendUnconfirmed($1, in: $0) }) {
+                return scheduleRealtimeSyncWake()
+            }
             if pendingAgentRequestIds[conversation.id, default: []].contains(localId) {
                 finishPendingAgentRequest(conversationId: conversation.id, requestMessageId: localId, failed: true)
             }
+            noteIfAIConsentRequired(error)
+            if GroupClosedState.isClosedError(error) { markSessionsClosed([conversation.sessionId]) }
             markMessageFailed(localId, error: userFacing(error, fallback: "Message not sent."))
         }
+    }
+
+    /// Sends a kept message again while the server has not confirmed it, or while
+    /// its agent request still waits for the response that dispatches the agent.
+    private func resendUnconfirmed(_ message: ChatMessage, in kept: ConversationSummary) async {
+        let conversation = ConversationIdentityResolver.current(kept, in: conversations)
+        let isUnconfirmed = messagesByConversation[conversation.id]?.contains {
+            $0.id == message.id && $0.deliveryState == .sending
+        } == true
+        guard isUnconfirmed || pendingAgentRequestIds[conversation.id]?.contains(message.id) == true else { return }
+        await retry(message, in: conversation)
     }
 
     func retry(_ message: ChatMessage, in conversation: ConversationSummary) async {
@@ -2725,7 +2885,7 @@ final class AppModel: ObservableObject {
                 scope: shared ? "shared" : "private",
                 action: "pin"
             )
-            guard self.token == token else { return false }
+            guard sessionIdentity.contains(token) else { return false }
             let updatedPin = pin.mergingHistory(from: sessionPinsByID[conversation.sessionId])
             sessionPinsByID[conversation.sessionId] = updatedPin.recording(CloudSessionPinAction(
                 kind: "pinned",
@@ -2738,7 +2898,7 @@ final class AppModel: ObservableObject {
             scheduleRealtimeSyncWake()
             return true
         } catch {
-            guard self.token == token else { return false }
+            guard sessionIdentity.contains(token) else { return false }
             if let pendingID { pendingSessionPinActions[conversation.sessionId]?.removeAll { $0.event.id == pendingID } }
             errorMessage = userFacing(error, fallback: "Could not pin this message.")
             return false
@@ -2766,7 +2926,7 @@ final class AppModel: ObservableObject {
                 scope: scope,
                 action: "unpin"
             )
-            guard self.token == token else { return false }
+            guard sessionIdentity.contains(token) else { return false }
             let updatedPin = pin.mergingHistory(from: sessionPinsByID[conversation.sessionId])
             sessionPinsByID[conversation.sessionId] = updatedPin.recording(CloudSessionPinAction(
                 kind: "unpinned",
@@ -2779,7 +2939,7 @@ final class AppModel: ObservableObject {
             scheduleRealtimeSyncWake()
             return true
         } catch {
-            guard self.token == token else { return false }
+            guard sessionIdentity.contains(token) else { return false }
             if let pendingID { pendingSessionPinActions[conversation.sessionId]?.removeAll { $0.event.id == pendingID } }
             errorMessage = userFacing(error, fallback: "Could not unpin this message.")
             return false
@@ -2796,6 +2956,27 @@ final class AppModel: ObservableObject {
             errorMessage = userFacing(error, fallback: "Could not update the plan card.")
             return nil
         }
+    }
+
+    func facilitatorCard(id: UUID, action: FacilitatorCardAction?) async throws -> FacilitatorCard {
+        guard !previewMode, let token else {
+            throw CloudAPIError(code: "no_session", message: "Sign in to update the card.", statusCode: 401)
+        }
+        let card = try await api.facilitatorCard(token: token, id: id, action: action)
+        guard sessionIdentity.contains(token) else { throw CancellationError() }
+        if action != nil { cloudSyncPasses.wake() }
+        return card
+    }
+
+    /// A Grounding group join request; `action` is "approve" or "decline".
+    func groupJoinRequest(id: String, action: String?) async throws -> GroupJoinRequestCard {
+        guard !previewMode, let token else {
+            throw CloudAPIError(code: "no_session", message: "Sign in to answer the request.", statusCode: 401)
+        }
+        let request = try await api.groupJoinRequest(token: token, requestId: id, action: action)
+        guard sessionIdentity.contains(token) else { throw CancellationError() }
+        if action != nil { cloudSyncPasses.wake() }
+        return request
     }
 
     func toggleReaction(
@@ -2934,7 +3115,7 @@ final class AppModel: ObservableObject {
         do {
             let updated = try await api.deleteAttachment(token: token, sessionId: conversation.sessionId,
                 messageId: message.reactionTargetMessageId ?? message.id, attachmentId: attachment.id, forEveryone: forEveryone)
-            guard self.token == token, account?.accountId == accountID else { return false }
+            guard sessionIdentity.contains(token), account?.accountId == accountID else { return false }
             if let updated {
                 mergeCloudMessage(updated, peerHint: conversation.peerAccountId)
                 await refreshLoadedConversationProjections()
@@ -2943,7 +3124,7 @@ final class AppModel: ObservableObject {
             }
             return true
         } catch {
-            guard self.token == token, account?.accountId == accountID else { return false }
+            guard sessionIdentity.contains(token), account?.accountId == accountID else { return false }
             errorMessage = userFacing(error, fallback: "Could not delete this photo.")
             return false
         }
@@ -3027,10 +3208,10 @@ final class AppModel: ObservableObject {
                     forEveryone: forEveryone,
                     clientMessageId: message.author == .me ? message.clientMessageId : nil
                 )
-                guard self.token == token, account?.accountId == deletingAccountID else { return false }
+                guard sessionIdentity.contains(token), account?.accountId == deletingAccountID else { return false }
                 removedIDs.insert(deletedID)
             } catch {
-                guard self.token == token, account?.accountId == deletingAccountID,
+                guard sessionIdentity.contains(token), account?.accountId == deletingAccountID,
                       !CloudTransportErrorPolicy.isCancellation(error) else { return false }
                 errorMessage = userFacing(error, fallback: "Could not delete this message.")
                 return false
@@ -3156,12 +3337,12 @@ final class AppModel: ObservableObject {
                 senderOwnerName: pendingAgentOwnerNames[requestMessageId],
                 text: "",
                 createdAt: placeholderCreatedAt,
-                deliveryState: .delivered,
+                deliveryState: .sent,
                 errorMessage: nil,
                 requestMessageId: requestMessageId,
                 agentExecution: AgentExecutionSnapshot(
                     phase: phase,
-                    summary: phase == .queued ? "Queued next" : "Waiting for agent response",
+                    summary: phase == .queued ? "Queued next" : "Waiting",
                     steps: [],
                     thinkingText: nil,
                     tools: nil,
@@ -3308,6 +3489,7 @@ final class AppModel: ObservableObject {
                     conversationId: conversation.id,
                     conversationSequence: message.conversationSequence,
                     localTimelineAnchorID: message.localTimelineAnchorID,
+                    timelineSequence: message.timelineSequence,
                     author: message.author,
                     authorName: message.authorName,
                     senderOwnerName: message.senderOwnerName,
@@ -3329,6 +3511,7 @@ final class AppModel: ObservableObject {
                     agentExecution: message.agentExecution,
                     agentReplyEnding: message.agentReplyEnding,
                     backgroundAgentSessions: message.backgroundAgentSessions,
+                    sources: message.sources,
                     reactions: message.reactions,
                     attachmentReactions: message.attachmentReactions
                 )
@@ -3643,7 +3826,9 @@ final class AppModel: ObservableObject {
             conversation: conversation,
             ownedAgents: ownedCloudAgents,
             sharedAgents: sharedCloudAgents,
-            contacts: contacts
+            contacts: contacts,
+            groupMemberDefaultAgents: groupMemberDefaultAgents,
+            unavailableDefaultAgentOwnerIDs: unavailableDefaultAgentOwnerIDs
         )
     }
 
@@ -3663,9 +3848,29 @@ final class AppModel: ObservableObject {
                 ownerAccountIds: ownerAccountIDs
             )
             guard !Task.isCancelled,
-                  self.token == token,
+                  sessionIdentity.contains(token),
                   self.account?.accountId == accountID else { return }
             replaceSharedCloudAgents(refreshedAgents, forOwnerAccountIDs: ownerAccountIDs)
+            // Co-members who are not contacts: their default agents. Every
+            // chat with people: the default agents this account may not use.
+            if conversation.kind != .agent {
+                let directory = try await api.listDefaultAgentDirectory(
+                    token: token,
+                    ownerAccountIds: ownerAccountIDs
+                )
+                guard !Task.isCancelled,
+                      sessionIdentity.contains(token),
+                      self.account?.accountId == accountID else { return }
+                let refreshedOwners = Set(ownerAccountIDs)
+                if conversation.kind == .group {
+                    let next = groupMemberDefaultAgents.filter { !refreshedOwners.contains($0.ownerAccountId) } + directory.agents
+                    if next != groupMemberDefaultAgents { groupMemberDefaultAgents = next }
+                }
+                if let unavailable = directory.unavailableOwnerIds {
+                    let next = unavailableDefaultAgentOwnerIDs.subtracting(refreshedOwners).union(unavailable)
+                    if next != unavailableDefaultAgentOwnerIDs { unavailableDefaultAgentOwnerIDs = next }
+                }
+            }
         } catch {
             if CloudTransportErrorPolicy.isCancellation(error) || Task.isCancelled { return }
             // Mention refresh is best effort. Keep the last usable catalog and
@@ -3788,7 +3993,7 @@ final class AppModel: ObservableObject {
                     expectedVersion: version,
                     voice: outgoing
                 )
-                guard self.account?.accountId == expectedAccount, self.token == token else { return false }
+                guard self.account?.accountId == expectedAccount, sessionIdentity.contains(token) else { return false }
                 mergeCloudMessage(updated, peerHint: nil)
                 return true
             } catch let error as CloudAPIError where error.statusCode == 409 && !refreshed {
@@ -4341,10 +4546,10 @@ final class AppModel: ObservableObject {
                 token: token,
                 sessionId: conversation.sessionId
             )
-            guard !Task.isCancelled, self.token == token, account?.accountId == accountId else { return }
+            guard !Task.isCancelled, sessionIdentity.contains(token), account?.accountId == accountId else { return }
             sessionActivityByID[conversation.sessionId] = activity
         } catch {
-            guard self.token == token, account?.accountId == accountId,
+            guard sessionIdentity.contains(token), account?.accountId == accountId,
                   CloudTransportErrorPolicy.shouldSurface(error, taskIsCancelled: Task.isCancelled) else { return }
             errorMessage = userFacing(error, fallback: "Could not load session activity.")
         }
@@ -4413,7 +4618,7 @@ final class AppModel: ObservableObject {
 
     func renameConversation(_ conversation: ConversationSummary, to title: String) async -> Bool {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanTitle.isEmpty, let token, let account else { return false }
+        guard !cleanTitle.isEmpty, conversation.personalAgentId == nil, let token, let account else { return false }
         if conversation.kind == .group,
            !conversation.canManageGroup(accountId: account.accountId) {
             errorMessage = "Only a group admin can rename this channel."
@@ -4611,6 +4816,7 @@ final class AppModel: ObservableObject {
             lastMessage: "\(account.preferredName) created this channel.", lastActivityAt: Date(),
             unreadCount: 0, avatarSource: nil, agentActivity: nil,
             sessionId: sessionID, groupSpaceId: space.preferenceId,
+            groupCreatorAccountId: source.groupCreatorAccountId,
             groupParticipants: participants, messageCount: 0
         )
         errorMessage = nil
@@ -4619,7 +4825,7 @@ final class AppModel: ObservableObject {
             messagesByConversation[created.id] = [ChatMessage(
                 id: "channel-created:\(sessionID)", conversationId: created.id,
                 author: .me, authorName: account.preferredName, text: created.lastMessage,
-                createdAt: created.lastActivityAt, deliveryState: .delivered,
+                createdAt: created.lastActivityAt, deliveryState: .sent,
                 errorMessage: nil, requestMessageId: nil,
                 messageKind: ChatMessage.channelCreatedMessageKind
             )]
@@ -4655,11 +4861,6 @@ final class AppModel: ObservableObject {
         let contacts = contactsByAccountID.values.sorted {
             $0.preferredName.localizedCaseInsensitiveCompare($1.preferredName) == .orderedAscending
         }
-        guard contacts.count >= 2 else {
-            errorMessage = "Select at least two contacts to start a group."
-            return nil
-        }
-
         let image: String?
         do {
             if let avatarDataURL {
@@ -4670,7 +4871,9 @@ final class AppModel: ObservableObject {
         let avatar = image.map { CloudGroupAvatar(imageUrl: $0, updatedAtMs: Date().timeIntervalSince1970 * 1_000) }
         let sessionID = "session:group:\(UUID().uuidString.lowercased())"
         let enteredTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
-        let groupTitle = enteredTitle ?? contacts.map(\.preferredName).joined(separator: ", ")
+        // A group may start with only its creator; it then needs a name of its own.
+        let peopleTitle = contacts.map(\.preferredName).joined(separator: ", ")
+        let groupTitle = enteredTitle ?? (peopleTitle.isEmpty ? "New group" : peopleTitle)
         let participants = [
             CloudGroupParticipant(
                 accountId: account.accountId,
@@ -4695,7 +4898,7 @@ final class AppModel: ObservableObject {
         let provisional = ConversationSummary(
             id: "group:\(sessionID)",
             kind: .group,
-            peerAccountId: contacts[0].accountId,
+            peerAccountId: contacts.first?.accountId ?? account.accountId,
             agentId: nil,
             ownerDisplayName: groupTitle,
             displayName: groupTitle,
@@ -4706,6 +4909,7 @@ final class AppModel: ObservableObject {
             agentActivity: nil,
             sessionId: sessionID,
             groupSpaceId: sessionID,
+            groupCreatorAccountId: account.accountId,
             groupParticipants: participants,
             messageCount: 0
         )
@@ -4886,6 +5090,169 @@ final class AppModel: ObservableObject {
         return true
     }
 
+    /// Drops a contact's row at once while its removal is sent; returns the
+    /// row and its position so a failed removal can put it back.
+    func removeContactLocally(accountId: String) -> (index: Int, contact: CloudContact)? {
+        guard let index = contacts.firstIndex(where: { $0.accountId == accountId }) else { return nil }
+        return (index, contacts.remove(at: index))
+    }
+
+    func restoreContactLocally(_ removed: (index: Int, contact: CloudContact)) {
+        guard !contacts.contains(where: { $0.accountId == removed.contact.accountId }) else { return }
+        contacts.insert(removed.contact, at: min(removed.index, contacts.count))
+    }
+
+    /// Closes the whole group for everyone: members and history stay, and no
+    /// one can send. The closer keeps it like everyone else. Admins only.
+    func dissolveGroupSpace(_ space: GroupSpaceSummary) async -> Bool {
+        guard let account, space.canManage(accountId: account.accountId) else {
+            errorMessage = "Only a group admin can close this group."
+            return false
+        }
+        if !previewMode {
+            guard let token else { return false }
+            do {
+                try await api.dissolveGroupSpace(token: token, groupSpaceId: space.preferenceId)
+            } catch {
+                errorMessage = userFacing(error, fallback: "Could not close the group.")
+                return false
+            }
+        }
+        markSessionsClosed((space.membershipSessions + space.sessions).map(\.sessionId))
+        return true
+    }
+
+    /// Leaves every channel of the group. Returns nil when it worked, else
+    /// the message to show, such as the server's "Make someone else an admin
+    /// before leaving."
+    func leaveGroupSpace(_ space: GroupSpaceSummary) async -> String? {
+        if !previewMode {
+            guard let token else { return "Sign in to leave this group." }
+            do {
+                try await api.leaveGroupSpace(token: token, groupSpaceId: space.preferenceId)
+            } catch let error as CloudAPIError {
+                return error.message.nonEmpty ?? "Could not leave the group."
+            } catch {
+                return userFacing(error, fallback: "Could not leave the group.")
+            }
+        }
+        beginSessionVisibilityMutation()
+        defer { endSessionVisibilityMutation() }
+        pinnedGroupSpaceIds.remove(space.preferenceId)
+        for conversation in space.membershipSessions + space.sessions {
+            removeConversationLocally(conversation)
+        }
+        cacheCurrentConversations()
+        return nil
+    }
+
+    /// Whether this account may close `conversation`: a group admin, and
+    /// never the group's first channel, which is the group itself.
+    func canDissolveChannel(_ conversation: ConversationSummary, in space: GroupSpaceSummary) -> Bool {
+        guard conversation.kind == .group, space.sessions.count > 1,
+              conversation.canManageGroup(accountId: account?.accountId),
+              space.sessions.contains(where: { normalizedGroupSpaceId($0.sessionId) == space.preferenceId })
+        else { return false }
+        return normalizedGroupSpaceId(conversation.sessionId) != space.preferenceId
+    }
+
+    func dissolveGroupChannel(_ conversation: ConversationSummary, in space: GroupSpaceSummary) async -> Bool {
+        guard canDissolveChannel(conversation, in: space) else {
+            errorMessage = "Only a group admin can close this channel."
+            return false
+        }
+        if !previewMode {
+            guard let token else { return false }
+            do {
+                try await api.dissolveGroupChannel(token: token, groupSpaceId: space.preferenceId, sessionId: conversation.sessionId)
+            } catch {
+                errorMessage = userFacing(error, fallback: "Could not close the channel.")
+                return false
+            }
+        }
+        markSessionsClosed([conversation.sessionId])
+        return true
+    }
+
+    func isConversationClosed(_ conversation: ConversationSummary) -> Bool {
+        closedSessionIds.contains(conversation.sessionId)
+    }
+
+    func isGroupSpaceClosed(_ space: GroupSpaceSummary) -> Bool {
+        space.isClosed(closedSessionIds: closedSessionIds)
+    }
+
+    /// What Delete chat removes for a closed chat: its whole group when the
+    /// group is closed or this is its first channel, else just this channel.
+    func closedChatDeleteTarget(for conversation: ConversationSummary) -> ClosedChatDeleteTarget {
+        let space = GroupSpaceCatalog.build(
+            conversations: conversations + archivedConversations,
+            ownAccountId: account?.accountId ?? ""
+        ).first { $0.membershipSessions.contains { $0.sessionId == conversation.sessionId } }
+        guard let space, isGroupSpaceClosed(space) || space.authoritySession?.sessionId == conversation.sessionId
+        else { return .channel(conversation) }
+        return .group(space)
+    }
+
+    /// A closed group is left, which is how it leaves this account's list; a
+    /// closed channel of an open group is deleted like any other chat.
+    func deleteClosedChat(_ target: ClosedChatDeleteTarget) async -> Bool {
+        switch target {
+        case .channel(let conversation):
+            return await deleteConversation(conversation)
+        case .group(let space):
+            guard let failure = await leaveGroupSpace(space) else { return true }
+            errorMessage = failure
+            return false
+        }
+    }
+
+    private func markSessionsClosed<Ids: Sequence<String>>(_ sessionIds: Ids, persists: Bool = true) {
+        let added = Set(sessionIds.compactMap(\.nonEmpty)).subtracting(closedSessionIds)
+        guard !added.isEmpty else { return }
+        closedSessionIds.formUnion(added)
+        if persists, let accountId = account?.accountId, !previewMode {
+            Task { await persistCloudSnapshot(accountId: accountId) }
+        }
+    }
+
+    /// The group's live invitation link, or nil when it has none yet.
+    func activeGroupInviteLink(_ space: GroupSpaceSummary) async -> GroupInviteLinkInfo? {
+        if previewMode { return nil }
+        guard let token, space.canManage(accountId: account?.accountId) else { return nil }
+        return try? await api.activeGroupInviteLink(token: token, groupSpaceId: space.preferenceId)
+    }
+
+    /// Returns the group's live link, making one if needed. `reset` revokes
+    /// the current link first.
+    func groupInviteLink(_ space: GroupSpaceSummary, reset: Bool) async -> GroupInviteLinkInfo? {
+        guard space.canManage(accountId: account?.accountId) else {
+            errorMessage = "Only group admins can share a link."
+            return nil
+        }
+        if previewMode {
+            try? await Task.sleep(for: .milliseconds(250))
+            let expiry = ISO8601DateFormatter().string(from: Date().addingTimeInterval(30 * 86_400))
+            return GroupInviteLinkInfo(
+                invitationId: "preview-invitation",
+                inviteUrl: "https://kordi.ai/g/\(reset ? "pZ3kTn8wDeF9" : "pQ7pXr2mAbC4")",
+                expiresAt: expiry
+            )
+        }
+        guard let token else { return nil }
+        do {
+            return try await api.groupInviteLink(
+                token: token,
+                groupSpaceId: space.preferenceId,
+                groupTitle: space.displayName,
+                reset: reset
+            )
+        } catch {
+            errorMessage = userFacing(error, fallback: "Could not create a group link.")
+            return nil
+        }
+    }
+
     func archiveGroupSpace(_ space: GroupSpaceSummary) async -> Bool {
         let sessionIds = Set(space.sessions.map(\.sessionId).filter { !$0.isEmpty })
         guard !sessionIds.isEmpty else { return false }
@@ -4957,7 +5324,7 @@ final class AppModel: ObservableObject {
     func archiveConversation(_ conversation: ConversationSummary) async -> Bool {
         let sessionIds = Set([conversation.sessionId])
         let wasPinned = pinnedSessionIds.contains(conversation.sessionId)
-        if !previewMode, token == nil { return false }
+        if conversation.personalAgentId != nil || (!previewMode && token == nil) { return false }
         beginSessionVisibilityMutation()
         defer { endSessionVisibilityMutation() }
         hiddenCloudSessionIds.insert(conversation.sessionId)
@@ -5070,6 +5437,7 @@ final class AppModel: ObservableObject {
             conversations.append(contentsOf: moved)
             conversations.sort { $0.lastActivityAt > $1.lastActivityAt }
         }
+        cacheCurrentConversations()
     }
 
     private func beginSessionVisibilityMutation() {
@@ -5084,7 +5452,7 @@ final class AppModel: ObservableObject {
     }
 
     func deleteConversation(_ conversation: ConversationSummary) async -> Bool {
-        if !previewMode, token == nil { return false }
+        if conversation.personalAgentId != nil || (!previewMode && token == nil) { return false }
         let visibleRows = conversations.filter { $0.sessionId == conversation.sessionId }
         let archivedRows = archivedConversations.filter { $0.sessionId == conversation.sessionId }
         let wasHidden = hiddenCloudSessionIds.contains(conversation.sessionId)
@@ -5268,6 +5636,7 @@ final class AppModel: ObservableObject {
 
         var routing = runtimeRouting(for: conversation)
         let previousRouting = routing
+        let routingAccountID = account?.accountId
         let selectedProvider = provider?.nonEmpty
             ?? model.firstIndex(of: "/").map { String(model[..<$0]) }
             ?? routing.defaultAuthProvider?.nonEmpty
@@ -5276,9 +5645,7 @@ final class AppModel: ObservableObject {
         if let selectedProvider {
             routing.defaultAuthProvider = selectedProvider
             if let authChoice {
-                guard authenticationSnapshots(for: selectedProvider).contains(where: {
-                    $0.authChoice == authChoice
-                }) else { return false }
+                guard routeAccountCanBeSaved(authChoice, provider: selectedProvider) else { return false }
                 routing.defaultAuthChoice = authChoice
             } else if let auth = authenticationSnapshot(for: selectedProvider) {
                 routing.defaultAuthChoice = auth.authChoice
@@ -5302,6 +5669,9 @@ final class AppModel: ObservableObject {
                  conversation: conversation,
                  routing: routing
                ) == false {
+                // A late failure must not roll back another account or a newer pick.
+                guard account?.accountId == routingAccountID,
+                      runtimeRoutesMatch(runtimeRouting(for: conversation), routing) else { return false }
                 saveSessionRuntimeRoute(
                     previousRouting,
                     sessionId: conversation.sessionId
@@ -5326,7 +5696,7 @@ final class AppModel: ObservableObject {
         defer { isRefreshingFactory = false }
         do {
             let refreshed = try await api.listAgents(token: token)
-            guard self.token == token else { return }
+            guard sessionIdentity.contains(token) else { return }
             ownedCloudAgents = refreshed
             await rebuildConversationCatalog()
             cloudConnectionState = .connected
@@ -5397,7 +5767,9 @@ final class AppModel: ObservableObject {
         do {
             _ = try await api.archiveAgent(token: token, agentId: id)
             ownedCloudAgents.removeAll { $0.agentId == id }
+            personalAgents?.removeAll { $0.agentId == id }
             await rebuildConversationCatalog()
+            if let accountId = account?.accountId { await persistCloudSnapshot(accountId: accountId) }
             errorMessage = nil
             return true
         } catch {
@@ -5561,7 +5933,7 @@ final class AppModel: ObservableObject {
             authorName: ownedAgent(for: conversation)?.name ?? "Kordi",
             text: noticeText,
             createdAt: revisionDate == .distantPast ? Date() : revisionDate,
-            deliveryState: .delivered,
+            deliveryState: .sent,
             errorMessage: nil,
             requestMessageId: nil,
             messageKind: ChatMessage.agentModelChangeMessageKind
@@ -5614,7 +5986,7 @@ final class AppModel: ObservableObject {
                 conversationKind: conversation.cloudChatKind,
                 memberAccountIds: conversation.remotePeerAccountIds
             )
-            guard self.token == token,
+            guard sessionIdentity.contains(token),
                   self.account?.accountId == account.accountId else {
                 return false
             }
@@ -5646,7 +6018,7 @@ final class AppModel: ObservableObject {
         if conversation.subsessionId != nil { return conversation.agentActivity?.label ?? "Ready" }
         let activity = conversations.first(where: { $0.id == conversation.id })?.agentActivity ?? .ready
         guard activity == .replying, let location = agentExecutionLocation[conversation.id] else {
-            return activity.label
+            return PersonalAgentPresentation.headerStatus(for: conversation, activity: activity, fallback: activity.label)
         }
         return location.activeLabel
     }
@@ -5829,6 +6201,16 @@ final class AppModel: ObservableObject {
         if MessageImageInteraction.isAnimatedGIF(attachment) { return "GIF" }
         if attachment.isMP4Video { return "Video" }
         return attachment.kind == .image ? "Photo" : attachment.name
+    }
+
+    func restoreCachedConversationCatalog(accountId: String, visibility: CloudSessionVisibility) {
+        guard account?.accountId == accountId else { return }
+        applyCloudSessionVisibility(visibility)
+        let restored = restoredConversations(accountId: accountId).filter {
+            !deletedCloudSessionIds.contains($0.sessionId)
+        }
+        conversations = restored.filter { !hiddenCloudSessionIds.contains($0.sessionId) }
+        archivedConversations = restored.filter { hiddenCloudSessionIds.contains($0.sessionId) }
     }
 
     private func restoredConversations(accountId: String) -> [ConversationSummary] {
@@ -6145,6 +6527,22 @@ final class AppModel: ObservableObject {
                 .subtracting(fullyHydratedCanonicalGroupSessionIds)
         ).sorted()
         guard !uniqueSessionIds.isEmpty else { return true }
+        let expectedAccountID = account?.accountId
+        let wireSnapshot = cloudMessagesByPeer
+        // Envelope decoding is CPU work. Keep it off the main actor and reuse
+        // one snapshot across all pages instead of scanning the cache per group.
+        let indexing = Task.detached(priority: .utility) {
+            CloudMessageStateProjector.historyMessagesBySession(
+                wireSnapshot, sessionIDs: Set(uniqueSessionIds)
+            )
+        }
+        let historyIndex = await withTaskCancellationHandler {
+            await indexing.value
+        } onCancel: {
+            indexing.cancel()
+        }
+        guard !Task.isCancelled, sessionIdentity.contains(token),
+              account?.accountId == expectedAccountID else { return false }
         var complete = true
         let batchSize = 4
         for start in stride(from: 0, to: uniqueSessionIds.count, by: batchSize) {
@@ -6174,20 +6572,19 @@ final class AppModel: ObservableObject {
                 for await page in group { result.append(page) }
                 return result
             }
+            guard !Task.isCancelled, sessionIdentity.contains(token),
+                  account?.accountId == expectedAccountID else { return false }
             for page in pages {
                 guard let messages = page.messages else {
                     complete = false
                     continue
                 }
-                removeCloudMessages(Self.cloudMessageIDsMissingFromHistoryPage(
-                    cloudMessagesByPeer.values.flatMap { $0 },
-                    page: CloudConversationMessagePage(
-                        messages: messages,
-                        nextBeforeSequence: nil,
-                        hasMore: false
-                    ),
-                    sessionId: page.sessionId,
-                    beforeSequence: nil
+                let pageIDs = Set(messages.map(\.messageId))
+                let missing = historyIndex[page.sessionId, default: []].filter {
+                    !pageIDs.contains($0.messageId)
+                }
+                removeCloudMessages(CloudMessageStateProjector.unchangedHistoryMessageIDs(
+                    missing, in: cloudMessagesByPeer
                 ))
                 for message in messages { mergeCloudMessage(message, peerHint: nil) }
                 fullyHydratedCanonicalGroupSessionIds.insert(page.sessionId)
@@ -6199,6 +6596,7 @@ final class AppModel: ObservableObject {
     private func sendGroupMessage(
         text: String,
         localMessageId: String,
+        createdAt: Date,
         conversation: ConversationSummary,
         token: String,
         account: CloudAccount,
@@ -6215,6 +6613,8 @@ final class AppModel: ObservableObject {
             throw CloudAPIError(code: "group_has_no_recipients", message: "This group has no other participants.", statusCode: 0)
         }
         let actor = participants.first(where: { $0.accountId == account.accountId })!
+        // The Facilitator answers its own mention; it is never a routed agent.
+        let routedAgent = mentionTarget?.kind == .agent && mentionTarget?.isFacilitator != true ? mentionTarget : nil
         let envelope = CloudGroupControlEnvelope(
             kind: "group-message",
             groupId: conversation.sessionId,
@@ -6227,7 +6627,8 @@ final class AppModel: ObservableObject {
                 id: localMessageId,
                 senderAccountId: account.accountId,
                 text: text,
-                createdAtMs: Date().timeIntervalSince1970 * 1_000,
+                // The send time, so a repeat with the same client message id has the same content.
+                createdAtMs: createdAt.timeIntervalSince1970 * 1_000,
                 senderKind: "human",
                 senderDisplayName: account.preferredName,
                 deliveryState: "complete",
@@ -6236,10 +6637,10 @@ final class AppModel: ObservableObject {
                 attachments: attachments,
                 mentions: mentions.isEmpty ? nil : mentions,
                 messageAction: messageAction,
-                targetCloudAgentId: mentionTarget?.kind == .agent ? mentionTarget?.agentId : nil,
-                targetCloudAgentName: mentionTarget?.kind == .agent ? mentionTarget?.displayName : nil,
-                targetCloudAgentOwnerAccountId: mentionTarget?.kind == .agent ? mentionTarget?.accountId : nil,
-                targetCloudAgentOwnerName: mentionTarget?.kind == .agent ? mentionTarget?.ownerName : nil,
+                targetCloudAgentId: routedAgent?.agentId,
+                targetCloudAgentName: routedAgent?.displayName,
+                targetCloudAgentOwnerAccountId: routedAgent?.accountId,
+                targetCloudAgentOwnerName: routedAgent?.ownerName,
                 agentRuntimeRoute: requestedRuntimeRoute(for: conversation),
                 messageKind: messageKind,
                 voiceMessage: voiceMessage
@@ -6307,7 +6708,7 @@ final class AppModel: ObservableObject {
         guard let recipient = targetAccountIds
             .filter({ !$0.isEmpty && $0 != account.accountId })
             .sorted()
-            .first ?? (kind == "group-avatar-update" ? account.accountId : nil) else { return }
+            .first ?? (kind == "group-avatar-update" || kind == "group-invite" ? account.accountId : nil) else { return }
         let sent = try await api.sendMessage(
             token: token,
             peerAccountId: recipient,
@@ -6324,8 +6725,9 @@ final class AppModel: ObservableObject {
     private func mapMessage(_ message: CloudMessageDTO, conversation: ConversationSummary, ownAccountId: String) -> ChatMessage {
         let isAgentResponse = CloudMessageCodec.isAgentResponse(message.body)
         let responseRequestId = isAgentResponse ? CloudMessageCodec.agentResponseRequestId(message.body) : nil
-        let messageKind = CloudMessageCodec.canonicalMessageKind(message)
-        let author: MessageAuthor = isAgentResponse ? .agent : KordiSystemIdentity.author(
+        let cardAgent = KordiSystemIdentity.planCardAgent(message, ownAccountId: ownAccountId)
+        let messageKind = cardAgent == nil ? CloudMessageCodec.canonicalMessageKind(message) : PlanCardAgentSender.messageKind
+        let author: MessageAuthor = isAgentResponse || cardAgent != nil ? .agent : KordiSystemIdentity.author(
             messageKind: messageKind, fromAccountId: message.fromAccountId, ownAccountId: ownAccountId)
         let state = CloudMessageStateProjector.deliveryState(for: message, ownAccountId: ownAccountId)
         let isOwnerRun = isAgentResponse && message.fromAccountId == ownAccountId && message.toAccountId == ownAccountId
@@ -6336,9 +6738,10 @@ final class AppModel: ObservableObject {
             conversationId: conversation.id,
             conversationSequence: message.conversationSequence,
             author: author,
-            authorName: author == .me ? "You" : KordiSystemIdentity.directAuthorName(
-                messageKind: messageKind, fromAccountId: message.fromAccountId, fallback: conversation.displayName),
-            text: CloudMessageCodec.displayText(message.body),
+            authorName: cardAgent?.authorName ?? (author == .me ? "You" : KordiSystemIdentity.directAuthorName(
+                messageKind: messageKind, fromAccountId: message.fromAccountId, fallback: conversation.displayName)),
+            senderOwnerName: cardAgent?.ownerName,
+            text: CloudMessageCodec.viewerText(message.body, viewerOwnsAgent: message.fromAccountId == ownAccountId, agentName: nil, ownerName: cardAgent?.ownerName),
             createdAt: parseCloudDate(message.createdAt),
             editedAt: message.editedAt.map(parseCloudDate),
             cloudMessageVersion: message.version,
@@ -6346,14 +6749,11 @@ final class AppModel: ObservableObject {
             errorMessage: nil,
             requestMessageId: responseRequestId,
             attachments: message.attachments.map { $0.chatAttachment(messageKind: messageKind) },
-            replyToMessageId: CloudMessageCodec.directEnvelope(message.body)?.messageAction?.replyToMessageId
-                ?? responseRequestId,
+            replyToMessageId: CloudMessageCodec.directEnvelope(message.body)?.messageAction?.replyToMessageId ?? responseRequestId,
             reactionTargetMessageId: message.messageId,
             messageAction: CloudMessageCodec.directEnvelope(message.body)?.messageAction,
             mentions: MessageMention.rebased(
-                CloudMessageCodec.directEnvelope(message.body)?.mentions ?? [],
-                in: CloudMessageCodec.displayText(message.body)
-            ),
+                CloudMessageCodec.directEnvelope(message.body)?.mentions ?? [], in: CloudMessageCodec.displayText(message.body)),
             messageKind: messageKind,
             voiceMessage: message.voiceMessage,
             planCard: message.planCard,
@@ -6364,6 +6764,7 @@ final class AppModel: ObservableObject {
             ),
             agentReplyEnding: CloudMessageCodec.agentReplyEnding(message.body),
             backgroundAgentSessions: CloudMessageCodec.backgroundAgentSessions(message.body),
+            sources: CloudMessageCodec.agentResponseSources(message.body),
             reactions: message.reactions,
             attachmentReactions: message.attachmentReactions
         )
@@ -6382,7 +6783,19 @@ final class AppModel: ObservableObject {
         for wire in messages {
             guard let envelope = CloudGroupMessageCodec.parse(wire.body) else {
                 guard ChatCallActivity(messageKind: wire.messageKind) == nil else { continue }
-                let author = KordiSystemIdentity.author(
+                // A Facilitator reply row the server removed (its card answered,
+                // or its run failed) has no body left; it never shows as a bubble.
+                if KordiSystemIdentity.isServiceAccount(wire.fromAccountId), wire.body.isEmpty,
+                   wire.attachments.isEmpty, wire.planCard == nil, wire.facilitatorCard == nil { continue }
+                if let current = canonicalMessagesByID[wire.messageId]?.cloudMessageVersion,
+                   let incoming = wire.version, current > incoming { continue }
+                let cardAgent = KordiSystemIdentity.planCardAgent(wire, ownAccountId: ownAccountId)
+                let fromFacilitator = KordiSystemAgentIdentity.isSystemAgent(accountId: wire.fromAccountId)
+                    && (!KordiSystemIdentity.isSystemNotice(kind: wire.messageKind)
+                        || wire.planCard != nil || wire.facilitatorCard != nil)
+                let facilitatorCard = fromFacilitator ? wire.facilitatorCard : nil
+                let facilitatorName = fromFacilitator ? KordiSystemAgentIdentity.displayName : nil
+                let author: MessageAuthor = cardAgent != nil ? .agent : KordiSystemIdentity.author(
                     messageKind: wire.messageKind, fromAccountId: wire.fromAccountId, ownAccountId: ownAccountId)
                 canonicalMessagesByID[wire.messageId] = ChatMessage(
                     id: wire.messageId,
@@ -6390,11 +6803,10 @@ final class AppModel: ObservableObject {
                     conversationId: conversation.id,
                     conversationSequence: wire.conversationSequence,
                     author: author,
-                    authorName: author == .me
-                        ? "You"
-                        : KordiSystemIdentity.groupAuthorName(
-                            messageKind: wire.messageKind, fromAccountId: wire.fromAccountId,
-                            participantNames: participantNames, fallback: conversation.displayName),
+                    authorName: cardAgent?.authorName ?? facilitatorName ?? (author == .me ? "You" : KordiSystemIdentity.groupAuthorName(
+                        messageKind: wire.messageKind, fromAccountId: wire.fromAccountId,
+                        participantNames: participantNames, fallback: conversation.displayName)),
+                    senderOwnerName: cardAgent?.ownerName,
                     text: CloudMessageCodec.displayText(wire.body),
                     createdAt: parseCloudDate(wire.createdAt),
                     editedAt: wire.editedAt.map(parseCloudDate),
@@ -6411,9 +6823,12 @@ final class AppModel: ObservableObject {
                         $0.chatAttachment(messageKind: wire.messageKind)
                     },
                     reactionTargetMessageId: wire.messageId,
-                    messageKind: wire.messageKind,
+                    messageKind: fromFacilitator ? KordiSystemAgentIdentity.messageKind
+                        : (cardAgent == nil ? wire.messageKind : PlanCardAgentSender.messageKind),
                     voiceMessage: wire.voiceMessage,
                     planCard: wire.planCard,
+                    facilitatorCard: facilitatorCard,
+                    groupJoinRequest: KordiSystemIdentity.isSystem(accountId: wire.fromAccountId) ? wire.groupJoinRequest : nil,
                     reactions: wire.reactions,
                     attachmentReactions: wire.attachmentReactions
                 )
@@ -6436,7 +6851,7 @@ final class AppModel: ObservableObject {
                     text: titleUpdate.text,
                     createdAt: parseCloudDate(wire.createdAt),
                     cloudMessageVersion: wire.version,
-                    deliveryState: .delivered,
+                    deliveryState: .sent,
                     errorMessage: nil,
                     requestMessageId: nil,
                     messageKind: titleUpdate.messageKind
@@ -6467,7 +6882,7 @@ final class AppModel: ObservableObject {
                         authorName: inviterName,
                         text: "\(memberName) joined the group, invited by \(inviterName).",
                         createdAt: Date(timeIntervalSince1970: join.createdAtMs / 1_000),
-                        deliveryState: .delivered,
+                        deliveryState: .sent,
                         errorMessage: nil,
                         requestMessageId: nil,
                         messageKind: ChatMessage.groupMemberJoinMessageKind
@@ -6477,18 +6892,30 @@ final class AppModel: ObservableObject {
             guard envelope.kind == "group-message", let payload = envelope.message else { continue }
             rowsByMessageId[payload.id, default: []].append((wire, payload))
         }
-        let representativePayloads = rowsByMessageId.values.compactMap { rows in
-            rows.max(by: { $0.1.createdAtMs < $1.1.createdAtMs })?.1
+        let representatives = rowsByMessageId.compactMapValues { rows in
+            rows.max {
+                let left = $0.0.version ?? 0
+                let right = $1.0.version ?? 0
+                return left == right ? $0.1.createdAtMs < $1.1.createdAtMs : left < right
+            }
         }
+        let representativePayloads = representatives.values.map { $0.1 }
         let visibleMessageIds = CloudGroupAgentLifecycleProjector.visibleMessageIds(
             in: representativePayloads
         )
         let createdAtByMessageId = Dictionary(
             uniqueKeysWithValues: representativePayloads.map { ($0.id, $0.createdAtMs) }
         )
-        var chatMessages = rowsByMessageId.compactMap { messageId, rows -> ChatMessage? in
+        let replySlotByMessageId = CloudGroupAgentLifecycleProjector.replySlotSequences(
+            in: rowsByMessageId.values.flatMap { rows in
+                rows.map { (sequence: $0.0.conversationSequence, payload: $0.1) }
+            }
+        )
+        var chatMessages = representatives.compactMap { messageId, representative -> ChatMessage? in
             guard visibleMessageIds.contains(messageId) else { return nil }
-            guard let (wire, payload) = rows.max(by: { $0.1.createdAtMs < $1.1.createdAtMs }) else { return nil }
+            let (wire, payload) = representative
+            let fromFacilitator = KordiSystemAgentIdentity.isSystemAgent(accountId: wire.fromAccountId)
+                && payload.senderAccountId == wire.fromAccountId
             let author: MessageAuthor = payload.senderKind == "agent"
                 ? .agent
                 : payload.senderAccountId == ownAccountId ? .me : .person
@@ -6509,12 +6936,24 @@ final class AppModel: ObservableObject {
                 clientMessageId: wire.clientMessageId,
                 conversationId: conversation.id,
                 conversationSequence: wire.conversationSequence,
+                timelineSequence: replySlotByMessageId[messageId].flatMap { slot in
+                    slot < (wire.conversationSequence ?? .max) ? slot : nil
+                },
                 author: author,
                 authorName: author == .me
                     ? "You"
+                    : fromFacilitator ? KordiSystemAgentIdentity.displayName
                     : author == .agent ? agentName : payload.senderDisplayName?.nonEmpty ?? participantNames[payload.senderAccountId] ?? "Participant",
-                senderOwnerName: author == .agent ? (payload.senderAccountId == ownAccountId ? "You" : ownerName) : nil,
-                text: payload.text,
+                senderOwnerName: author == .agent && !fromFacilitator ? (payload.senderAccountId == ownAccountId ? "You" : ownerName) : nil,
+                // The owner reads why a reply failed; other members read a short reason from its code.
+                text: author == .agent && payload.deliveryState == "failed"
+                    ? AgentFailurePresentation.text(
+                        stored: payload.text,
+                        failureCode: payload.failureCode,
+                        viewerOwnsAgent: payload.senderAccountId == ownAccountId,
+                        agentName: agentName, ownerName: ownerName
+                    )
+                    : payload.text,
                 createdAt: Date(
                     timeIntervalSince1970: (
                         payload.requestId.flatMap { createdAtByMessageId[$0] }
@@ -6542,17 +6981,19 @@ final class AppModel: ObservableObject {
                 reactionTargetMessageId: wire.messageId,
                 messageAction: payload.messageAction,
                 mentions: MessageMention.rebased(payload.mentions ?? [], in: payload.text),
-                messageKind: payload.messageKind,
+                messageKind: fromFacilitator ? KordiSystemAgentIdentity.messageKind : payload.messageKind,
                 voiceMessage: payload.voiceMessage ?? wire.voiceMessage,
                 planCard: wire.planCard,
+                facilitatorCard: fromFacilitator ? wire.facilitatorCard : nil,
                 agentExecution: author == .agent ? CloudMessageCodec.agentWaitingExecution(
                     deliveryState: payload.deliveryState == "processing" ? .processing : nil,
-                    updatedAtMs: payload.createdAtMs
+                    updatedAtMs: payload.createdAtMs,
+                    queued: payload.deliveryState == "queued" && payload.requestId?.hasPrefix("facilitator-handoff:") == true
                 ) : nil,
                 backgroundAgentSessions: BackgroundAgentSession.fromTaskOperatorTools(
                     payload.structuredContent?.tools ?? []
                 ),
-                reactions: Self.mergedReactions(rows.map { $0.0.reactions }),
+                reactions: Self.mergedReactions((rowsByMessageId[messageId] ?? []).map { $0.0.reactions }),
                 attachmentReactions: wire.attachmentReactions
             )
         }
@@ -6617,13 +7058,18 @@ final class AppModel: ObservableObject {
             .sorted { $0.value < $1.value }
     }
 
-    /// Realtime frames wake the durable HTTP cursor reader immediately. This
-    /// two-second poll is the bounded repair path when realtime is unavailable.
+    /// Realtime frames, pushes and the foreground wake the durable HTTP cursor
+    /// reader. A wake never cancels a running pass; it makes one more pass run
+    /// after it. The two-second poll is the repair path when realtime is
+    /// unavailable, and it also refreshes thread attention, contact requests
+    /// and presence.
     private func startCloudSync(resetCursor: Bool) {
         guard let token else { return }
         startCloudRealtime(token: token)
+        if !resetCursor, cloudSyncTask != nil, cloudSyncLoopToken == token { return cloudSyncPasses.wake() }
         let isForkLineageReplay = resetCursor
         cloudSyncTask?.cancel()
+        cloudSyncLoopToken = token
         if resetCursor {
             cloudSyncCursor = "0"
             cloudSyncHasCurrentSequence = false
@@ -6631,181 +7077,182 @@ final class AppModel: ObservableObject {
         }
         cloudSyncTask = Task { [weak self] in
             guard let self else { return }
-            var hasUnpersistedChanges = resetCursor
-            var nextCursor = cloudSyncCursor
-            var pendingEvents: [CloudSyncEvent] = []
-            var chatPollsUntilContactRefresh = 0
-            var chatPollsUntilPresenceRefresh = 0
-            while !Task.isCancelled {
-                do {
-                    let response = try await api.sync(token: token, cursor: nextCursor)
-                    guard self.token == token, !Task.isCancelled else { return }
-                    if cloudConnectionState != .connected {
-                        cloudConnectionState = .connected
-                        if errorMessage == Self.cloudUnavailableMessage {
-                            errorMessage = nil
-                        }
-                    }
-                    if !response.events.isEmpty {
-                        hasUnpersistedChanges = true
-                        pendingEvents.append(contentsOf: response.events)
-                    }
-                    nextCursor = response.cursor
-                    cloudSyncLastStreamSequence = response.lastStreamSequence
-                    if response.hasMore { continue }
-
-                    if !pendingEvents.isEmpty {
-                        let hasProviderAuthenticationChanges = pendingEvents.contains {
-                            $0.eventType == "provider-auth.updated"
-                        }
-                        if hasProviderAuthenticationChanges {
-                            await refreshProviderAuthentication()
-                        }
-                        guard self.token == token, !Task.isCancelled else { return }
-                        applyCloudSyncEvents(pendingEvents)
-                        let hasDirectoryChanges = pendingEvents.contains {
-                            $0.eventType != "message.upsert"
-                                && $0.eventType != "session.pin.updated"
-                                && $0.eventType != "message.read"
-                                && $0.eventType != "provider-auth.updated"
-                        }
-                        if hasDirectoryChanges { await refreshWorkspace(showSyncActivity: false) }
-                        // Conversation snapshots are independently canonical.
-                        // Always project them even when a best-effort directory
-                        // refresh failed or was already in progress.
-                        await rebuildConversationCatalog()
-                        await refreshLoadedConversationProjections()
-                        pendingEvents.removeAll(keepingCapacity: true)
-                    }
-                    cloudSyncCursor = nextCursor
-                    cloudSyncHasCurrentSequence = true
-                    hasHydratedWireSnapshot = true
-                    if isForkLineageReplay { hasHydratedForkLineage = true }
-                    if messageSyncState != .upToDate { messageSyncState = .upToDate }
-                    if hasUnpersistedChanges, let accountId = account?.accountId {
-                        lastMessageSyncAt = Date()
-                        await persistCloudSnapshot(accountId: accountId)
-                        hasUnpersistedChanges = false
-                    }
-                } catch {
-                    if Task.isCancelled { return }
-                    // No page has been committed yet. Retry from the last
-                    // persisted cursor so a background transition cannot skip
-                    // a partially received batch.
-                    nextCursor = cloudSyncCursor
-                    pendingEvents.removeAll(keepingCapacity: true)
-                    recordCloudConnectionFailure(error)
-                    // The next foreground poll retries. User-triggered actions
-                    // still surface their own actionable network errors.
-                }
-
-                await refreshThreadAttention()
-                if chatPollsUntilContactRefresh == 0 {
-                    await refreshContactRequests()
-                    chatPollsUntilContactRefresh = 2
-                } else {
-                    chatPollsUntilContactRefresh -= 1
-                }
-                if chatPollsUntilPresenceRefresh == 0 {
-                    await refreshContactPresence()
-                    chatPollsUntilPresenceRefresh = 7
-                } else {
-                    chatPollsUntilPresenceRefresh -= 1
-                }
-                try? await Task.sleep(for: Self.cloudSyncRepairInterval)
+            var state = CloudSyncLoopState(nextCursor: cloudSyncCursor, hasUnpersistedChanges: resetCursor)
+            await cloudSyncPasses.runPasses(every: Self.cloudSyncRepairInterval) {
+                await self.cloudSyncPass(&state, token: token, replaysForkLineage: isForkLineageReplay)
             }
         }
     }
 
+    /// Reads the cursor until caught up, applies and persists the events, then
+    /// refreshes thread attention, contact requests and presence on their cadence.
+    private func cloudSyncPass(
+        _ state: inout CloudSyncLoopState,
+        token: String,
+        replaysForkLineage: Bool
+    ) async -> CloudSyncPassOutcome {
+        do {
+            let response = try await api.sync(token: token, cursor: state.nextCursor)
+            guard sessionIdentity.contains(token), !Task.isCancelled else { return .stop }
+            if cloudConnectionState != .connected {
+                cloudConnectionState = .connected
+                if errorMessage == Self.cloudUnavailableMessage {
+                    errorMessage = nil
+                }
+            }
+            if !response.events.isEmpty {
+                state.hasUnpersistedChanges = true
+                state.pendingEvents.append(contentsOf: response.events)
+            }
+            if response.isFullReload {
+                // The server could not use the saved cursor. The bootstrap holds one
+                // message per conversation, so history is loaded again.
+                state.refillsOpenHistory = true
+                hasPendingDirectoryRefresh = true
+                fullyHydratedCanonicalGroupSessionIds = []
+            }
+            state.nextCursor = response.cursor
+            cloudSyncLastStreamSequence = response.lastStreamSequence
+            if response.hasMore { return .more }
+
+            var shouldRefreshProjections = !state.pendingEvents.isEmpty
+            if !state.pendingEvents.isEmpty {
+                let hasProviderAuthenticationChanges = state.pendingEvents.contains {
+                    $0.eventType == "provider-auth.updated"
+                }
+                if hasProviderAuthenticationChanges {
+                    await refreshProviderAuthentication()
+                }
+                guard sessionIdentity.contains(token), !Task.isCancelled else { return .stop }
+                applyCloudSyncEvents(state.pendingEvents)
+                await refreshPersonalAgentsIfNeeded(after: state.pendingEvents)
+                if state.pendingEvents.contains(where: { $0.eventType == "agent.directory.changed" }) {
+                    agentDirectoryRevision &+= 1
+                }
+                let hasDirectoryChanges = state.pendingEvents.contains {
+                    $0.eventType != "message.upsert"
+                        && $0.eventType != "session.pin.updated"
+                        && $0.eventType != "message.read"
+                        && $0.eventType != "provider-auth.updated"
+                }
+                if hasDirectoryChanges { hasPendingDirectoryRefresh = true }
+                state.pendingEvents.removeAll(keepingCapacity: true)
+            }
+            // A concurrent older refresh cannot satisfy a new directory event.
+            // Coalesce changes and retry on the next poll when busy or failed,
+            // without replaying message, call or device effects.
+            if hasPendingDirectoryRefresh {
+                let refreshed = await refreshWorkspace(showSyncActivity: false)
+                guard sessionIdentity.contains(token), !Task.isCancelled else { return .stop }
+                if refreshed {
+                    hasPendingDirectoryRefresh = false
+                    shouldRefreshProjections = true
+                }
+            }
+            if shouldRefreshProjections {
+                await rebuildConversationCatalog()
+                await refreshLoadedConversationProjections()
+            }
+            guard sessionIdentity.contains(token), !Task.isCancelled else { return .stop }
+            cloudSyncCursor = state.nextCursor
+            cloudSyncHasCurrentSequence = true
+            hasHydratedWireSnapshot = true
+            if replaysForkLineage { hasHydratedForkLineage = true }
+            if messageSyncState != .upToDate { messageSyncState = .upToDate }
+            if state.hasUnpersistedChanges, let accountId = account?.accountId {
+                lastMessageSyncAt = Date()
+                await persistCloudSnapshot(accountId: accountId)
+                state.hasUnpersistedChanges = false
+            }
+            if state.refillsOpenHistory {
+                state.refillsOpenHistory = false
+                await refillOpenConversationHistory()
+            }
+        } catch {
+            if Task.isCancelled { return .stop }
+            // No page has been committed yet. Retry from the last
+            // persisted cursor so a background transition cannot skip
+            // a partially received batch.
+            state.nextCursor = cloudSyncCursor
+            state.pendingEvents.removeAll(keepingCapacity: true)
+            if let end = ServerSessionEnd(error) {
+                endSession(end, token: token)
+                // A deleted account stops here. A signed-out session waits for
+                // the handler to sign out (which cancels this loop) or to adopt
+                // a refreshed token.
+                return end == .accountDeleted ? .stop : .idle
+            }
+            recordCloudConnectionFailure(error)
+            // The next foreground poll retries, after any Retry-After the server
+            // sent. User-triggered actions surface their own network errors.
+            if let delay = CloudRetryAfter.delay(for: error) {
+                do { try await Task.sleep(for: delay) } catch { return .stop }
+            }
+        }
+
+        await refreshThreadAttention()
+        if state.passesUntilContactRefresh == 0 {
+            await refreshContactRequests()
+            state.passesUntilContactRefresh = 2
+        } else {
+            state.passesUntilContactRefresh -= 1
+        }
+        if state.passesUntilPresenceRefresh == 0 {
+            await refreshContactPresence()
+            state.passesUntilPresenceRefresh = 7
+        } else {
+            state.passesUntilPresenceRefresh -= 1
+        }
+        return .idle
+    }
+
+    /// After a full reload the conversations on screen, groups included, load
+    /// their latest history page again.
+    private func refillOpenConversationHistory() async {
+        let openIDs = Set(conversationReadPresentations.values.map(\.conversationID))
+        for conversation in conversations + archivedConversations where openIDs.contains(conversation.id) {
+            await loadConversation(conversation, forceReload: true)
+        }
+    }
+
+    /// One socket at a time, reconnected with backoff and jitter. A reconnect or a
+    /// `resync_required` frame catches up from the saved cursor; only the sync
+    /// endpoint's cursor-expired answer reloads.
     private func startCloudRealtime(token: String) {
         guard cloudRealtimeTask == nil else { return }
+        let link = CloudRealtimeLink()
         cloudRealtimeTask = Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                if cloudSyncCursor == "0" || !cloudSyncHasCurrentSequence {
-                    try? await Task.sleep(for: .milliseconds(100))
-                    continue
-                }
-                do {
-                    let connection = try await api.chatRealtimeConnection(token: token)
-                    let socket = URLSession.shared.webSocketTask(with: connection.url)
-                    cloudRealtimeLastReceivedSequence = cloudSyncLastStreamSequence
-                    socket.resume()
-                    try await Self.sendRealtimeFrame(
-                        CloudRealtimeConnectFrame(
-                            deviceId: connection.deviceId,
-                            cursor: cloudSyncCursor
-                        ),
-                        over: socket
-                    )
-                    let heartbeat = Task { @MainActor [weak self] in
-                        while !Task.isCancelled {
-                            try? await Task.sleep(for: .seconds(25))
-                            guard let self, !Task.isCancelled else { return }
-                            try? await Self.sendRealtimeFrame(
-                                CloudRealtimeHeartbeatFrame(
-                                    lastAppliedSequence: min(
-                                        cloudSyncLastStreamSequence,
-                                        cloudRealtimeLastReceivedSequence
-                                    )
-                                ),
-                                over: socket
-                            )
-                        }
-                    }
-                    defer {
-                        heartbeat.cancel()
-                        socket.cancel(with: .goingAway, reason: nil)
-                    }
-                    while !Task.isCancelled {
-                        let message = try await socket.receive()
-                        let data: Data
-                        switch message {
-                        case .string(let value): data = Data(value.utf8)
-                        case .data(let value): data = value
-                        @unknown default: continue
-                        }
-                        let frame = try JSONDecoder().decode(CloudRealtimeServerFrame.self, from: data)
-                        if frame.type == "event" {
-                            if let streamSequence = frame.streamSequence {
-                                cloudRealtimeLastReceivedSequence = max(
-                                    cloudRealtimeLastReceivedSequence,
-                                    streamSequence
-                                )
-                            }
-                            if let call = frame.call {
-                                applyCallSnapshot(call)
-                            }
-                            scheduleRealtimeSyncWake()
-                        } else if frame.type == "resync_required" {
-                            startCloudSync(resetCursor: true)
-                            break
-                        }
-                    }
-                } catch {
-                    if Task.isCancelled { return }
-                    try? await Task.sleep(for: .seconds(1))
-                }
-            }
+            await link.run(CloudRealtimeLink.Session(
+                isReady: { [weak self] in
+                    guard let self else { return false }
+                    return self.cloudSyncCursor != "0" && self.cloudSyncHasCurrentSequence
+                },
+                cursor: { [weak self] in self?.cloudSyncCursor ?? "0" },
+                readSequence: { [weak self] in self?.cloudSyncLastStreamSequence ?? 0 },
+                ticket: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    return try await self.api.chatRealtimeConnection(token: token)
+                },
+                connected: { [weak self] in self?.scheduleRealtimeSyncWake() },
+                event: { [weak self] frame in
+                    if let call = frame.call { self?.applyCallSnapshot(call) }
+                    self?.scheduleRealtimeSyncWake()
+                },
+                resyncRequired: { [weak self] _ in self?.scheduleRealtimeSyncWake() },
+                sessionEnded: { [weak self] end in _ = self?.endSession(end, token: token) }
+            ))
         }
     }
 
+    /// Wakes the running sync loop, or starts one when none runs.
     private func scheduleRealtimeSyncWake() {
-        guard cloudRealtimeSyncWakeTask == nil else { return }
-        cloudRealtimeSyncWakeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(50))
-            guard let self, !Task.isCancelled else { return }
-            cloudRealtimeSyncWakeTask = nil
-            startCloudSync(resetCursor: false)
-        }
+        startCloudSync(resetCursor: false)
     }
 
-    private static func sendRealtimeFrame<Frame: Encodable>(
-        _ frame: Frame,
-        over socket: URLSessionWebSocketTask
-    ) async throws {
-        let data = try JSONEncoder().encode(frame)
-        try await socket.send(.string(String(decoding: data, as: UTF8.self)))
+    /// A message push that reached the app catches up from the saved cursor.
+    func catchUpAfterPush() {
+        guard phase == .signedIn, !previewMode, cloudSyncTask != nil else { return }
+        cloudSyncPasses.wake()
     }
 
     private func refreshLoadedConversationProjections() async {
@@ -6912,7 +7359,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func rebuildConversationCatalog() async {
+    func rebuildConversationCatalog() async {
         guard let account else { return }
         guard previewMode || hasHydratedSessionVisibility else { return }
         let expectedToken = token
@@ -6927,11 +7374,14 @@ final class AppModel: ObservableObject {
         let canonicalParticipantsBySessionId = await api.cachedChatParticipantsBySessionId()
         let canonicalForksBySessionId = await api.cachedChatSessionForksById()
         guard self.account?.accountId == account.accountId, token == expectedToken, visibilityRevision == sessionVisibilityMutationRevision else { return }
+        // The sync pass that brought these snapshots persists them.
+        markSessionsClosed(GroupClosedState.closedSessionIds(in: canonicalConversations), persists: false)
         for (sessionId, fork) in canonicalForksBySessionId {
             sessionForksById[sessionId] = fork
         }
         let contactSnapshot = contacts
         let ownedAgentSnapshot = ownedCloudAgents
+        let (personalAgentSnapshot, ownedAgentsLoaded) = (personalAgents, hasObservedOwnedAgentRouting)
         let sharedAgentSnapshot = sharedCloudAgents
         let wireSnapshot = cloudMessagesByPeer
         let forkSnapshot = sessionForksById
@@ -6947,10 +7397,16 @@ final class AppModel: ObservableObject {
                 messagesByPeer: wireSnapshot,
                 canonicalConversations: canonicalConversations,
                 canonicalParticipantsBySessionId: canonicalParticipantsBySessionId,
-                sessionForksById: forkSnapshot
+                sessionForksById: forkSnapshot,
+                personalAgents: personalAgentSnapshot,
+                ownedAgentsLoaded: ownedAgentsLoaded
             )
         }.value
         guard self.account?.accountId == account.accountId, token == expectedToken, visibilityRevision == sessionVisibilityMutationRevision else { return }
+        // Publishing once per session makes catalog size multiply the work of
+        // every AppModel observer, including the tab/navigation shell. Reconcile
+        // a local snapshot and publish only when its value actually changed.
+        var nextAgentRunState = agentRunState
         let projected = rebuilt.map { conversation in
             var copy = conversation
             if let attention = threadAttentionBySession[conversation.sessionId] {
@@ -6964,10 +7420,11 @@ final class AppModel: ObservableObject {
                 if pendingAgentRequestIds[conversation.id] != nil {
                     copy.agentActivity = agentRunState[conversation.id] ?? .replying
                 }
-                agentRunState[conversation.id] = copy.agentActivity ?? .ready
+                nextAgentRunState[conversation.id] = copy.agentActivity ?? .ready
             }
             return copy
         }
+        if nextAgentRunState != agentRunState { agentRunState = nextAgentRunState }
         let visible = projected.filter {
             !hiddenSnapshot.contains($0.sessionId)
                 && !deletedSnapshot.contains($0.sessionId)
@@ -6976,19 +7433,24 @@ final class AppModel: ObservableObject {
             hiddenSnapshot.contains($0.sessionId)
                 && !deletedSnapshot.contains($0.sessionId)
         }
+        // An inout access to @Published writes back even when the helper made
+        // no changes. Keep unchanged message histories out of the update path.
+        var rekeyedMessages = messagesByConversation
         let rekeyedConversationIDs = Self.rekeyMessages(
-            &messagesByConversation,
+            &rekeyedMessages,
             from: conversations + archivedConversations,
             to: projected
         )
+        if !rekeyedConversationIDs.isEmpty { messagesByConversation = rekeyedMessages }
         rekeyedConversationIDs.forEach(cacheCurrentMessages)
+        let catalogChanged = visible != conversations || archived != archivedConversations
         if visible != conversations {
             conversations = visible
-            cacheCurrentConversations()
         }
         if archived != archivedConversations {
             archivedConversations = archived
         }
+        if catalogChanged { cacheCurrentConversations() }
         await reconcileVisibleConversationReadState()
     }
 
@@ -7070,12 +7532,12 @@ final class AppModel: ObservableObject {
             throughSequence
         )
         conversations[index].lastReadSequence = lastReadSequence
-        let remaining = messagesByConversation[conversationID, default: []].filter { message in
+        let remaining = MessageThreadProjection(messages: messagesByConversation[conversationID, default: []]).mainMessages.filter { message in
             message.author != .me
                 && !message.isSystemNotice
                 && message.conversationSequence.map { $0 > lastReadSequence } == true
         }
-        conversations[index].unreadCount = remaining.count
+        conversations[index].unreadCount = remaining.count + (threadAttentionBySession[conversations[index].sessionId]?.threadUnreadCount ?? 0) // Discussion replies use thread cursors.
         conversations[index].unreadMentionCount = MentionAttention.pendingMessages(
             in: remaining,
             accountId: accountId,
@@ -7173,6 +7635,7 @@ final class AppModel: ObservableObject {
 
         for message in messages {
             if let index = indices[message.messageId] {
+                if let incoming = message.version, let current = existing[index].version, incoming < current { continue }
                 guard existing[index] != message else { continue }
                 existing[index] = message
                 changed = true
@@ -7497,6 +7960,8 @@ final class AppModel: ObservableObject {
                     messageKind: message.messageKind,
                     voiceMessage: message.voiceMessage,
                     planCard: message.planCard,
+                    facilitatorCard: message.facilitatorCard,
+                    groupJoinRequest: message.groupJoinRequest,
                     conversationId: message.conversationId,
                     conversationSequence: message.conversationSequence,
                     version: message.version,
@@ -7511,7 +7976,7 @@ final class AppModel: ObservableObject {
     }
 
 
-    private func persistCloudSnapshot(accountId: String) async {
+    func persistCloudSnapshot(accountId: String) async {
         guard account?.accountId == accountId else { return }
         await wireCache.save(
             accountId: accountId,
@@ -7519,7 +7984,9 @@ final class AppModel: ObservableObject {
             messagesByPeer: cloudMessagesByPeer,
             sessionForksById: hasHydratedForkLineage ? sessionForksById : nil,
             visibility: hasHydratedSessionVisibility ? currentCloudSessionVisibility : nil,
-            sessionPinsByID: sessionPinsByID
+            sessionPinsByID: sessionPinsByID,
+            personalAgents: personalAgents,
+            closedSessionIds: closedSessionIds.sorted()
         )
     }
 
@@ -7532,17 +7999,22 @@ final class AppModel: ObservableObject {
     private func applyCloudSessionVisibility(_ visibility: CloudSessionVisibility) {
         hiddenCloudSessionIds = Set(visibility.hiddenSessionIds.compactMap(\.nonEmpty))
         deletedCloudSessionIds = Set(visibility.deletedSessionIds.compactMap(\.nonEmpty))
-        pinnedSessionIds = Set((visibility.pinnedSessionIds ?? []).compactMap(\.nonEmpty))
-        mutedSessionIds = Set((visibility.mutedSessionIds ?? []).compactMap(\.nonEmpty))
-        markedUnreadSessionIds = Set((visibility.unreadSessionIds ?? []).compactMap(\.nonEmpty))
-        pinnedGroupSpaceIds = Set((visibility.pinnedGroupSpaceIds ?? []).compactMap(\.nonEmpty))
+        let nextPinnedSessionIds = Set((visibility.pinnedSessionIds ?? []).compactMap(\.nonEmpty))
+        if pinnedSessionIds != nextPinnedSessionIds { pinnedSessionIds = nextPinnedSessionIds }
+        let nextMutedSessionIds = Set((visibility.mutedSessionIds ?? []).compactMap(\.nonEmpty))
+        if mutedSessionIds != nextMutedSessionIds { mutedSessionIds = nextMutedSessionIds }
+        let nextUnreadSessionIds = Set((visibility.unreadSessionIds ?? []).compactMap(\.nonEmpty))
+        if markedUnreadSessionIds != nextUnreadSessionIds { markedUnreadSessionIds = nextUnreadSessionIds }
+        let nextPinnedGroupSpaceIds = Set((visibility.pinnedGroupSpaceIds ?? []).compactMap(\.nonEmpty))
+        if pinnedGroupSpaceIds != nextPinnedGroupSpaceIds { pinnedGroupSpaceIds = nextPinnedGroupSpaceIds }
         hasHydratedSessionVisibility = true
         sessionVisibilityMutationRevision &+= 1
     }
 
     private func setAgentActivity(_ activity: AgentActivity, conversationId: String) {
-        agentRunState[conversationId] = activity
-        if let index = conversations.firstIndex(where: { $0.id == conversationId }) {
+        if agentRunState[conversationId] != activity { agentRunState[conversationId] = activity }
+        if let index = conversations.firstIndex(where: { $0.id == conversationId }),
+           conversations[index].agentActivity != activity {
             conversations[index].agentActivity = activity
         }
     }
@@ -7740,7 +8212,9 @@ final class AppModel: ObservableObject {
 
     private func cacheCurrentConversations() {
         guard let accountId = account?.accountId else { return }
-        cache?.saveConversations(conversations, accountId: accountId)
+        // Restore the complete list shape before a network refresh. Otherwise
+        // the archive entry appears late and shifts every visible chat row.
+        cache?.saveConversations(conversations + archivedConversations, accountId: accountId)
     }
 
     private func appendPreviewCallActivity(
@@ -7811,7 +8285,7 @@ final class AppModel: ObservableObject {
                     conversationId: conversation.id, conversationSequence: Int64(number),
                     author: .person, authorName: conversation.displayName,
                     text: "Notification test \(number) of \(count)", createdAt: Date().addingTimeInterval(Double(number)),
-                    deliveryState: .delivered, errorMessage: nil, requestMessageId: nil
+                    deliveryState: .sent, errorMessage: nil, requestMessageId: nil
                 )
             }
             messagesByConversation[conversation.id] = messages
@@ -7842,7 +8316,7 @@ final class AppModel: ObservableObject {
             id: "preview-incoming-\(UUID().uuidString)", conversationId: conversation.id,
             author: .person, authorName: "Maya Chen",
             text: "Here is your test message. Tap the down arrow to read it and check that the unread badge disappears.",
-            createdAt: Date(), deliveryState: .delivered, errorMessage: nil, requestMessageId: nil
+            createdAt: Date(), deliveryState: .sent, errorMessage: nil, requestMessageId: nil
         )
         messagesByConversation[conversation.id, default: []].append(message)
         updateConversationPreview(conversation.id, text: message.text, attachment: nil, date: message.createdAt)
@@ -7855,7 +8329,8 @@ final class AppModel: ObservableObject {
         var previewRouting = CloudModelRouting.empty
         previewRouting.defaultModel = "codex/gpt-5.6-sol"
         previewRouting.defaultAuthProvider = "codex"
-        previewRouting.defaultAuthChoice = "ios-codex:preview-work"
+        previewRouting.defaultAuthChoice = ProcessInfo.processInfo.arguments.contains("--preview-mac-account")
+            ? "profile:preview-mac" : "ios-codex:preview-work"
         previewRouting.thinking = "medium"
         let previewAgentAvatar: (String) -> CanonicalAvatarDescriptor = { agentId in
             CanonicalAvatarDescriptor(
@@ -7897,6 +8372,38 @@ final class AppModel: ObservableObject {
         })
         conversations = fixture.conversations
         messagesByConversation = fixture.messagesByConversation
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-deleted-account-chat") {
+            let peerID = "acct_preview_deleted"
+            var chat = ConversationSummary(
+                id: "person:\(peerID)", kind: .person, peerAccountId: peerID, agentId: nil,
+                ownerDisplayName: KordiDeletedAccount.displayName, displayName: KordiDeletedAccount.displayName,
+                lastMessage: "See you next week.", lastActivityAt: now.addingTimeInterval(-90_000),
+                unreadCount: 0, avatarSource: nil, agentActivity: nil,
+                sessionId: "session:direct-person:\(fixture.account.accountId):\(peerID)"
+            )
+            chat.peerAccountDeleted = true
+            conversations.append(chat)
+            messagesByConversation[chat.id] = [ChatMessage(
+                id: "preview-deleted-account-message", conversationId: chat.id,
+                author: .person, authorName: chat.displayName, text: chat.lastMessage,
+                createdAt: chat.lastActivityAt, deliveryState: .sent, errorMessage: nil, requestMessageId: nil
+            )]
+            markSessionsClosed([chat.sessionId], persists: false)
+        }
+        if ProcessInfo.processInfo.arguments.contains("--preview-composer-stop") {
+            let requestID = "preview-composer-running-request"
+            let conversationID = "group:mobile"
+            messagesByConversation[conversationID, default: []].append(ChatMessage(
+                id: requestID, conversationId: conversationID, author: .me, authorName: "Alex",
+                text: "@Kordi Review the release checklist.", createdAt: now,
+                deliveryState: .sent, errorMessage: nil, requestMessageId: nil
+            ))
+            pendingAgentRequestIds[conversationID] = [requestID]
+            pendingAgentRequestStartedAt[requestID] = now
+            pendingAgentDisplayNames[requestID] = "Kordi"
+        }
+        #endif
         if ProcessInfo.processInfo.arguments.contains("--preview-projects"),
            let template = conversations.first(where: { $0.kind == .agent && !$0.isAgentLaunchTemplate }) {
             for (index, title) in ["Review homepage", "Update typography", "Improve project discovery", "Review sidebar navigation"].enumerated() {
@@ -7918,6 +8425,13 @@ final class AppModel: ObservableObject {
             conversationViewportMemory.remember(
                 key: "\(fixture.account.accountId):\(conversationID):conversation",
                 messageID: anchor.id, latestMessageID: history.last?.id, at: Date()
+            )
+        }
+        // Two shared pins in the main group, to review the pinned message bar.
+        if ProcessInfo.processInfo.arguments.contains("--preview-pinned-message") {
+            sessionPinsByID["session:group:mobile"] = CloudSessionPin(
+                sessionId: "session:group:mobile", sharedMessageId: "gm1", privateMessageId: nil,
+                effectiveMessageId: "gm1", updatedAt: nil, sharedMessageIds: ["gm1", "gm0"]
             )
         }
         #endif
@@ -7977,16 +8491,18 @@ final class AppModel: ObservableObject {
             revokedAt: nil
         )
         // `--preview-account-unavailable` models a session whose routed Work
-        // account was removed: the route stays attached to the missing account.
+        // account was removed: recovery can select the compatible Personal account.
         // `--preview-provider-unavailable` removes every OpenAI account and keeps one Anthropic account.
         let arguments = ProcessInfo.processInfo.arguments
+        let unverifiedAccounts = arguments.contains("--preview-accounts-not-loaded")
         applyProviderAuthProfiles(
-            arguments.contains("--preview-provider-unavailable") ? [CloudProviderAuthSnapshot(
+            arguments.contains("--preview-mac-account") || unverifiedAccounts ? []
+            : arguments.contains("--preview-provider-unavailable") ? [CloudProviderAuthSnapshot(
                 snapshotId: "provider_auth_preview_team", provider: "anthropic", authChoice: "cloud-login:preview-team",
                 label: "Team", createdAt: timestamp.string(from: now), revokedAt: nil
             )]
             : arguments.contains("--preview-account-unavailable") ? [personalCodexAccount]
-            : [personalCodexAccount, workCodexAccount]
+            : [personalCodexAccount, workCodexAccount], loaded: !unverifiedAccounts
         )
         if ProcessInfo.processInfo.arguments.contains("--preview-agent-model"),
            let researchSession = conversations.first(where: { $0.id == "agent:research" }) {
@@ -8064,7 +8580,20 @@ final class AppModel: ObservableObject {
         lastMessageSyncAt = Date()
     }
 
-    private func completeAuthentication(_ response: CloudAuthResponse) async throws {
+    /// Adopts a refreshed browser sign-in token while the same account is signed in.
+    /// Realtime keeps the token it connected with, so it reconnects.
+    func applyRefreshedSession(token next: String, expiresAt: String, accountId: String) {
+        guard phase == .signedIn, account?.accountId == accountId, token != next else { return }
+        try? shareCredentialStore.save(ShareExtensionCredential(token: next, accountID: accountId, expiresAt: expiresAt, organizationID: sharedOrganization(for: accountId)))
+        token = next
+        presencePublisher.start(token: next)
+        cloudRealtimeTask?.cancel()
+        cloudRealtimeTask = nil
+        startCloudSync(resetCursor: false)
+    }
+
+    func completeAuthentication(_ response: CloudAuthResponse) async throws {
+        await dropBrowserSignIn(unlessFor: response.session.token)
         try keychain.saveToken(response.session.token)
         try? shareCredentialStore.save(ShareExtensionCredential(
             token: response.session.token,
@@ -8081,6 +8610,7 @@ final class AppModel: ObservableObject {
         deviceReviewRequired = false
         if let snapshot = await wireCache.load(accountId: response.account.accountId) {
             if let visibility = snapshot.visibility { applyCloudSessionVisibility(visibility) }
+            closedSessionIds = Set(snapshot.closedSessionIds ?? [])
             sessionPinsByID = snapshot.sessionPinsByID ?? [:]
             cloudMessagesByPeer = snapshot.messagesByPeer
             sessionForksById = snapshot.sessionForksById ?? [:]
@@ -8106,26 +8636,6 @@ final class AppModel: ObservableObject {
         await refreshWorkspace()
     }
 
-    private func userFacing(_ error: Error, fallback: String) -> String {
-        if let error = error as? CloudAPIError {
-            switch error.code {
-            case "invalid_email": return "That email address looks malformed."
-            case "weak_password": return "Password must be at least 8 characters."
-            case "email_in_use": return "An account with that email already exists. Try logging in instead."
-            case "invalid_credentials": return "Email or password is incorrect."
-            case "rate_limited": return "Too many attempts. Wait a moment, then try again."
-            case "invalid_session", "account_missing": return "Your session expired. Sign in again."
-            case "network_error": return "Kordi Cloud is unavailable. Check your connection and try again."
-            case "proxy_unreachable": return error.message.nonEmpty ?? "Kordi can't reach this network's proxy. Check the proxy settings or connect to another network."
-            case "invalid_redirect": return "This Kordi build is not yet allowed to finish social sign-in."
-            case "oauth_not_configured": return "This sign-in provider is temporarily unavailable."
-            case "device_review_required": return "Approve this device from another device first."
-            default: return error.message.nonEmpty ?? fallback
-            }
-        }
-        return error.localizedDescription.nonEmpty ?? fallback
-    }
-
     private func authenticationUserFacing(_ error: Error, fallback: String) -> String {
         guard let error = error as? CloudAPIError else {
             return fallback
@@ -8147,7 +8657,6 @@ final class AppModel: ObservableObject {
         if messageSyncState != .offline { messageSyncState = .offline }
     }
 }
-
 
 extension AppModel {
     func digestContext() throws -> (CloudAPIClient, String, String) {

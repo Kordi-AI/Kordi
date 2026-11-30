@@ -29,8 +29,13 @@ pub(crate) use edit::{archive, update_memory};
 use row::{memory_from_row, MemoryRow, MEMORY_SELECT};
 
 pub(crate) use groups::is_active_group_member;
-pub(crate) use profile_routing::{build_memories, count_since, profile_memories, ProfileTarget};
-pub(crate) use routing::{category_allowed_in_group, check_category, MEMORY_CONFIDENCES};
+pub(crate) use profile_routing::{
+    build_memories, build_memories_since, count_since, left_since, profile_memories, ProfileTarget,
+};
+pub(crate) use routing::{
+    categories_allowed_in_group, check_categories, check_category, is_health, DEFAULT_CATEGORY,
+    MAX_CATEGORIES, MEMORY_CATEGORIES, MEMORY_CONFIDENCES,
+};
 pub(crate) use runs::{
     clear_omp_state, leased_run, omp_state_count, write_memory_audit, LeasedRun,
 };
@@ -71,6 +76,14 @@ pub(crate) async fn protected_texts_for_scope(
     _scope_id: &str,
 ) -> MemoryResult<Vec<String>> {
     Ok(Vec::new())
+}
+
+/// After a committed write, marks the owner's Grounding cards that update
+/// automatically. Group memories never feed a card. Never fails the write.
+async fn note_change(pool: &PgPool, owner_account_id: &str, scope: &str) {
+    if scope != "group" {
+        crate::common_ground::note_memory_change(pool, owner_account_id).await;
+    }
 }
 
 /// Guard settings for a write into `scope`. Group memories are shared, so
@@ -301,7 +314,8 @@ pub(crate) async fn save(
         .await?;
     // The same text in the same scope is the same memory: touch it, fill a
     // missing label, and return it instead of saving a second row. In a group
-    // this matches the memory whichever member saved it.
+    // this matches the memory whichever member saved it. Its categories stay
+    // as they are: only the person adds categories, by editing.
     let duplicate: Option<MemoryRow> = query_as(&format!(
         "WITH m AS (UPDATE cloud_account_memories \
          SET updated_at = now(), scope_label = COALESCE(scope_label, $5) \
@@ -322,6 +336,7 @@ pub(crate) async fn save(
     .await?;
     if let Some(row) = duplicate {
         transaction.commit().await?;
+        note_change(pool, account_id, scope).await;
         return Ok(SaveOutcome::Existing(memory_from_row(row)));
     }
 
@@ -331,8 +346,8 @@ pub(crate) async fn save(
     let inserted: Option<MemoryRow> = query_as(&format!(
         "WITH m AS (INSERT INTO cloud_account_memories \
          (memory_id, owner_account_id, scope, scope_id, scope_label, source, text, \
-          category, declaration_type, confidence) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+          category, categories, declaration_type, confidence) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, ($8::text[])[1], $8::text[], $9, $10) \
          ON CONFLICT (memory_id) DO NOTHING \
          RETURNING *) {MEMORY_SELECT}"
     ))
@@ -343,12 +358,15 @@ pub(crate) async fn save(
     .bind(scope_label)
     .bind(source)
     .bind(&text)
-    .bind(fields.category)
+    .bind(&fields.categories)
     .bind(fields.declaration_type)
     .bind(fields.confidence)
     .fetch_optional(&mut *transaction)
     .await?;
     transaction.commit().await?;
+    if inserted.is_some() {
+        note_change(pool, account_id, scope).await;
+    }
     // No row means the clientMemoryId belongs to another account.
     inserted
         .map(|row| SaveOutcome::Created(memory_from_row(row)))
@@ -373,5 +391,8 @@ pub(crate) async fn archive_all(pool: &PgPool, account_id: &str) -> MemoryResult
     .bind(account_id)
     .execute(pool)
     .await?;
+    if result.rows_affected() > 0 {
+        note_change(pool, account_id, "global").await;
+    }
     Ok(result.rows_affected())
 }

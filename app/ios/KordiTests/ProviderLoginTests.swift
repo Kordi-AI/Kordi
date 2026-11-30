@@ -161,6 +161,15 @@ final class ProviderLoginTests: XCTestCase {
         XCTAssertFalse(state.isSecret)
     }
 
+    func testOlderGitLabInstructionsNameTheAppReceivingTheCallback() {
+        let directions = "Copy the callback URL from VS Code and paste it back into OMP."
+        let state = reduce(.start, .session(session(.running, .openURL(
+            url: "https://gitlab.com/oauth/authorize", launchURL: nil, instructions: directions
+        ))))
+        XCTAssertEqual(state.authInstructions, "Copy the callback URL from VS Code and paste it back into Kordi.")
+        XCTAssertEqual(state.instructions, state.authInstructions)
+    }
+
     func testPromptAndAPIKeyStepsDescribeTheirInput() {
         let prompt = reduce(.start, .session(session(.awaitingInput, .prompt(
             message: "Paste your token", placeholder: "tok_...", secret: true, allowEmpty: false

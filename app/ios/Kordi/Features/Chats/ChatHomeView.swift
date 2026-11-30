@@ -34,8 +34,13 @@ struct ChatHomeView: View {
     @State private var deleteTarget: ConversationSummary?
     @State private var showingArchivedChats = false
     @State private var groupManagementPresentation: GroupManagementPresentation?
+    @State private var channelDissolveTarget: ChannelDissolveTarget?
+    @State private var closedDeleteRequest: (rowID: String, target: ClosedChatDeleteTarget)?
+    /// Previews open the sheet at full height so every section shows.
+    @State private var groupManagementDetent: PresentationDetent =
+        ProcessInfo.processInfo.arguments.contains("--preview-group-management") ? .large : .medium
     @State private var channelCreationSpace: GroupSpaceSummary?
-    @State private var pullRefreshState: ChatPullRefreshVisualState = .idle
+    @State private var pullRefreshState = ChatPullRefreshState()
     @State private var activeSwipeRowID: String?
     private let onOpenConversation: ((ConversationSummary) -> Void)?
     private let onOpenNewChat: ((NewChatMode) -> Void)?
@@ -58,15 +63,9 @@ struct ChatHomeView: View {
         ChatHomeSearch.normalized(searchText)
     }
 
-    private var pinLayoutIdentity: [String] {
-        (model.pinnedSessionIds.map { "session:\($0)" }
-            + model.pinnedGroupSpaceIds.map { "group:\($0)" }
-        ).sorted()
-    }
-
     private var agentSessions: [AgentSessionListItem] {
         AgentSessionTimelineCatalog.build(
-            conversations: model.conversations,
+            conversations: model.conversations.filter { $0.personalAgentId == nil },
             searchText: searchQuery,
             collapsedForkParentIds: collapsedAgentForkParentIds,
             pinnedSessionIds: model.pinnedSessionIds
@@ -152,8 +151,6 @@ struct ChatHomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            chatPageHeader
-
             if channel == .contact {
                 contactPage
             } else {
@@ -161,7 +158,13 @@ struct ChatHomeView: View {
             }
         }
         .background(Color(uiColor: .systemBackground))
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(
+            text: $searchText,
+            placement: .navigationBarDrawer(displayMode: .always),
+            prompt: channel == .contact ? "Search chats" : "Search agent sessions"
+        )
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("--preview-channel-create"),
                channelCreationSpace == nil {
@@ -195,40 +198,36 @@ struct ChatHomeView: View {
                 do { try await Task.sleep(for: .seconds(10)) } catch { break }
             }
         }
-        .navigationDestination(item: $composedConversation) { selected in
+        .stableNavigationDestination(item: $composedConversation) { selected in
             ConversationView(conversation: selected)
         }
         .navigationDestination(isPresented: $showingArchivedChats) {
             ArchivedChatsView(channel: channel)
         }
         .toolbar {
-            if #available(iOS 26.0, *) {
-                ToolbarItem(placement: .principal) {
-                    MessageSyncStatusView(pullState: pullRefreshState)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .principal) {
-                    MessageSyncStatusView(pullState: pullRefreshState)
-                }
+            ToolbarItem(placement: .topBarLeading) {
+                archivedChatsButton
             }
             if #available(iOS 26.0, *) {
-                ToolbarItem(placement: .topBarTrailing) {
-                    newChatButton
+                ToolbarItem(placement: .principal) {
+                    MessageSyncStatusView(refreshState: pullRefreshState)
                 }
                 .sharedBackgroundVisibility(.hidden)
             } else {
-                ToolbarItem(placement: .topBarTrailing) {
-                    newChatButton
+                ToolbarItem(placement: .principal) {
+                    MessageSyncStatusView(refreshState: pullRefreshState)
                 }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                newChatButton
             }
         }
-        .navigationDestination(item: $newChatMode) { mode in
+        .stableNavigationDestination(item: $newChatMode) { mode in
             newChatDestination(for: mode)
         }
         .sheet(item: $groupManagementPresentation) { presentation in
             GroupManagementSheet(presentation: presentation)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.medium, .large], selection: $groupManagementDetent)
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $channelCreationSpace) { space in
@@ -271,19 +270,46 @@ struct ChatHomeView: View {
         } message: {
             Text("This does not delete it for other participants. It will return only when a new visible message arrives.")
         }
-        .overlay(alignment: .bottom) {
-            if let error = model.errorMessage {
-                ErrorBanner(message: error)
-                    .padding()
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        .alert(
+            channelDissolveTarget.map { "Close \($0.conversation.displayName)?" } ?? "",
+            isPresented: Binding(
+                get: { channelDissolveTarget != nil },
+                set: { if !$0 { channelDissolveTarget = nil } }
+            ),
+            presenting: channelDissolveTarget
+        ) { target in
+            Button("Close channel", role: .destructive) {
+                channelDissolveTarget = nil
+                Task { _ = await model.dissolveGroupChannel(target.conversation, in: target.space) }
+            }
+            Button("Cancel", role: .cancel) { channelDissolveTarget = nil }
+        } message: { _ in
+            Text("Everyone keeps the history. No one can send messages.")
+        }
+        .task {
+            // `--preview-channel-dissolve`: the confirmation for the sample group's second channel.
+            guard ProcessInfo.processInfo.arguments.contains("--preview-channel-dissolve") else { return }
+            try? await Task.sleep(for: .milliseconds(900))
+            if let channel = model.conversations.first(where: { $0.sessionId == "session:group:mobile-release" }),
+               let space = dissolvableSpace(for: channel) {
+                channelDissolveTarget = ChannelDissolveTarget(conversation: channel, space: space)
             }
         }
-        .animation(.default, value: model.errorMessage)
+        .overlay(alignment: .bottom) {
+            VStack {
+                if let error = model.errorMessage {
+                    ErrorBanner(message: error)
+                        .padding()
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.default, value: model.errorMessage)
+        }
         .task(id: model.errorMessage) {
             guard let shown = model.errorMessage else { return }
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled, model.errorMessage == shown else { return }
-            withAnimation { model.errorMessage = nil }
+            model.errorMessage = nil
         }
     }
 
@@ -317,55 +343,31 @@ struct ChatHomeView: View {
         }
     }
 
-    private var chatPageHeader: some View {
-        KordiPageSearchHeader(
-            text: $searchText,
-            prompt: channel == .contact ? "Search chats" : "Search agent sessions",
-            accessibilityLabel: channel == .contact
-                ? "Search contact and group chats"
-                : "Search agents, sessions, owners, and messages"
-        ) { EmptyView() }
-    }
-
-    @ViewBuilder
-    private var archivedChatsEntry: some View {
-        if archivedForChannelCount > 0 {
-            Button {
-                if let onOpenArchivedChats {
-                    onOpenArchivedChats()
-                } else {
-                    showingArchivedChats = true
-                }
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "archivebox")
-                        .font(.headline)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 44, height: 44)
-                    Text("Archived Chats")
-                        .font(.headline)
-                    Spacer()
-                    Text(archivedForChannelCount, format: .number)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
+    private var archivedChatsButton: some View {
+        Button {
+            if let onOpenArchivedChats {
+                onOpenArchivedChats()
+            } else {
+                showingArchivedChats = true
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Shows archived chats")
-            .chatHomeRow(separatorLeading: 71)
+        } label: {
+            Image(systemName: "archivebox")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
+        .accessibilityLabel("Archived Chats")
+        .accessibilityValue(Text(archivedForChannelCount, format: .number))
+        .accessibilityHint("Shows archived chats")
+        .accessibilityIdentifier("chat-archive")
     }
 
     private var contactPage: some View {
         ChatPullToRefreshScrollView(
             coordinateSpaceName: "contact-chat-refresh",
-            visualState: $pullRefreshState,
+            refreshState: pullRefreshState,
             onRefresh: { await model.refreshWorkspace() }
         ) {
-            archivedChatsEntry
             if contactItems.isEmpty {
                 ContentUnavailableView(
                     searchQuery.isEmpty ? "No contact conversations yet" : "No chats found",
@@ -380,7 +382,6 @@ struct ChatHomeView: View {
                 }
             }
         }
-        .id(pinLayoutIdentity)
         .accessibilityLabel("Contact chats")
     }
 
@@ -400,58 +401,16 @@ struct ChatHomeView: View {
                     isExpanded: isExpanded,
                     mutedSessionIds: model.mutedSessionIds,
                     isPinned: groupIsPinned(space),
-                    isMuted: groupIsMuted(space)
+                    isMuted: groupIsMuted(space),
+                    isClosed: model.isGroupSpaceClosed(space)
                 )
             }
             .buttonStyle(.plain)
             .contextMenu {
-                Button {
-                    channelCreationSpace = space
-                } label: {
-                    Label("Create channel", systemImage: "plus")
-                }
-                Button {
-                    groupManagementPresentation = GroupManagementPresentation(
-                        space: space,
-                        startsInInviteMode: false
-                    )
-                } label: {
-                    Label("Manage group", systemImage: "person.2")
-                }
-                Button {
-                    groupManagementPresentation = GroupManagementPresentation(
-                        space: space,
-                        startsInInviteMode: true
-                    )
-                } label: {
-                    Label("Invite people", systemImage: "person.badge.plus")
-                }
-                Button {
-                    Task { await model.markGroupSpaceRead(space) }
-                } label: {
-                    Label("Mark as read", systemImage: "checkmark.circle")
-                }
-                Divider()
-                Button {
-                    toggleGroupPinned(space)
-                } label: {
-                    Label(
-                        groupIsPinned(space) ? "Unpin group" : "Pin group",
-                        systemImage: groupIsPinned(space) ? "pin.slash" : "pin"
-                    )
-                }
-                Button {
-                    toggleGroupMuted(space)
-                } label: {
-                    Label(
-                        groupIsMuted(space) ? "Unmute group" : "Mute group",
-                        systemImage: groupIsMuted(space) ? "bell" : "bell.slash"
-                    )
-                }
-                Button {
-                    Task { _ = await model.archiveGroupSpace(space) }
-                } label: {
-                    Label("Archive group", systemImage: "archivebox")
+                if model.isGroupSpaceClosed(space) {
+                    closedGroupContextMenu(for: space)
+                } else {
+                    openGroupContextMenu(for: space)
                 }
             }
             .circularChatSwipeActions(
@@ -474,33 +433,104 @@ struct ChatHomeView: View {
             }
             .accessibilityHint("Double-tap to show channels. Touch and hold to create a channel or manage the group.")
             .chatHomeRow(separatorLeading: 71)
+            .closedChatDeleteConfirmation(closedDeleteTarget(forRow: "group:\(space.id)"))
         case let .groupSession(session):
             sessionActionRow(for: session) {
                 GroupSessionRow(
                     session: session,
                     isPinned: model.pinnedSessionIds.contains(session.sessionId),
-                    isMuted: model.mutedSessionIds.contains(session.sessionId)
+                    isMuted: model.mutedSessionIds.contains(session.sessionId),
+                    isClosed: model.isConversationClosed(session)
                 )
             }
+        }
+    }
+
+    @ViewBuilder
+    private func closedGroupContextMenu(for space: GroupSpaceSummary) -> some View {
+        Button {
+            toggleGroupPinned(space)
+        } label: {
+            Label(
+                groupIsPinned(space) ? "Unpin group" : "Pin group",
+                systemImage: groupIsPinned(space) ? "pin.slash" : "pin"
+            )
+        }
+        Divider()
+        Button(role: .destructive) {
+            closedDeleteRequest = ("group:\(space.id)", .group(space))
+        } label: {
+            Label("Delete chat", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private func openGroupContextMenu(for space: GroupSpaceSummary) -> some View {
+        Button {
+            channelCreationSpace = space
+        } label: {
+            Label("Create channel", systemImage: "plus")
+        }
+        Button {
+            groupManagementPresentation = GroupManagementPresentation(
+                space: space,
+                startsInInviteMode: false
+            )
+        } label: {
+            Label("Manage group", systemImage: "person.2")
+        }
+        Button {
+            groupManagementPresentation = GroupManagementPresentation(
+                space: space,
+                startsInInviteMode: true
+            )
+        } label: {
+            Label("Invite people", systemImage: "person.badge.plus")
+        }
+        Button {
+            Task { await model.markGroupSpaceRead(space) }
+        } label: {
+            Label("Mark as read", systemImage: "checkmark.circle")
+        }
+        Divider()
+        Button {
+            toggleGroupPinned(space)
+        } label: {
+            Label(
+                groupIsPinned(space) ? "Unpin group" : "Pin group",
+                systemImage: groupIsPinned(space) ? "pin.slash" : "pin"
+            )
+        }
+        Button {
+            toggleGroupMuted(space)
+        } label: {
+            Label(
+                groupIsMuted(space) ? "Unmute group" : "Mute group",
+                systemImage: groupIsMuted(space) ? "bell" : "bell.slash"
+            )
+        }
+        Button {
+            Task { _ = await model.archiveGroupSpace(space) }
+        } label: {
+            Label("Archive group", systemImage: "archivebox")
         }
     }
 
     private var agentPage: some View {
         ChatPullToRefreshScrollView(
             coordinateSpaceName: "agent-chat-refresh",
-            visualState: $pullRefreshState,
+            refreshState: pullRefreshState,
             onRefresh: { await model.refreshWorkspace() }
         ) {
-            archivedChatsEntry
             if model.isPreviewMode && ProcessInfo.processInfo.arguments.contains("--preview-projects") {
                 Text("Design preview · Demo data").font(.caption2).foregroundStyle(.secondary).padding(.horizontal, 16)
             }
             if let error = model.projectError {
                 Text(error).font(.footnote).foregroundStyle(KordiTheme.destructiveText).padding(.horizontal, 16)
             }
-            newAgentSessionButton
+            PersonalAgentSection(searchQuery: searchQuery, isCollapsed: sectionCollapsedBinding("personal-agent")) { if !dismissActiveSwipeActions() { openConversation($0) } }
             projectSessionList
-            if agentSessions.isEmpty && model.projectDevices.flatMap(\.projects).isEmpty {
+            if agentSessions.isEmpty && model.projectDevices.flatMap(\.projects).isEmpty && model.personalAgentRows(searchText: searchQuery).isEmpty {
                 ContentUnavailableView(
                     searchQuery.isEmpty ? "No agent sessions yet" : "No chats found",
                     systemImage: searchQuery.isEmpty ? "sparkles" : "magnifyingglass",
@@ -509,25 +539,7 @@ struct ChatHomeView: View {
                 .frame(maxWidth: .infinity, minHeight: 360)
             }
         }
-        .id(pinLayoutIdentity)
         .accessibilityLabel("Agent chats")
-    }
-
-    private var newAgentSessionButton: some View {
-        Button {
-            if let onOpenNewChat { onOpenNewChat(.agent) }
-            else { newChatMode = .agent }
-        } label: {
-            HStack(spacing: 7) { Image(systemName: "plus").font(.footnote.weight(.semibold)).foregroundStyle(.tint); Text("New session") }
-                .font(.footnote)
-                .frame(maxWidth: .infinity, minHeight: dynamicTypeSize.isAccessibilitySize ? 44 : 36, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 4)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets())
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
     }
 
     private var projectSessionList: some View {
@@ -571,6 +583,13 @@ struct ChatHomeView: View {
         .listRowBackground(Color.clear)
     }
 
+    private func sectionCollapsedBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { collapsedProjectIDs.contains(id) },
+            set: { if $0 { collapsedProjectIDs.insert(id) } else { collapsedProjectIDs.remove(id) } }
+        )
+    }
+
     private func agentSectionToggle(_ title: String, id: String) -> some View {
         Button {
             if !collapsedProjectIDs.insert(id).inserted { collapsedProjectIDs.remove(id) }
@@ -593,23 +612,7 @@ struct ChatHomeView: View {
     private func projectSessionSection(_ section: ChatProjectSessionSection) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let project = section.project {
-                Button {
-                    if !collapsedProjectIDs.insert(section.id).inserted { collapsedProjectIDs.remove(section.id) }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: collapsedProjectIDs.contains(section.id) ? "chevron.right" : "chevron.down")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.secondary).frame(width: 16)
-                        Image(systemName: "folder").font(.system(size: 20)).foregroundStyle(.tint)
-                        Text(project.name).font(.body.weight(.semibold)).lineLimit(1)
-                        Spacer()
-                        if section.device?.online == false { Text("Offline").font(.footnote).foregroundStyle(.secondary) }
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityValue(collapsedProjectIDs.contains(section.id) ? "Collapsed" : "Expanded")
+                ChatProjectSectionHeader(section: section, project: project, isCollapsed: sectionCollapsedBinding(section.id), activeSwipeRowID: $activeSwipeRowID)
             } else {
                 agentSectionToggle("Recents", id: section.id)
             }
@@ -665,10 +668,15 @@ struct ChatHomeView: View {
             Task { _ = await model.archiveConversation(conversation) }
         }
         .accessibilityAction(named: "Delete chat") {
-            requestDelete(conversation)
+            if model.isConversationClosed(conversation) {
+                requestClosedChatDelete(conversation)
+            } else {
+                requestDelete(conversation)
+            }
         }
         .accessibilityHint("Double-tap to open. Swipe right to pin. Swipe left to mute, delete, or archive.")
         .chatHomeRow(separatorLeading: 71)
+        .closedChatDeleteConfirmation(closedDeleteTarget(forRow: conversation.sessionId))
     }
 
     private func agentSessionActionRow(_ item: AgentSessionListItem, nested: Bool = false) -> some View {
@@ -682,11 +690,28 @@ struct ChatHomeView: View {
                     }
                 }
             } else {
-                HStack(spacing: 0) {
-                    agentSessionButton(item, nested: nested)
+                HStack(alignment: .top, spacing: 8) {
+                    agentSessionButton(item, nested: nested, showsMetadata: false)
                     if item.childCount > 0 {
                         agentForkButton(item)
                     }
+                    Button {
+                        guard !dismissActiveSwipeActions() else { return }
+                        openConversation(item.conversation)
+                    } label: {
+                        AgentSessionMetadata(
+                            conversation: item.conversation,
+                            compact: true,
+                            nested: nested,
+                            isMuted: model.mutedSessionIds.contains(item.conversation.sessionId)
+                        )
+                        .padding(.top, 4)
+                        .frame(minHeight: nested ? 56 : 44, alignment: .topTrailing)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    // The main session button already announces the complete summary.
+                    .accessibilityHidden(true)
                 }
             }
         }
@@ -716,9 +741,10 @@ struct ChatHomeView: View {
         }
         .accessibilityHint("Double-tap to open. Swipe right to pin. Swipe left to mute, delete, or archive.")
         .chatHomeRow(separatorLeading: 16, verticalPadding: 0)
+        .closedChatDeleteConfirmation(closedDeleteTarget(forRow: item.conversation.sessionId))
     }
 
-    private func agentSessionButton(_ item: AgentSessionListItem, nested: Bool = false) -> some View {
+    private func agentSessionButton(_ item: AgentSessionListItem, nested: Bool = false, showsMetadata: Bool = true) -> some View {
         Button {
             guard !dismissActiveSwipeActions() else { return }
             openConversation(item.conversation)
@@ -729,7 +755,8 @@ struct ChatHomeView: View {
                 nested: nested,
                 isFork: item.isFork,
                 isPinned: model.pinnedSessionIds.contains(item.conversation.sessionId),
-                isMuted: model.mutedSessionIds.contains(item.conversation.sessionId)
+                isMuted: model.mutedSessionIds.contains(item.conversation.sessionId),
+                showsMetadata: showsMetadata
             )
                 .padding(.leading, CGFloat(item.depth) * 16)
         }
@@ -752,7 +779,7 @@ struct ChatHomeView: View {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(.secondary)
             .frame(width: dynamicTypeSize.isAccessibilitySize ? nil : 56)
-            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 44 : 36)
+            .frame(minHeight: 44)
             .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
             .contentShape(Rectangle())
         }
@@ -765,10 +792,12 @@ struct ChatHomeView: View {
     ) -> [ChatCircularSwipeAction] {
         let isPinned = model.pinnedSessionIds.contains(conversation.sessionId)
         let isUnread = conversation.hasUnreadAttention
+        let pin = ChatCircularSwipeAction(id: "pin", label: isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin", color: .green) {
+            togglePinned(conversation)
+        }
+        if model.isConversationClosed(conversation) { return [pin] }
         return [
-            ChatCircularSwipeAction(id: "pin", label: isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin", color: .green) {
-                togglePinned(conversation)
-            },
+            pin,
             ChatCircularSwipeAction(id: "unread", label: isUnread ? "Mark as read" : "Mark as unread", systemImage: isUnread ? "checkmark.message" : "envelope.badge", color: chatTheme.accent) {
                 toggleUnread(conversation)
             }
@@ -779,6 +808,11 @@ struct ChatHomeView: View {
         for conversation: ConversationSummary
     ) -> [ChatCircularSwipeAction] {
         let isMuted = model.mutedSessionIds.contains(conversation.sessionId)
+        if model.isConversationClosed(conversation) {
+            return [ChatCircularSwipeAction(id: "delete", label: "Delete chat", systemImage: "trash", color: .red, role: .destructive) {
+                requestClosedChatDelete(conversation)
+            }]
+        }
         return [
             ChatCircularSwipeAction(id: "archive", label: "Archive", systemImage: "archivebox", color: .gray) {
                 Task { _ = await model.archiveConversation(conversation) }
@@ -795,10 +829,12 @@ struct ChatHomeView: View {
     private func groupLeadingCircularActions(
         for space: GroupSpaceSummary
     ) -> [ChatCircularSwipeAction] {
-        [
-            ChatCircularSwipeAction(id: "pin", label: groupIsPinned(space) ? "Unpin group" : "Pin group", systemImage: groupIsPinned(space) ? "pin.slash" : "pin", color: .green) {
-                toggleGroupPinned(space)
-            },
+        let pin = ChatCircularSwipeAction(id: "pin", label: groupIsPinned(space) ? "Unpin group" : "Pin group", systemImage: groupIsPinned(space) ? "pin.slash" : "pin", color: .green) {
+            toggleGroupPinned(space)
+        }
+        if model.isGroupSpaceClosed(space) { return [pin] }
+        return [
+            pin,
             ChatCircularSwipeAction(id: "read", label: "Mark group as read", systemImage: "checkmark.message", color: chatTheme.accent) {
                 Task { await model.markGroupSpaceRead(space) }
             }
@@ -808,7 +844,12 @@ struct ChatHomeView: View {
     private func groupTrailingCircularActions(
         for space: GroupSpaceSummary
     ) -> [ChatCircularSwipeAction] {
-        [
+        if model.isGroupSpaceClosed(space) {
+            return [ChatCircularSwipeAction(id: "delete", label: "Delete chat", systemImage: "trash", color: .red, role: .destructive) {
+                closedDeleteRequest = ("group:\(space.id)", .group(space))
+            }]
+        }
+        return [
             ChatCircularSwipeAction(id: "archive", label: "Archive group", systemImage: "archivebox", color: .gray) {
                 Task { _ = await model.archiveGroupSpace(space) }
             },
@@ -816,6 +857,21 @@ struct ChatHomeView: View {
                 toggleGroupMuted(space)
             }
         ]
+    }
+
+    private func requestClosedChatDelete(_ conversation: ConversationSummary) {
+        // A channel row can request deletion of its group. Anchor to the initiating row.
+        closedDeleteRequest = (conversation.sessionId, model.closedChatDeleteTarget(for: conversation))
+    }
+
+    private func closedDeleteTarget(forRow rowID: String) -> Binding<ClosedChatDeleteTarget?> {
+        Binding(
+            get: { closedDeleteRequest?.rowID == rowID ? closedDeleteRequest?.target : nil },
+            set: { target in
+                guard closedDeleteRequest?.rowID == rowID else { return }
+                closedDeleteRequest = target.map { (rowID, $0) }
+            }
+        )
     }
 
     private func dismissActiveSwipeActions() -> Bool {
@@ -828,6 +884,25 @@ struct ChatHomeView: View {
 
     @ViewBuilder
     private func sessionContextMenu(for conversation: ConversationSummary) -> some View {
+        if model.isConversationClosed(conversation) {
+            Button {
+                togglePinned(conversation)
+            } label: {
+                Label(model.pinnedSessionIds.contains(conversation.sessionId) ? "Unpin" : "Pin", systemImage: "pin")
+            }
+            Divider()
+            Button(role: .destructive) {
+                requestClosedChatDelete(conversation)
+            } label: {
+                Label("Delete chat", systemImage: "trash")
+            }
+        } else {
+            openSessionContextMenu(for: conversation)
+        }
+    }
+
+    @ViewBuilder
+    private func openSessionContextMenu(for conversation: ConversationSummary) -> some View {
         if model.canChooseProject(conversation) {
             Button("Move to project", systemImage: "folder") { projectPicker = .move(conversation) }
                 .disabled(conversation.agentActivity == .replying)
@@ -871,12 +946,30 @@ struct ChatHomeView: View {
         } label: {
             Label("Archive", systemImage: "archivebox")
         }
+        .accessibilityIdentifier("archive-session")
         Divider()
         Button(role: .destructive) {
             requestDelete(conversation)
         } label: {
             Label("Delete", systemImage: "trash")
         }
+        if let space = dissolvableSpace(for: conversation) {
+            Button(role: .destructive) {
+                channelDissolveTarget = ChannelDissolveTarget(conversation: conversation, space: space)
+            } label: {
+                Label("Close channel", systemImage: "circle.slash")
+            }
+        }
+    }
+
+    /// The group whose admin may close this channel; never its first channel.
+    private func dissolvableSpace(for conversation: ConversationSummary) -> GroupSpaceSummary? {
+        guard conversation.kind == .group, !model.isConversationClosed(conversation) else { return nil }
+        return GroupSpaceCatalog.build(conversations: model.conversations, ownAccountId: model.account?.accountId ?? "")
+            .first { space in
+                space.sessions.contains { $0.sessionId == conversation.sessionId }
+                    && model.canDissolveChannel(conversation, in: space)
+            }
     }
 
     private func togglePinned(_ conversation: ConversationSummary) {
@@ -1029,7 +1122,7 @@ struct ArchivedChatsView: View {
         .listStyle(.plain)
         .navigationTitle("Archived Chats")
         .navigationBarTitleDisplayMode(.inline)
-        .navigationDestination(item: $selectedConversation) { conversation in
+        .stableNavigationDestination(item: $selectedConversation) { conversation in
             ConversationView(conversation: conversation)
         }
         .overlay {
@@ -1134,7 +1227,8 @@ struct ArchivedChatsView: View {
                 isExpanded: groupIsExpanded(space),
                 mutedSessionIds: model.mutedSessionIds,
                 isPinned: false,
-                isMuted: groupIsMuted(space)
+                isMuted: groupIsMuted(space),
+                isClosed: model.isGroupSpaceClosed(space)
             )
         }
         .buttonStyle(.plain)
@@ -1214,7 +1308,8 @@ struct ArchivedChatsView: View {
             GroupSessionRow(
                 session: conversation,
                 isPinned: false,
-                isMuted: model.mutedSessionIds.contains(conversation.sessionId)
+                isMuted: model.mutedSessionIds.contains(conversation.sessionId),
+                isClosed: model.isConversationClosed(conversation)
             )
         case .agent:
             AgentSessionRow(
@@ -1282,18 +1377,17 @@ private struct ChatPullToRefreshScrollView<Content: View>: View {
     let coordinateSpaceName: String
     let onRefresh: () async -> Void
     let content: Content
-    @Binding var visualState: ChatPullRefreshVisualState
-    @State private var pullDistance: CGFloat = 0
-    @State private var isRefreshing = false
+    // The list does not observe pull progress; only the toolbar mark does.
+    let refreshState: ChatPullRefreshState
 
     init(
         coordinateSpaceName: String,
-        visualState: Binding<ChatPullRefreshVisualState>,
+        refreshState: ChatPullRefreshState,
         onRefresh: @escaping () async -> Void,
         @ViewBuilder content: () -> Content
     ) {
         self.coordinateSpaceName = coordinateSpaceName
-        _visualState = visualState
+        self.refreshState = refreshState
         self.onRefresh = onRefresh
         self.content = content()
     }
@@ -1308,22 +1402,30 @@ private struct ChatPullToRefreshScrollView<Content: View>: View {
                         contentInsetTop: geometry.contentInsets.top
                     )
                 } action: { _, distance in
-                    updatePullDistance(distance)
+                    refreshState.updatePullDistance(distance)
+                    startRefreshIfSettled()
                 }
                 .onScrollPhaseChange { oldPhase, newPhase in
-                    guard oldPhase == .interacting, newPhase != .interacting else { return }
-                    finishPullGesture()
+                    refreshState.setScrollIdle(newPhase == .idle)
+                    if oldPhase == .interacting, newPhase != .interacting {
+                        finishPullGesture()
+                    }
+                    startRefreshIfSettled()
                 }
         } else {
             list(includeLegacyOffsetProbe: true)
                 .coordinateSpace(.named(coordinateSpaceName))
                 .onPreferenceChange(ChatPullOffsetPreferenceKey.self) { offset in
-                    updatePullDistance(max(0, offset))
+                    refreshState.updatePullDistance(max(0, offset))
+                    startRefreshIfSettled()
                 }
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 8).onEnded { _ in
-                        finishPullGesture()
-                    }
+                    DragGesture(minimumDistance: 8)
+                        .onChanged { _ in refreshState.setScrollIdle(false) }
+                        .onEnded { _ in
+                            refreshState.setScrollIdle(true)
+                            finishPullGesture()
+                        }
                 )
         }
     }
@@ -1356,40 +1458,21 @@ private struct ChatPullToRefreshScrollView<Content: View>: View {
         .scrollBounceBehavior(.always)
         .scrollDismissesKeyboard(.interactively)
         .environment(\.defaultMinListRowHeight, 0)
-    }
-
-    private func updatePullDistance(_ distance: CGFloat) {
-        guard !isRefreshing else { return }
-        pullDistance = distance
-        if distance > 0.5 {
-            visualState = .pulling(progress: KordiSyncMarkGeometry.pullProgress(
-                for: distance,
-                triggerDistance: ChatPullToRefreshBehavior.triggerDistance
-            ))
-        } else if visualState != .idle {
-            visualState = .idle
-        }
+        .onDisappear { refreshState.cancelPendingRefresh() }
     }
 
     private func finishPullGesture() {
-        guard ChatPullToRefreshBehavior.shouldStart(
-            distance: pullDistance,
-            isRefreshing: isRefreshing
-        ) else { return }
-        beginRefresh()
+        guard refreshState.beginRefresh() else { return }
+        startRefreshIfSettled()
     }
 
-    private func beginRefresh() {
-        guard !isRefreshing else { return }
-        isRefreshing = true
-        pullDistance = 0
-        visualState = .refreshing
+    private func startRefreshIfSettled() {
+        guard refreshState.takePendingRefresh() else { return }
         Task {
             await onRefresh()
-            withAnimation(.smooth(duration: 0.24)) {
-                isRefreshing = false
-                visualState = .idle
-            }
+            // Do not give refreshed rows an animation transaction. The toolbar
+            // owns its own motion, independently of list content and identity.
+            refreshState.finishRefresh()
         }
     }
 }
@@ -1402,7 +1485,7 @@ private struct ChatPullOffsetPreferenceKey: PreferenceKey {
     }
 }
 
-private struct ChatCircularSwipeAction: Identifiable {
+struct ChatCircularSwipeAction: Identifiable {
     let id: String
     let label: String
     let systemImage: String
@@ -1605,7 +1688,7 @@ private struct ChatCircularSwipeActionsModifier: ViewModifier {
     }
 }
 
-private extension View {
+extension View {
     func circularChatSwipeActions(
         rowID: String,
         activeRowID: Binding<String?>,
@@ -1628,11 +1711,20 @@ private extension View {
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
             .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(Color(uiColor: .separator).opacity(0.45))
-                    .frame(height: 0.5)
+                ChatListSeparator()
                     .padding(.leading, separatorLeading)
             }
+    }
+}
+
+private struct ChatListSeparator: View {
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(uiColor: .separator).opacity(0.55))
+            .frame(height: 1 / displayScale)
+            .accessibilityHidden(true)
     }
 }
 
@@ -1706,4 +1798,49 @@ private struct ErrorBanner: View {
     NavigationStack { ChatHomeView(channel: .contact) }
         .environmentObject(AppModel(previewMode: true))
         .tint(KordiChatTheme.classic.accent)
+}
+
+/// A channel an admin asked to dissolve, with its group.
+extension View {
+    /// The "Delete <name>?" confirmation for Delete chat on a closed chat.
+    func closedChatDeleteConfirmation(
+        _ target: Binding<ClosedChatDeleteTarget?>,
+        onDeleted: @escaping (ClosedChatDeleteTarget) -> Void = { _ in }
+    ) -> some View {
+        modifier(ClosedChatDeleteConfirmation(target: target, onDeleted: onDeleted))
+    }
+}
+
+private struct ClosedChatDeleteConfirmation: ViewModifier {
+    @EnvironmentObject private var model: AppModel
+    @Binding var target: ClosedChatDeleteTarget?
+    let onDeleted: (ClosedChatDeleteTarget) -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            target.map { "Delete \($0.displayName)?" } ?? "",
+            isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+            titleVisibility: .visible,
+            presenting: target
+        ) { presented in
+            Button("Delete chat", role: .destructive) {
+                target = nil
+                Task { if await model.deleteClosedChat(presented) { onDeleted(presented) } }
+            }
+            Button("Cancel", role: .cancel) { target = nil }
+        } message: { presented in
+            // Nobody else is left in a chat with a deleted account.
+            if case .channel(let conversation) = presented, conversation.kind == .person {
+                Text("It leaves your chat list.")
+            } else {
+                Text("It leaves your chat list. Others keep it.")
+            }
+        }
+    }
+}
+
+struct ChannelDissolveTarget: Identifiable {
+    let conversation: ConversationSummary
+    let space: GroupSpaceSummary
+    var id: String { conversation.sessionId }
 }

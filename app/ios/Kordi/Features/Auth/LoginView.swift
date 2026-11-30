@@ -36,9 +36,8 @@ struct LoginView: View {
     private enum Field { case displayName, email, password, confirmPassword, verificationCode }
     private enum Submission: Equatable { case form, social(CloudOAuthProvider) }
 
-    init() {
-        let startsInSignup = ProcessInfo.processInfo.arguments.contains("--preview-signup")
-        _mode = State(initialValue: startsInSignup ? .signup : .login)
+    init(signup: Bool = ProcessInfo.processInfo.arguments.contains("--preview-signup")) {
+        _mode = State(initialValue: signup ? .signup : .login)
     }
 
     var body: some View {
@@ -51,12 +50,6 @@ struct LoginView: View {
                         divider
                         modePicker
                         form
-
-                        Text("Use the same Kordi account on iPhone and Mac.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 28)
@@ -87,7 +80,7 @@ struct LoginView: View {
         return parts.count == 2 && !parts[0].isEmpty && parts[1].contains(".") && !cleanEmail.contains(where: \.isWhitespace)
     }
     private var canSubmit: Bool {
-        !isBusy && emailIsValid && password.count >= 8 && (!isSignup || password == confirmPassword)
+        !isBusy && emailIsValid && password.count >= 8 && (!isSignup || (KordiLoginCopy.isStrongPassword(password) && password == confirmPassword))
             && (!isVerifying || (verificationCode.utf8.count == 6 && verificationCode.utf8.allSatisfy { (48...57).contains($0) }))
     }
     private var generatedAvatarPreviewURL: String? {
@@ -105,7 +98,7 @@ struct LoginView: View {
             KordiMark(size: dynamicTypeSize.isAccessibilitySize ? 62 : 74)
 
             VStack(spacing: 7) {
-                Text(isSignup ? "Create your account" : "Welcome to Kordi")
+                Text(KordiLoginCopy.title(signup: isSignup))
                     .font(dynamicTypeSize.isAccessibilitySize ? .title.bold() : .largeTitle.bold())
                     .tracking(-0.6)
                     .multilineTextAlignment(.center)
@@ -121,7 +114,7 @@ struct LoginView: View {
     }
 
     private var headerSubtitle: String {
-        if dynamicTypeSize.isAccessibilitySize { return "People and agents, together." }
+        if let notice = KordiLoginCopy.subtitle(signup: isSignup, accessibility: dynamicTypeSize.isAccessibilitySize) { return notice }
         return isSignup
             ? "Sign up for Next-generation Supercollaboration"
             : "Building Next-generation Supercollaboration"
@@ -345,8 +338,8 @@ struct LoginView: View {
     }
 
     private var passwordHint: String? {
-        guard isSignup, !password.isEmpty, password.count < 8 else { return nil }
-        return "Use at least 8 characters."
+        guard isSignup, !password.isEmpty, !KordiLoginCopy.isStrongPassword(password) else { return nil }
+        return KordiLoginCopy.passwordRuleHint
     }
 
     private var confirmationHint: String? {

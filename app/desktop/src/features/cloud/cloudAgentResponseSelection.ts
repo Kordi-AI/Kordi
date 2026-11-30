@@ -1,3 +1,4 @@
+import { isAgentExchangeControlText } from './agentExchangeOutcome';
 import type { CloudMessage } from './authClient';
 import {
   isCloudAgentControlMessage,
@@ -22,7 +23,9 @@ export function selectVisibleCloudAgentResponses(
   for (const message of messages) {
     const response = parseCloudAgentResponse(message.body);
     if (!response || response.executionClaimId) continue;
-    if (response.deliveryState === 'processing') {
+    // An exchange slot row, or a task slot waiting on an exchange, has no
+    // heartbeat: the server always ends it.
+    if (response.deliveryState === 'processing' && !response.requestId.startsWith('agent-exchange:') && !response.agentExchangeStatus) {
       const createdAtMs = Date.parse(message.createdAt);
       if (
         !Number.isFinite(createdAtMs)
@@ -85,8 +88,10 @@ export function selectVisibleCloudAgentResponses(
     responseRequestIds.add(response.requestId);
     if (response.deliveryState !== 'processing') {
       terminalResponseRequestIds.add(response.requestId);
-      return true;
+      return response.deliveryState !== 'complete'
+        || (!response.synchronizationOnly && !isAgentExchangeControlText(response.text));
     }
+    if (response.synchronizationOnly || isAgentExchangeControlText(response.text, true)) return false;
     return !hasCompletedLocalResponse(response.requestId);
   });
   return { visibleMessages, responseRequestIds, terminalResponseRequestIds };

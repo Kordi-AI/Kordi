@@ -1,11 +1,14 @@
 import { CalendarCheck, CalendarClock, Check, ChevronRight, MapPin, Vote, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ErrorLine } from '@/components/ui/ErrorLine';
 import { cn } from '@/lib/utils';
 import { planCardAction, type PlanCardActionRequest } from '@/features/cloud/planCardClient';
 import { cloudAvatarImageUrl } from '@/features/cloud/avatar';
-import { loadSession } from '@/features/cloud/session';
-import type { MessagePlanCard, MessagePlanCardOption } from '@/kordi-app/types/message';
-import { planCardView } from '@/features/cloud/planCardSnapshot';
+import { cachedSessionSnapshot, loadSession } from '@/features/cloud/session';
+import type { Message, MessagePlanCard, MessagePlanCardOption } from '@/kordi-app/types/message';
+import { FacilitatorCardContent } from './facilitatorCard';
+import { GroupJoinRequestCardContent } from './groupJoinRequestCard';
+import { compactCount, planCardAttendance, planCardCountsLabel, planCardView } from '@/features/cloud/planCardSnapshot';
 import { shouldLoadAvatarThroughNativeProxy, useRemoteAvatarImage } from './remoteAvatarImage';
 import { PlanCardChangeTimeDialog } from './planCardChangeTime';
 import { planCardReviseRequest } from './planCardRevise';
@@ -40,7 +43,7 @@ function initials(name: string): string {
  * initials when the account has none. Remote images load through the desktop
  * proxy so plan cards match every other avatar in the app.
  */
-function PlanCardAvatar({ name, avatarUrl, className }: { name: string; avatarUrl?: string | null; className?: string }) {
+export function PlanCardAvatar({ name, avatarUrl, className }: { name: string; avatarUrl?: string | null; className?: string }) {
   const imageUrl = cloudAvatarImageUrl(avatarUrl);
   const needsNativeProxy = shouldLoadAvatarThroughNativeProxy(imageUrl);
   const remoteAvatar = useRemoteAvatarImage(imageUrl, needsNativeProxy);
@@ -75,10 +78,17 @@ function leadingOption(options: MessagePlanCardOption[]): MessagePlanCardOption 
   return best;
 }
 
+export function TranscriptCardContent({ message }: { message: Message }) {
+  if (message.facilitatorCard) return <FacilitatorCardContent snapshot={message.facilitatorCard} />;
+  if (message.groupJoinRequest) return <GroupJoinRequestCardContent snapshot={message.groupJoinRequest} />;
+  if (!message.planCard) return null;
+  return <PlanCardContent card={message.planCard} conversationId={message.reactionConversationId} />;
+}
+
 /**
- * The shared plan card PiP manages for a chat. The snapshot comes from PiP's
+ * The shared plan card the System agent manages for a chat. The snapshot comes from its
  * message; buttons act for the signed-in member, and the card refreshes for
- * everyone through the same message. PiP decides in chat what happens next.
+ * everyone through the same message. The System agent decides in chat what happens next.
  */
 
 export function PlanCardContent({
@@ -91,7 +101,11 @@ export function PlanCardContent({
   /** The cloud chat the card lives in; the organizer needs it to change the time. */
   conversationId?: string | null;
 }) {
-  const [sessionAccountId, setSessionAccountId] = useState<string | null>(ownAccountId ?? null);
+  // Start from the session already loaded, so the card paints with its answer buttons in the
+  // first frame instead of growing a row (and moving the transcript) when the session resolves.
+  const [sessionAccountId, setSessionAccountId] = useState<string | null>(
+    () => ownAccountId ?? cachedSessionSnapshot()?.accountId ?? null,
+  );
   useEffect(() => {
     if (ownAccountId) return;
     let cancelled = false;
@@ -303,14 +317,10 @@ export function PlanCardContent({
           }}
         />
       ) : null}
-      {notice || calendarHint ? <div className={notice ? "app-plan-card-notice" : "app-plan-card-guidance"} role="status">{notice ?? calendarHint}</div> : null}
+      {notice ? <ErrorLine className="mt-0" role="status">{notice}</ErrorLine>
+        : calendarHint ? <div className="app-plan-card-guidance" role="status">{calendarHint}</div> : null}
     </section>
   );
-}
-
-function compactCount(value: number): string {
-  if (value < 1000) return String(value);
-  return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`;
 }
 
 type PeopleSection = { title: string; people: { id: string; name: string; organizer: boolean; avatarUrl?: string | null }[] };
@@ -380,12 +390,11 @@ function PlanCardAttendees({ participants, ownAccountId, open, onToggle }: {
   open: boolean;
   onToggle: () => void;
 }) {
-  const going = participants.filter((participant) => participant.rsvp === 'yes');
-  const declined = participants.filter((participant) => participant.rsvp === 'no');
-  const waiting = participants.filter((participant) => participant.rsvp === 'pending');
+  const attendance = planCardAttendance(participants);
+  const { going, declined, waiting } = attendance;
   const shown = [...going, ...waiting, ...declined].slice(0, 4);
   const hidden = participants.length - shown.length;
-  const counts = [`${compactCount(going.length)} going`, ...(declined.length ? [`${compactCount(declined.length)} can't`] : []), ...(waiting.length ? [`${compactCount(waiting.length)} no reply`] : [])].join(' · ');
+  const counts = planCardCountsLabel(attendance);
   const toPeople = (list: typeof participants) => list.map((participant) => ({ id: participant.participantId, name: participant.displayName, organizer: participant.organizer, avatarUrl: participant.avatarUrl }));
   return (
     <div className="app-plan-card-attendees-wrap">

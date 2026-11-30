@@ -1,6 +1,6 @@
 use crate::types::ThinkingLevel;
 
-pub const DEFAULT_OPENAI_MODEL_ID: &str = "gpt-6.1-sol";
+pub const DEFAULT_OPENAI_MODEL_ID: &str = "gpt-6.2-sol";
 /// The model a Claude account opens on when no model was chosen.
 pub const DEFAULT_ANTHROPIC_MODEL_ID: &str = "claude-sonnet-5-5";
 
@@ -47,9 +47,9 @@ mod tests {
     use super::{DEFAULT_ANTHROPIC_MODEL_ID, parse_model_arg};
 
     #[test]
-    fn openai_default_model_is_gpt_61_sol() {
-        assert_eq!(parse_model_arg(Some("openai"), None).1, "gpt-6.1-sol");
-        assert_eq!(parse_model_arg(Some("openai-codex"), None).1, "gpt-6.1-sol");
+    fn openai_default_model_is_gpt_62_sol() {
+        assert_eq!(parse_model_arg(Some("openai"), None).1, "gpt-6.2-sol");
+        assert_eq!(parse_model_arg(Some("openai-codex"), None).1, "gpt-6.2-sol");
     }
 
     #[test]

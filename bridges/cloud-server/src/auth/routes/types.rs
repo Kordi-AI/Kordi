@@ -72,6 +72,8 @@ pub struct OAuthStartResponse {
 
 #[derive(Debug, Serialize)]
 pub struct AuthCapabilitiesResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub admission: Option<serde_json::Value>,
     pub password: bool,
     #[serde(rename = "oauthProviders")]
     pub oauth_providers: Vec<&'static str>,
@@ -80,18 +82,21 @@ pub struct AuthCapabilitiesResponse {
     /// Connectors section when it is absent.
     #[serde(rename = "connectorsVersion", skip_serializing_if = "Option::is_none")]
     pub connectors_version: Option<u32>,
-    /// Present when the account memory routes exist (#1710).
+    /// Present when the account memory routes exist (#1710). 3: categories,
+    /// profile routing and several cards per memory; 4: one to three
+    /// categories per memory and a sensitivity level (see docs/memory.md).
     #[serde(rename = "memoryVersion")]
     pub memory_version: u32,
-    /// Present when the Common ground routes can build cards (#1847).
-    #[serde(
-        rename = "commonGroundVersion",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub common_ground_version: Option<u32>,
+    /// `commonGroundVersion` when the Common ground routes can build cards
+    /// (#1847), and `commonGroundNearbyVersion` with it (#2100).
+    #[serde(flatten)]
+    pub common_ground: crate::common_ground::Capabilities,
     /// Present when `/v1/cloud/contacts/:account_id/profile` exists (#1945).
     #[serde(rename = "contactProfileVersion")]
     pub contact_profile_version: u32,
+    /// Present when `/v1/cloud/contacts/:account_id/permissions` exists.
+    #[serde(rename = "contactPermissionsVersion")]
+    pub contact_permissions_version: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]

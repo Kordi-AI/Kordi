@@ -1,4 +1,5 @@
 import type { MessageMention } from '@/kordi-app/types';
+import { isFacilitatorHandoffRequestId, isSystemAgentAccountId, KORDI_FACILITATOR_MENTION_TARGET_ID } from '@/features/systemAgent/systemAgentIdentity';
 import type { CloudGroupControlEnvelope, CloudGroupParticipant } from './cloudGroupMessages';
 
 export type CloudGroupAgentTarget = { ownerAccountId: string; agentId: string };
@@ -48,13 +49,16 @@ function tokens(text: string): string[] {
 export function cloudGroupHumanAgentTarget(message: GroupMessage, participants: readonly CloudGroupParticipant[]): CloudGroupAgentTarget | null {
   if (message.senderKind === 'agent' || message.forkSnapshot || message.messageAction?.kind === 'forward') return null;
   const sender = clean(message.senderAccountId);
+  // Approval already queued this addressed request.
+  if (isSystemAgentAccountId(sender) && isFacilitatorHandoffRequestId(message.id)) return null;
   if (!participants.some((p) => p.accountId === sender)) return null;
   const agent = clean(message.targetCloudAgentId);
   const owner = clean(message.targetCloudAgentOwnerAccountId);
   const explicit = agent || owner ? targetForIds(agent, owner, sender, participants) : null;
   if ((agent || owner) && !explicit) return null;
   const mentions = message.mentions ?? [];
-  const agentMentions = mentions.filter((m) => m.targetKind === 'agent');
+  // A Facilitator mention is answered by the System agent itself, never routed to a person's agent.
+  const agentMentions = mentions.filter((m) => m.targetKind === 'agent' && m.targetIdentityId?.trim() !== KORDI_FACILITATOR_MENTION_TARGET_ID);
   if (agentMentions.length) {
     const targets = agentMentions.map((m) => mentionTarget(m, message, participants));
     if (targets.some((t) => !t)) return null;

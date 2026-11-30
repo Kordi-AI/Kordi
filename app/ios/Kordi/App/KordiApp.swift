@@ -25,6 +25,8 @@ final class KordiAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
     ) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         coldLaunchNotificationPayload = launchOptions?[.remoteNotification] as? [AnyHashable: Any]
+        // Before launch ends: location events that relaunch the app, and the refresh task.
+        CommonGroundNearbyLocator.shared.launch()
         return true
     }
 
@@ -33,10 +35,7 @@ final class KordiAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
     ) {
         let token = deviceToken.map { String(format: "%02x", $0) }.joined()
-        NotificationCenter.default.post(
-            name: .kordiDidRegisterForRemoteNotifications,
-            object: token
-        )
+        NotificationCenter.default.post(name: .kordiDidRegisterForRemoteNotifications, object: token)
     }
 
     func userNotificationCenter(
@@ -113,6 +112,7 @@ struct KordiApp: App {
         WindowGroup {
             RootView(hasTopAccessory: showsPreviewThemeControls || callCoordinator.isMinimized)
                 .kordiLinkHandling(openConnectors: openConnectorsSettings) // Connectors and shared document links
+                .groupInviteHandling()
                 .environmentObject(model)
                 .environmentObject(callCoordinator)
                 .environmentObject(notificationCoordinator)
@@ -193,9 +193,8 @@ struct KordiApp: App {
                     callCoordinator.receive(callSnapshots: [call])
                 }
                 .onReceive(model.$account) { account in
-                    if account != nil {
-                        callCoordinator.configure(model: model)
-                    }
+                    if account != nil { callCoordinator.configure(model: model) }
+                    ProfileDeviceSync.shared.accountChanged(model)
                     notificationCoordinator.accountDidChange()
                 }
                 .onReceive(model.$conversations) { _ in
@@ -265,7 +264,7 @@ private struct MinimizedCallBar: View {
             HStack(spacing: 12) {
                 Image(systemName: hasVideo ? "video.fill" : "phone.fill")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(chatTheme.accentForeground)
                     .frame(width: 34, height: 34)
                     .background(chatTheme.accent.gradient, in: Circle())
 
@@ -400,6 +399,10 @@ private struct RootView: View {
 #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--preview-native-design") {
             NativeDesignPreview()
+        } else if ContactPermissionsAvailability.isPreviewRequested() {
+            ContactPermissionsPreviewHost()
+        } else if ProcessInfo.processInfo.arguments.contains(ContactBlockedPreviewHost.argument) {
+            ContactBlockedPreviewHost()
         } else if ProcessInfo.processInfo.arguments.contains("--preview-contacts") {
             NavigationStack {
                 ContactsView()
@@ -408,6 +411,13 @@ private struct RootView: View {
             AgentSubsessionStopPreviewView()
         } else if ProcessInfo.processInfo.arguments.contains("--preview-appearance") {
             AppearanceSettingsPreview()
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-privacy-settings") {
+            PrivacySettingsPreview()
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-delete-account")
+            || ProcessInfo.processInfo.arguments.contains("--preview-delete-account-confirm") {
+            DeleteAccountPreview()
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-settings-about") {
+            AccountSheet()
         } else if ProcessInfo.processInfo.arguments.contains("--preview-profile") {
             ProfileSettingsPreview()
         } else if ConnectorsAvailability.isPreviewRequested() {
@@ -418,6 +428,8 @@ private struct RootView: View {
             MemorySettingsPreview()
         } else if ProcessInfo.processInfo.arguments.contains("--preview-devices") {
             ActiveSessionsPreview()
+        } else if let safetyPreview = SafetyPreview.requested {
+            SafetyPreviewHost(kind: safetyPreview)
         } else if ProcessInfo.processInfo.arguments.contains("--preview-account") {
             AccountSheet()
         } else if ProcessInfo.processInfo.arguments.contains("--preview-authentication") {
@@ -439,10 +451,8 @@ private struct RootView: View {
             || ProcessInfo.processInfo.arguments.contains("--preview-group-call")
             || ProcessInfo.processInfo.arguments.contains("--preview-media")
             || ProcessInfo.processInfo.arguments.contains("--preview-media-messages")
-            || ProcessInfo.processInfo.arguments.contains("--preview-media-expanded")
-            || ProcessInfo.processInfo.arguments.contains("--preview-media-separated")
-            || ProcessInfo.processInfo.arguments.contains("--preview-photo-send")
-            || ProcessInfo.processInfo.arguments.contains("--preview-group-chat")
+            || ProcessInfo.processInfo.arguments.contains("--preview-media-expanded") || ProcessInfo.processInfo.arguments.contains("--preview-media-separated")
+            || ProcessInfo.processInfo.arguments.contains("--preview-photo-send") || ProcessInfo.processInfo.arguments.contains("--preview-group-chat")
             || ProcessInfo.processInfo.arguments.contains("--preview-group-detail")
             || ProcessInfo.processInfo.arguments.contains("--preview-group-memory")
             || ProcessInfo.processInfo.arguments.contains("--preview-group-invite")
@@ -522,11 +532,13 @@ private struct RootView: View {
                 LaunchingView()
                     .transition(.opacity)
             case .signedOut:
-                LoginView()
+                WelcomeView()
                     .transition(.opacity)
             case .signedIn:
                 MainTabView(hasTopAccessory: hasTopAccessory)
                     .transition(.opacity)
+                    // Asks for the AI choice once after sign-in while it is undecided.
+                    .task(id: model.account?.accountId) { await model.refreshAIConsent(promptIfUnset: true) }
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.phase)
@@ -617,7 +629,6 @@ struct MainTabView: View {
                 .tint(chatTheme.accent)
         }
         .ignoresSafeArea(.container, edges: hasTopAccessory ? .bottom : .vertical)
-        .sensoryFeedback(.selection, trigger: selection)
         .task(id: notificationCoordinator.pendingCalendarEventID) {
             guard notificationCoordinator.pendingCalendarEventID != nil else { return }
             selection = .digest
@@ -629,6 +640,10 @@ struct MainTabView: View {
             selection = MainTab.destination(for: chat.kind)
             path = [.conversation(chat)]
             model.startedAgentChat = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .kordiCommonGroundHint)) { notification in
+            guard let hint = notification.object as? CommonGroundSyncHint else { return }
+            model.scheduleRoomGroupInvitationRefresh(for: hint)
         }
         .task(id: model.pendingThreadRoute) {
             guard let route = model.pendingThreadRoute else { return }
@@ -728,6 +743,7 @@ struct MainTabView: View {
         NavigationStack {
             ContactsView(
                 onOpenConversation: { path.append(.conversation($0)) },
+                onOpenGroup: { path.append(.group($0)) },
                 onOpenCommonGround: { path.append(.commonGround) }
             )
         }
@@ -773,6 +789,7 @@ struct MainTabView: View {
 
     private var pendingIncomingRequestCount: Int {
         model.contactRequests.lazy.filter { $0.isIncoming && $0.status == "pending" }.count
+            + model.roomGroupInvitations.count
     }
 
     private var unreadTabCounts: MainTabUnreadCounts {

@@ -35,6 +35,7 @@ use crate::server::ServerState;
 mod audience_paths_tests;
 mod audience_tests;
 mod broker_tests;
+mod calendar_consent_tests;
 mod completion_tests;
 mod declined_tests;
 mod defaults_tests;
@@ -54,6 +55,8 @@ mod refresh_tests;
 mod routes_tests;
 mod safety_tests;
 mod service_fixture;
+mod slack_channels_tests;
+mod slack_options_route_tests;
 mod sweep_tests;
 mod webhook_tests;
 
@@ -196,8 +199,9 @@ async fn signed_in_account(pool: &PgPool, label: &str) -> (String, String) {
     query(
         "INSERT INTO cloud_accounts \
          (account_id, display_name, primary_email, created_at, updated_at, avatar_source, \
-          avatar_style, avatar_seed, avatar_renderer_version, avatar_version, avatar_updated_at) \
-         VALUES ($1, $2, $3, $4, $4, 'generated', 'lorelei', $1, 'fixture', 1, $4)",
+          avatar_style, avatar_seed, avatar_renderer_version, avatar_version, avatar_updated_at, \
+          ai_consent_status) \
+         VALUES ($1, $2, $3, $4, $4, 'generated', 'lorelei', $1, 'fixture', 1, $4, 'allowed')",
     )
     .bind(&account_id)
     .bind(label)

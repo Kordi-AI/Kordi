@@ -1,8 +1,10 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { cn } from '@/lib/utils';
+import { settingsType } from '@/kordi-app/components/settingsType';
 import type { DesktopAuthProvider, DesktopAuthState } from '@/kordi-app/types';
 import { defaultCloudAuthClient } from '@/features/cloud/authClient';
 import type { CloudProviderAuthSnapshot } from '@/features/cloud/cloudAgentRuntimeTypes';
@@ -59,7 +61,7 @@ const defaultCloudSources: AuthPageCloudSources = {
   loadCatalog: () => createCloudProviderAuthApi().ompProviderCatalog(),
   loadSnapshots: loadCloudSnapshots,
   login: createCloudProviderLoginClient(),
-  callbackCapture: createDesktopLoginCallbackCapture(),
+  callbackCapture: isBrowserAppRuntime() ? null : createDesktopLoginCallbackCapture(),
   revokeSnapshot: revokeCloudSnapshot,
   openExternal: (url) => { void Promise.resolve(openDesktopExternalUrl(url)).catch(() => undefined); },
 };
@@ -134,7 +136,8 @@ export function AuthPage({
   initialLoginMethod = null,
 }: AuthPageProps) {
   const showHero = variant === 'gate';
-  const showNativeNote = !isNativeShell && variant === 'settings';
+  const browserApp = isBrowserAppRuntime();
+  const showNativeNote = !isNativeShell && !browserApp && variant === 'settings';
   const [cloudSnapshots, setCloudSnapshots] = useState<DisplayAuthSnapshot[]>([]);
   const knownLoginMethods = useRef(new Map<string, 'sign-in' | 'api-key'>());
   const [snapshotState] = useState(() => createAuthSnapshotState((snapshots) => {
@@ -152,6 +155,12 @@ export function AuthPage({
   const refreshCloudSnapshots = async () => {
     await snapshotState.refresh(async () => withKnownLoginMethods(await cloudSources.loadSnapshots(), knownLoginMethods.current));
   };
+  const refreshAccounts = () => {
+    if (!browserApp) onRefresh();
+    void refreshCloudSnapshots().catch((caught) => setCloudActionError(
+      caught instanceof Error ? caught.message : 'Could not refresh provider accounts.',
+    ));
+  };
   useEffect(() => {
     void snapshotState.refresh(async () => withKnownLoginMethods(await cloudSources.loadSnapshots(), knownLoginMethods.current))
       .catch(() => undefined);
@@ -161,6 +170,10 @@ export function AuthPage({
     [authState, cloudSnapshots, ompCatalog],
   );
   const configuredCount = visibleProviders.filter((item) => item.configured).length;
+  const reconnectChoices = useMemo(
+    () => cloudSnapshots.filter(snapshotNeedsReconnect).map((snapshot) => snapshot.authChoice),
+    [cloudSnapshots],
+  );
 
   const [currentRoute, setCurrentRoute] = useState<AuthRoute>(() => {
     const providerId = normalizeSelectedProviderId(initialDetailProviderId);
@@ -231,7 +244,7 @@ export function AuthPage({
   const content = (() => {
     if (showNativeNote) {
       return (
-        <div className="app-surface-muted rounded-[28px] px-5 py-5 text-sm text-slate-300">
+        <div className="app-surface-muted rounded-[28px] px-5 py-5 text-sm text-[color:var(--utility-muted-text)]">
           Native desktop sign-in appears here. Open `pnpm dev:desktop` to test provider login, saved accounts, logout, and browser callback flows.
         </div>
       );
@@ -239,7 +252,7 @@ export function AuthPage({
 
     if (isLoading || !ompCatalog) {
       return (
-        <div className="app-surface-muted rounded-[28px] px-5 py-5 text-sm text-slate-300">
+        <div className="app-surface-muted rounded-[28px] px-5 py-5 text-sm text-[color:var(--utility-muted-text)]">
           Loading providers…
         </div>
       );
@@ -249,12 +262,13 @@ export function AuthPage({
       return (
         <AuthProviderList
           providers={visibleProviders}
+          needsReconnect={reconnectChoices}
           notice={[
             catalogNotice,
-            authState ? null : LOCAL_ACCOUNTS_UNAVAILABLE_NOTICE,
+            authState || browserApp ? null : LOCAL_ACCOUNTS_UNAVAILABLE_NOTICE,
           ].filter(Boolean).join(' ') || null}
           onSelectProvider={openProviderDetail}
-          onRefresh={onRefresh}
+          onRefresh={refreshAccounts}
           variant={showHero ? 'gate' : 'settings'}
         />
       );
@@ -283,17 +297,19 @@ export function AuthPage({
         addRoute={currentRoute.type === 'detail' ? currentRoute.add ?? null : null}
         onAddRouteChange={(add) => setCurrentRoute((route) => (route.type === 'detail' ? { ...route, add } : route))}
         recentlyAdded={recentlyAdded}
-        needsReconnect={cloudSnapshots.filter(snapshotNeedsReconnect).map((snapshot) => snapshot.authChoice)}
+        needsReconnect={reconnectChoices}
         onAccountAdded={noteAccountAdded}
         onStartChat={canStartChat && !chatBlocked && provider ? () => startChat(provider) : undefined}
         onLoginCompleted={(snapshot, loginMethod) => {
           knownLoginMethods.current.set(snapshot.snapshotId, loginMethod);
-          noteAccountAdded(snapshot.authChoice);
+          // A reconnected account was renewed in place, so it is not new.
+          if (!cloudSnapshots.some((item) => item.authChoice === snapshot.authChoice)) noteAccountAdded(snapshot.authChoice);
+          // Replacing the expired copy also updates the composer's hosted accounts.
           snapshotState.complete(snapshotFromLogin(snapshot, loginMethod));
           void refreshCloudSnapshots().catch(() => undefined);
         }}
         onLogoutProvider={onLogoutProvider}
-        onRefreshAuth={onRefresh}
+        onRefreshAuth={refreshAccounts}
         onDismissGate={onDismissGate}
         onEnterChat={onEnterChat}
         onTestRoute={onTestRoute ?? testCloudProviderRoute}
@@ -339,7 +355,7 @@ export function AuthPage({
       </Button>
       <span aria-hidden="true" className="h-4 w-px bg-[color:var(--app-divider)]" />
       {layerTitle ? null : <AuthProviderGlyph providerId={provider.id} label={provider.label} size="sm" />}
-      <h1 className="m-0 min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-white">{layerTitle ?? provider.label}</h1>
+      <h1 className={cn('m-0 min-w-0 truncate', settingsType.heading)}>{layerTitle ?? provider.label}</h1>
       {!layerTitle && canStartChat ? (
         <AuthActionButton
           type="button"
@@ -402,10 +418,10 @@ export function AuthPage({
             <div className="flex min-h-0 w-full max-w-[600px] flex-col">
               <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
                 <div>
-                  <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.035em] text-white">
+                  <h1 className="text-[30px] font-semibold leading-tight tracking-[-0.035em] text-[color:var(--utility-foreground)]">
                     {configuredCount > 0 ? 'Your providers' : 'Connect a provider'}
                   </h1>
-                  <p className="mt-1.5 text-[13px] leading-5 text-slate-400">
+                  <p className="mt-1.5 text-[13px] leading-5 text-[color:var(--utility-muted-text)]">
                     {configuredCount > 0
                       ? 'Manage your accounts or continue to chat.'
                       : 'Choose a provider to start using models in Kordi.'}
@@ -440,7 +456,7 @@ export function AuthPage({
         <div className="app-auth-settings-page flex h-full min-h-0 w-full flex-col overflow-hidden" style={{ WebkitAppRegion: 'no-drag' as const }}>
           {showSettingsHeader && !showDetailPage ? (
             <div className="mb-5 shrink-0">
-              <div className="text-[18px] font-semibold tracking-tight text-white">Authentication</div>
+              <div className="text-[18px] font-semibold tracking-tight text-[color:var(--utility-foreground)]">Authentication</div>
             </div>
           ) : null}
 

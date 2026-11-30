@@ -1,4 +1,5 @@
 import { cloudGroupMemberJoins, cloudGroupMemberLeaves } from './cloudGroupMembershipCodec';
+import { decodeBase64UrlUtf8, encodeBase64UrlUtf8 } from './cloudBase64Url';
 import type {
   Contact,
   Conversation,
@@ -28,6 +29,7 @@ import { CLOUD_HOST_SENTINEL } from './cloudContactMapping';
 import { normalizeKordiId } from './kordiId';
 import { canonicalAvatarImageSource } from './canonicalAvatar';
 import { cloudAgentCanonicalIdentityId } from './cloudAgentIdentity';
+import { cloudAgentAvatarSeed } from './cloudAgentAvatar';
 export { cloudGroupAgentMentionHasResponse, cloudGroupAgentMentionResponseState, cloudGroupAgentMentionResponseStateFromRows, cloudGroupAgentMentionResponseStateFromSources } from './cloudGroupAgentResponseState';
 export type { CloudGroupAgentMentionResponseState } from './cloudGroupAgentResponseState';
 import { cloudGroupTransportParticipant, type CloudGroupActor, type CloudGroupParticipant } from './cloudGroupParticipantTypes';
@@ -263,7 +265,6 @@ function uniqueByAccount(
   return [...byAccountId.values()];
 }
 
-
 export function cloudGroupUniqueParticipants(participants: CloudGroupParticipant[]): CloudGroupParticipant[] {
   return uniqueByAccount(participants);
 }
@@ -351,7 +352,7 @@ export function cloudGroupAdminAccountIds(
   return [...new Set([
     cleanText(envelope.createdByAccountId),
     ...envelope.participants
-      .filter((participant) => participant.role === 'admin')
+      .filter((participant) => participant.role === 'admin' || participant.role === 'owner')
       .map((participant) => cleanText(participant.accountId)),
   ].filter(Boolean))];
 }
@@ -425,20 +426,6 @@ export function cloudGroupMemberJoinNoticeRequests(input: {
   });
 }
 
-function encodeBase64Url(value: string): string {
-  const bytes = new TextEncoder().encode(value);
-  let binary = '';
-  bytes.forEach((byte) => { binary += String.fromCharCode(byte); });
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
-function decodeBase64Url(value: string): string {
-  const padded = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
-  const binary = atob(padded);
-  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
-}
-
 export function encodeCloudGroupControl(input: CloudGroupControlEnvelope): string {
   const memberJoins = input.kind === 'group-invite' ? cloudGroupMemberJoins(input.memberJoins) : [];
   const memberLeaves = input.kind === 'group-update' ? cloudGroupMemberLeaves(input.memberLeaves) : [];
@@ -462,13 +449,13 @@ export function encodeCloudGroupControl(input: CloudGroupControlEnvelope): strin
     ...(memberJoins.length > 0 ? { memberJoins } : {}),
     ...(memberLeaves.length > 0 ? { memberLeaves } : {}),
   };
-  return `${CLOUD_GROUP_PREFIX}${encodeBase64Url(JSON.stringify(envelope))}`;
+  return `${CLOUD_GROUP_PREFIX}${encodeBase64UrlUtf8(JSON.stringify(envelope))}`;
 }
 
 export function parseCloudGroupControl(body: string): CloudGroupControlEnvelope | null {
   if (!body.startsWith(CLOUD_GROUP_PREFIX)) return null;
   try {
-    const parsed = JSON.parse(decodeBase64Url(body.slice(CLOUD_GROUP_PREFIX.length))) as Partial<CloudGroupControlEnvelope>;
+    const parsed = JSON.parse(decodeBase64UrlUtf8(body.slice(CLOUD_GROUP_PREFIX.length))) as Partial<CloudGroupControlEnvelope>;
     if (!['group-invite', 'group-message', 'group-update', 'group-title-update', 'session-title-update', 'group-avatar-update'].includes(parsed.kind ?? '')) return null;
     const kind = parsed.kind as CloudGroupControlKind;
     if (typeof parsed.groupId !== 'string' || !parsed.groupId.trim()) return null;
@@ -561,7 +548,7 @@ export function cloudGroupNormalizeParticipant(participant: CloudGroupParticipan
     agentId: cleanText(participant.agentId) || `cloud-agent:${accountId}`,
     agentDisplayName: cleanText(participant.agentDisplayName) || 'Kordi',
     agentAvatarUrl: syncableCloudGroupAvatarUrl(participant.agentAvatarUrl),
-    agentAvatarSeed: cleanText(participant.agentAvatarSeed) || cleanText(participant.agentId) || `cloud-agent:${accountId}`,
+    agentAvatarSeed: cloudAgentAvatarSeed({ agentId: cleanText(participant.agentId), ownerAccountId: accountId, profileSeed: participant.agentAvatarSeed }),
     role: participant.role ?? 'person',
   };
 }
@@ -576,7 +563,7 @@ export function cloudGroupSelfParticipant(account: CloudAccount, role: CloudGrou
     agentId: account.defaultAgent?.agentId ?? `cloud-agent:${account.accountId}`,
     agentDisplayName: account.defaultAgent?.displayName ?? 'Kordi',
     agentAvatarUrl: syncableCloudGroupAvatarUrl(account.defaultAgent ? canonicalAvatarImageSource(account.defaultAgent.avatar) : null),
-    agentAvatarSeed: account.defaultAgent?.avatar.seed ?? `cloud-agent:${account.accountId}`,
+    agentAvatarSeed: cloudAgentAvatarSeed({ agentId: account.defaultAgent?.agentId, ownerAccountId: account.accountId, profileSeed: account.defaultAgent?.avatar.seed }),
     role,
   };
 }
@@ -593,7 +580,7 @@ export function cloudGroupParticipantFromContact(contact: Contact, role: CloudGr
     agentId: contact.targetCloudAgentId ?? `cloud-agent:${accountId}`,
     agentDisplayName: contact.targetCloudAgentName ?? 'Kordi',
     agentAvatarUrl: syncableCloudGroupAvatarUrl(contact.targetCloudAgentAvatarUrl),
-    agentAvatarSeed: contact.targetCloudAgentAvatarSeed ?? contact.targetCloudAgentId ?? `cloud-agent:${accountId}`,
+    agentAvatarSeed: cloudAgentAvatarSeed({ agentId: contact.targetCloudAgentId, ownerAccountId: accountId, profileSeed: contact.targetCloudAgentAvatarSeed }),
     role,
   };
 }
@@ -615,7 +602,7 @@ export function cloudGroupParticipantFromConversationParticipant(
     agentId: cleanText(participant.defaultAgentId) || `cloud-agent:${accountId}`,
     agentDisplayName: cleanText(participant.defaultAgentDisplayName) || 'Kordi',
     agentAvatarUrl: syncableCloudGroupAvatarUrl(participant.defaultAgentAvatarUrl),
-    agentAvatarSeed: cleanText(participant.defaultAgentAvatarSeed) || `cloud-agent:${accountId}`,
+    agentAvatarSeed: cloudAgentAvatarSeed({ agentId: participant.defaultAgentId, ownerAccountId: accountId, profileSeed: participant.defaultAgentAvatarSeed }),
     role: participant.role || 'person',
   };
 }

@@ -47,7 +47,7 @@ pub(super) struct Agent {
 
 /// A decoded chat message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Decoded {
+pub(crate) struct Decoded {
     /// The id runs use for the message: the group envelope's own id when the
     /// message carries one, else the stored message id.
     pub id: Option<String>,
@@ -66,7 +66,7 @@ pub(super) struct Snapshot {
 
 /// `@Handle` for a member: the display name without spaces, which is what
 /// the clients' mention parsers match.
-pub(super) fn handle(display_name: &str) -> String {
+pub(crate) fn handle(display_name: &str) -> String {
     display_name
         .chars()
         .filter(|c| c.is_alphanumeric())
@@ -132,7 +132,7 @@ fn names_agent(message: &Value, agent_id: &str) -> bool {
 
 /// Decodes one stored message: its text blocks, the envelope id, whether an
 /// agent wrote it, and whether it mentions the agent.
-pub(super) fn decode(content: &Value, agent_id: &str, agent_name: &str) -> Decoded {
+pub(crate) fn decode(content: &Value, agent_id: &str, agent_name: &str) -> Decoded {
     let mut decoded = Decoded::default();
     let mut texts = Vec::new();
     // A voice message's speech goes through the fail-closed voice rule, never
@@ -266,21 +266,26 @@ pub(super) async fn build(
     .bind(&service)
     .fetch_all(pool)
     .await?;
-    let mut rows: Vec<MessageRow> = query_as(
+    // The agent never reads people its owner stopped from using it.
+    let mut rows: Vec<MessageRow> = query_as(&format!(
         "SELECT message.message_id::text, message.conversation_sequence,
                 message.sender_account_id, account.display_name, message.content,
                 message.created_at::text
          FROM cloud_chat_messages message
          JOIN cloud_accounts account ON account.account_id = message.sender_account_id
          WHERE message.conversation_id = $1 AND message.deleted_at IS NULL
+           AND account.ai_consent_status <> 'declined'
            AND message.conversation_sequence <= $2
-           AND message.message_kind IN ('text', 'voice')
+           AND message.message_kind IN ('text', 'voice') AND {allowed}
+           AND NOT cloud_accounts_blocked_either_way($4, message.sender_account_id)
          ORDER BY message.conversation_sequence DESC
          LIMIT $3",
-    )
+        allowed = crate::contact_permissions::agent_allowed_sql("$4", "message.sender_account_id"),
+    ))
     .bind(candidate.conversation_id)
     .bind(candidate.latest_sequence)
     .bind(SNAPSHOT_MESSAGES)
+    .bind(&agent.owner_account_id)
     .fetch_all(pool)
     .await?;
     rows.reverse();
@@ -319,7 +324,8 @@ pub(super) async fn build(
             "createdAt": created_at,
         }));
     }
-    let listed = crate::pip::context::pick_members(&members, |member| member.0.as_str(), &speakers);
+    let listed =
+        crate::system_agent::context::pick_members(&members, |member| member.0.as_str(), &speakers);
     let skills: Vec<&str> = agent
         .skills
         .as_array()

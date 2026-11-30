@@ -6,6 +6,7 @@ export function progressAction(tool: DesktopChatToolSnapshot) {
   const actions: Record<string, string> = {
     'Check disk usage': 'Checking disk usage', 'Check working directory': 'Checking the working directory',
     'Search web': 'Searching the web', 'Update repository': 'Updating the repository',
+    'Search conversations': 'Searching conversations', 'Read conversation': 'Reading a conversation',
     'Read file': 'Reading files', 'Read context': 'Reading context', 'Inspect file': 'Reading files',
     'Search code': 'Searching the codebase', 'Find files': 'Finding files', 'List files': 'Finding files',
     'Run tests': 'Running tests', 'Run lint': 'Running lint', 'Run typecheck': 'Checking types',
@@ -28,16 +29,20 @@ export function elapsedLabel(turn: DesktopChatTurnSnapshot, now: number) {
 }
 
 export function turnProgressLabel(turn: DesktopChatTurnSnapshot) {
+  // A reply that ended early keeps its text; its footer says how it ended, so
+  // the header reports the work done instead of a second status.
+  if (turn.completed && turn.ending) return elapsedLabel(turn, 0) ? 'Worked for' : 'Finished';
   if (turn.status === 'cancelling') return 'Stopping…';
   if (turn.status === 'cancelled') return 'Stopped';
   if (turn.status === 'retrying') return 'Retrying…';
   if (turn.status === 'compacting') return 'Compressing conversation…';
   if (turn.status === 'failed' || (turn.completed && !turn.succeeded)) return 'Needs attention';
+  if (!turn.completed && turn.agentExchangeStatus) return turn.agentExchangeStatus === 'waiting' ? 'Waiting' : 'Processing reply';
   if (turn.completed) return elapsedLabel(turn, 0) ? 'Worked for' : 'Finished';
   if (['waiting', 'waiting-approval', 'waiting_approval'].includes(turn.status)) return 'Waiting for approval';
   if (turn.hostedRunStatus === 'leased') return 'Starting…';
   if (turn.status === 'queued' || turn.hostedRunStatus === 'queued') return 'Queued…';
-  if (turn.pendingCollaborationAgentRequest && !turn.localExecutionStarted && !turn.tools.length && !turn.thinkingText) return 'Waiting for agent';
+  if (turn.pendingCollaborationAgentRequest && turn.hostedRunStatus !== 'running' && !turn.localExecutionStarted && !turn.tools.length && !turn.thinkingText) return 'Waiting';
   const active = turn.tools.filter(progressToolIsActive);
   if (active.length) {
     const actions = [...new Set(active.map(progressAction))];
@@ -52,6 +57,7 @@ export function settledProgressLabel(tools: DesktopChatToolSnapshot[], unavailab
   const labels: Record<string, string> = {
     'Check disk usage': 'Checked disk usage', 'Check working directory': 'Checked the working directory',
     'Search web': 'Searched the web', 'Update repository': 'Updated the repository',
+    'Search conversations': 'Searched conversations', 'Read conversation': 'Read a conversation',
     'Read file': 'Read files', 'Read context': 'Read context', 'Inspect file': 'Read files',
     'Search code': 'Searched the codebase', 'Find files': 'Found files', 'List files': 'Listed files',
     'Run tests': 'Ran tests', 'Run lint': 'Ran lint', 'Run typecheck': 'Checked types',

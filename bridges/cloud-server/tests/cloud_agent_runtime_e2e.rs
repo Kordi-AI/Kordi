@@ -10,7 +10,9 @@ use std::time::Duration;
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use base64::Engine as _;
-use kordi_cloud_server::auth::rate_limit::{CloudRateLimitConfig, CloudRateLimiter};
+use kordi_cloud_server::auth::rate_limit::{
+    BudgetOverrides, CloudRateLimitConfig, CloudRateLimiter,
+};
 use kordi_cloud_server::chat_sync::models::{
     ConversationKind, CreateConversationRequest, SendMessageRequest,
 };
@@ -19,6 +21,9 @@ use kordi_cloud_server::pg::init_pool;
 use kordi_cloud_server::server::{router_with_rate_limiter, ServerState};
 use serde_json::{json, Value};
 use tower::util::ServiceExt;
+
+/// Sign-up requires mixed case and a number, so every fixture account uses this.
+const TEST_PASSWORD: &str = "Correct-horse-7";
 
 static INIT_POOL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -40,12 +45,14 @@ async fn try_pool() -> Option<sqlx_postgres::PgPool> {
 
 fn test_router(state: Arc<ServerState>) -> axum::Router {
     let limiter = CloudRateLimiter::memory(CloudRateLimitConfig {
-        per_ip_limit: 10_000,
-        per_ip_window: Duration::from_secs(60),
         per_email_failure_limit: 5,
         per_email_lockout: Duration::from_secs(900),
         per_email_global_failure_limit: 50,
-    });
+    })
+    .with_budget_overrides(BudgetOverrides::unauthenticated(
+        10_000,
+        Duration::from_secs(60),
+    ));
     router_with_rate_limiter(state, limiter)
 }
 
@@ -143,7 +150,7 @@ async fn signup(router: &axum::Router, prefix: &str, display_name: &str) -> Test
             Body::from(
                 signup_email_fixture::with_proof(json!({
                     "email": email,
-                    "password": "correct horse",
+                    "password": TEST_PASSWORD,
                     "displayName": display_name,
                     "avatarSeed": "agent_runtime_avatar",
                 }))
@@ -155,10 +162,21 @@ async fn signup(router: &axum::Router, prefix: &str, display_name: &str) -> Test
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
     let body = read_json(response).await;
-    TestAccount {
+    let account = TestAccount {
         account_id: body["account"]["accountId"].as_str().unwrap().to_string(),
         token: body["session"]["token"].as_str().unwrap().to_string(),
-    }
+    };
+    // People in these tests allowed AI; background work and other people's
+    // requests to their agents need it (docs/development/ai-consent.md).
+    let mut allow = post_json_with_token(
+        "/v1/cloud/account/ai-consent",
+        &account.token,
+        json!({"status": "allowed"}),
+    );
+    *allow.method_mut() = axum::http::Method::PUT;
+    let response = router.clone().oneshot(allow).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    account
 }
 
 async fn accept_contacts(router: &axum::Router, from: &TestAccount, to: &TestAccount) {
@@ -381,16 +399,24 @@ use object_store::*;
 
 #[path = "cloud_agent_runtime_e2e/artifacts.rs"]
 mod artifacts;
+#[path = "cloud_agent_runtime_e2e/attachment_response_headers.rs"]
+mod attachment_response_headers;
 #[path = "cloud_agent_runtime_e2e/attachments.rs"]
 mod attachments;
 #[path = "cloud_agent_runtime_e2e/avatar_assets.rs"]
 mod avatar_assets;
 #[path = "cloud_agent_runtime_e2e/calendar.rs"]
 mod calendar;
+#[path = "cloud_agent_runtime_e2e/calendar_availability.rs"]
+mod calendar_availability;
+#[path = "cloud_agent_runtime_e2e/calendar_member_availability.rs"]
+mod calendar_member_availability;
 #[path = "cloud_agent_runtime_e2e/claims.rs"]
 mod claims;
 #[path = "cloud_agent_runtime_e2e/cloud_subsessions.rs"]
 mod cloud_subsessions;
+#[path = "cloud_agent_runtime_e2e/desktop_factory_tasks.rs"]
+mod desktop_factory_tasks;
 #[path = "cloud_agent_runtime_e2e/desktop_import_tasks.rs"]
 mod desktop_import_tasks;
 #[path = "cloud_agent_runtime_e2e/desktop_reply_row.rs"]
@@ -399,14 +425,20 @@ mod desktop_reply_row;
 mod digest_mac_first;
 #[path = "cloud_agent_runtime_e2e/execution_ownership.rs"]
 mod execution_ownership;
+#[path = "cloud_agent_runtime_e2e/follow_up_subsessions.rs"]
+mod follow_up_subsessions;
 #[path = "cloud_agent_runtime_e2e/group_document_tools.rs"]
 mod group_document_tools;
+#[path = "cloud_agent_runtime_e2e/group_member_default_agent.rs"]
+mod group_member_default_agent;
 #[path = "cloud_agent_runtime_e2e/group_owner_admission.rs"]
 mod group_owner_admission;
 #[path = "cloud_agent_runtime_e2e/group_target_admission.rs"]
 mod group_target_admission;
 #[path = "cloud_agent_runtime_e2e/hosted_only_admission.rs"]
 mod hosted_only_admission;
+#[path = "cloud_agent_runtime_e2e/mac_first_new_groups.rs"]
+mod mac_first_new_groups;
 #[path = "cloud_agent_runtime_e2e/mac_first_routing.rs"]
 mod mac_first_routing;
 #[path = "cloud_agent_runtime_e2e/omp_state.rs"]
@@ -415,6 +447,8 @@ mod omp_state;
 mod proactive_mac_first;
 #[path = "cloud_agent_runtime_e2e/provider_auth.rs"]
 mod provider_auth;
+#[path = "cloud_agent_runtime_e2e/refused_direct_request.rs"]
+mod refused_direct_request;
 #[path = "cloud_agent_runtime_e2e/runner.rs"]
 mod runner;
 #[path = "cloud_agent_runtime_e2e/sandboxes.rs"]
@@ -443,6 +477,8 @@ mod terminal_backfill;
 #[path = "cloud_agent_runtime_e2e/attachment_backfill.rs"]
 mod attachment_backfill;
 
+#[path = "cloud_agent_runtime_e2e/project_removal.rs"]
+mod project_removal;
 #[path = "cloud_agent_runtime_e2e/project_routing.rs"]
 mod project_routing;
 #[path = "cloud_agent_runtime_e2e/projects.rs"]
@@ -450,3 +486,10 @@ mod projects;
 
 #[path = "common/signup_email.rs"]
 mod signup_email_fixture;
+
+#[path = "cloud_agent_runtime_e2e/agent_exchanges.rs"]
+mod agent_exchanges;
+#[path = "cloud_agent_runtime_e2e/agent_plan_cards.rs"]
+mod agent_plan_cards;
+#[path = "cloud_agent_runtime_e2e/agent_plan_cards_resume.rs"]
+mod agent_plan_cards_resume;

@@ -19,7 +19,7 @@ import {
 } from '@/lib/desktopMemory';
 import { isNativeDesktopShell } from '@/lib/desktop';
 
-import { isMemoryCategory } from './memoryCategory';
+import { normalizeMemoryCategories } from './memoryCategory';
 import type { MemoryClient } from './memoryClient';
 import { loadMemoryOriginSources, type MemoryOriginSources } from './memoryOrigin';
 import type { MemoryCard } from './memoryOrganizerModel';
@@ -36,7 +36,7 @@ export type AccountMemoryAuthClient = Pick<CloudAuthClient, 'request' | 'me'>;
 export type AccountMemoryRoutes = Pick<
   CloudMemoryClient,
   'list' | 'create' | 'update' | 'remove' | 'forgetAll' | 'settings' | 'updateSettings'
-> & Partial<Pick<CloudMemoryClient, 'patch'>>;
+> & Partial<Pick<CloudMemoryClient, 'patch' | 'extractImport'>>;
 
 /** Memory commands of the desktop shell. They only exist in the native shell. */
 export type AccountMemoryDesktop = {
@@ -93,7 +93,7 @@ const nativeDesktop: AccountMemoryDesktop = {
 
 type RoutingFields = Pick<
   CloudMemory,
-  'category' | 'declarationType' | 'confidence' | 'profileId' | 'profileKind' | 'profileIds' | 'excludedProfileIds'
+  'category' | 'categories' | 'declarationType' | 'confidence' | 'profileId' | 'profileKind' | 'profileIds' | 'excludedProfileIds'
 >;
 
 function idList(value: unknown): string[] | undefined {
@@ -103,7 +103,11 @@ function idList(value: unknown): string[] | undefined {
 
 /** Copies the routing fields a server sent; an unknown category is dropped so the row shows no chip. */
 function withRouting(lesson: MemoryLesson, entry: RoutingFields): MemoryLesson {
-  if (isMemoryCategory(entry.category)) lesson.category = entry.category;
+  const categories = normalizeMemoryCategories(entry.categories, entry.category);
+  if (categories.length > 0) {
+    lesson.category = categories[0];
+    if (Array.isArray(entry.categories) && entry.categories.length > 0) lesson.categories = categories;
+  }
   if (entry.declarationType) lesson.declarationType = entry.declarationType;
   if (entry.confidence !== undefined) lesson.confidence = entry.confidence;
   if (entry.profileId !== undefined) lesson.profileId = entry.profileId;
@@ -181,6 +185,12 @@ function accountLabelOf(account: CloudAccount | null): string {
  * to sync without blocking the settings page. Signed out, the client reads the
  * cache on this Mac and does not allow edits.
  */
+/** True when the request never got an answer from the server (offline, timeout, server down). */
+function unreachable(caught: unknown): boolean {
+  if (!(caught instanceof CloudAuthError)) return false;
+  return caught.code === 'network_error' || caught.status === 502 || caught.status === 503 || caught.status === 504;
+}
+
 export function createAccountMemoryClient(options: AccountMemoryClientOptions = {}): MemoryClient {
   let authClient = options.authClient ?? null;
   let memoryRoutes = options.memoryRoutes ?? null;
@@ -256,7 +266,14 @@ export function createAccountMemoryClient(options: AccountMemoryClientOptions = 
       if (!desktop.isNativeShell()) return [];
       return (await desktop.listLocal()).map(toLesson);
     }
-    const response = await memory().list(stored.token);
+    let response;
+    try {
+      response = await memory().list(stored.token);
+    } catch (caught) {
+      // The Mac keeps a synced copy; show it when the server cannot be reached.
+      if (!unreachable(caught) || !desktop.isNativeShell()) throw caught;
+      return (await desktop.listLocal()).map(toLesson);
+    }
     markSynced(stored);
     syncDesktop();
     return response.memories.map(({ memoryId, ...rest }) => toLesson({ lessonId: memoryId, ...rest }));
@@ -266,7 +283,13 @@ export function createAccountMemoryClient(options: AccountMemoryClientOptions = 
     async settings() {
       const stored = await session();
       if (!stored) return localSettings();
-      const settings = await memory().settings(stored.token);
+      let settings;
+      try {
+        settings = await memory().settings(stored.token);
+      } catch (caught) {
+        if (!unreachable(caught) || !desktop.isNativeShell()) throw caught;
+        return localSettings();
+      }
       mirrorSettings(settings);
       return fromWireSettings(settings);
     },
@@ -300,6 +323,12 @@ export function createAccountMemoryClient(options: AccountMemoryClientOptions = 
       syncDesktop();
       return toLesson({ lessonId: memoryId, ...rest });
     },
+    async extractImport(input) {
+      const stored = await requireSession();
+      const routes = memory();
+      if (!routes.extractImport) throw new Error('Memory import is unavailable.');
+      return routes.extractImport(stored.token, input);
+    },
     async importLesson(save) {
       const stored = await requireSession();
       const { memoryId, ...rest } = await memory().create(stored.token, save);
@@ -316,6 +345,9 @@ export function createAccountMemoryClient(options: AccountMemoryClientOptions = 
     },
     updateMemoryCategory(lessonId, category) {
       return patchLesson(lessonId, { category });
+    },
+    updateMemoryCategories(lessonId, categories) {
+      return patchLesson(lessonId, { categories: [...categories] });
     },
     addMemoryToCard(lessonId, profileId) {
       return patchLesson(lessonId, { addProfileId: profileId });

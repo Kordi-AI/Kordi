@@ -1,8 +1,8 @@
 {
   "name": "kordi",
   "version": "0.0.18",
-  "ompRuntimeVersion": "18.12.6",
-  "description": "Kordi — a Rust-native AI coding agent for the terminal",
+  "ompRuntimeVersion": "19.4.0",
+  "description": "Kordi \u2014 a Rust-native AI coding agent for the terminal",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -30,11 +30,14 @@
     "scripts/",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE",
+    "licenses/"
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
-    "build:runtime-assets": "node scripts/build-runtime-assets.mjs"
+    "build:runtime-assets": "node scripts/build-runtime-assets.mjs",
+    "prepack": "node ../scripts/licenses.mjs check && node ../scripts/licenses.mjs stage licenses"
   },
   "os": [
     "darwin",

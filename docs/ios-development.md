@@ -112,9 +112,18 @@ Launch arguments keep visual work deterministic and prevent accidental productio
 | `--preview-launching` | Color Relay app launch state |
 | `--preview-data` | Complete signed-in Contact chat flow |
 | `--preview-agent-page` | Agents root tab (combine with preview data) |
-| `--preview-login` | Email and social login |
-| `--preview-signup` | Account creation |
+| `--preview-personal-agent` | Personal agent section with three sample agents, unread outreach messages with source chips, and an empty session; combine with `--preview-data --preview-agent-page` |
+| `--preview-personal-agent-unset` | Personal agent status entry as Not set up (no connector); combine with `--preview-data --preview-agent-page`. Add `--preview-personal-agent-page` to open its status page, also with `--preview-personal-agent` |
+| `--preview-login` | Welcome screen with Log in and Sign up (browser sign-in) |
+| `--preview-email-sign-in` | Email and social login form, the fallback for servers without browser sign-in |
+| `--preview-consent` | Signed-in home with the AI consent sheet ("Kordi uses AI models") over it; no server needed |
+| `--preview-privacy-settings` | Settings › Privacy: the Share with AI models switch and the legal pages |
+| `--preview-delete-account` | Edit profile › Delete account page with the password field |
+| `--preview-delete-account-confirm` | The Delete account page with the "Delete account?" alert shown |
+| `--preview-settings-about` | Settings scrolled to the bottom to show the Account and About rows (Privacy, Privacy policy, Terms of service) |
+| `--preview-signup` | Account creation in the email form |
 | `--preview-contacts` | Contacts and requests |
+| `--preview-contact-permissions` | Turns on preview data by itself and opens Maya's profile on the Permissions page (See my card off); the switches flip locally. Combine with `--preview-data` |
 | `--preview-new-chat` | New-chat sheet |
 | `--preview-add-contact` | Add-contact search inside the new-chat sheet |
 | `--preview-new-group` | New-group flow inside the new-chat sheet |
@@ -136,10 +145,21 @@ Launch arguments keep visual work deterministic and prevent accidental productio
 | `--preview-expanded-groups` | Group rows with their session list expanded |
 | `--preview-group-management` | Group-management sheet |
 | `--preview-group-invite` | Group-management sheet opened to invitations |
+| `--preview-group-admin` | Makes this account an admin of the sample group, so group Info shows rename, the invitation link and Manage; combine with `--preview-group-management` |
+| `--preview-group-link` | Group Info with the sample group link created; combine with `--preview-group-management --preview-group-admin` |
+| `--preview-group-rename` | Group Info with the name field open for inline rename |
+| `--preview-group-manage-page` | Group Info opened on Manage, with Dissolve group |
+| `--preview-group-dissolve` | Manage with the Dissolve confirmation shown; combine with `--preview-group-manage-page` |
+| `--preview-group-leave` | Group Info as a member with the Leave group confirmation shown; combine with `--preview-data --preview-group-management` |
+| `--preview-channel-dissolve` | Chats with the Dissolve channel confirmation for the sample group's second channel; combine with `--preview-data --preview-group-admin` |
+| `--preview-group-created` | A new group conversation that opens with the "created the group" notice; combine with `--preview-data --preview-group-chat` |
+| `--preview-contact-blocked` | Maya's profile while she is on the block list, so More offers Unblock; add `--preview-contact-unblock-confirm` to show the confirmation |
 | `--preview-markdown` | Markdown-rich message transcript |
 | `--preview-memory` | Account sheet opened on the Memory screen with seven sample memories, both switches, and replay state; no server needed |
+| `--preview-memory-import` | Account › Memory with the import review list for a sample file; combine with `--preview-memory` |
 | `--preview-group-memory` | Group detail sheet opened on the Memory tab with sample group memories; no server needed |
 | `--preview-completed-subsession` | Completed long-answer task; combine with `--preview-data --preview-background-stop` to test repeated child navigation |
+| `--preview-background-fold` | Five background sessions under the agent message, folded into one summary line; add `--preview-background-unfolded` to list them. Combine with `--preview-data --preview-native-design --preview-native-agent` |
 | `--preview-menu-test-chat` | Manual menu testing chat with long text, voice, photos and captions; combine with `--preview-data --preview-contact-chat` |
 | `--preview-voice-message-actions` | Compact voice fixture for hold-versus-transcript checks |
 | `--preview-voice-hold=<state>` | Debug-only Hold to Talk states frozen for screenshots: `hold`, `cancel`, `convert`, `short`, and `converting` show the overlay with sample levels and a 0:04 timer; `draft-failed` shows the voice draft pill after a failed transcription. Combine with `--preview-data --preview-contact-chat` |
@@ -148,6 +168,7 @@ Launch arguments keep visual work deterministic and prevent accidental productio
 | `--preview-long-message-actions` | Tall formatted message for menu scrolling and layout checks; combine with `--preview-data --preview-contact-chat` |
 | `--preview-formatted-message-actions` | Short formatted message for menu wrapping and return-position checks; combine with `--preview-data --preview-contact-chat` |
 | `--preview-tool-failure` | Completed My Kordi turn with one diagnostic tool failure |
+| `--preview-tool-details-open` | Opens the turn details and every tool of a preview turn; combine with `--preview-data --preview-tool-failure` to see web-fetch output without its model notice |
 | `--preview-forward-message` | Searchable forward-message picker; combine with `--preview-data --preview-contact-chat` |
 | `--preview-forward-batch` | Add to the forward-message preview to select four sample text messages |
 | `--preview-message-details` | Message delivery/read details |
@@ -158,6 +179,9 @@ Launch arguments keep visual work deterministic and prevent accidental productio
 | `--preview-contact-model` | Session model selection in a contact chat |
 | `--preview-syncing` | Active message-sync indicator and motion state |
 | `--preview-account` | Account settings with the saved-account count |
+| `--preview-blocked` | Turns on preview data by itself and opens Settings › Blocked with two synthetic blocked people; Unblock changes local state only |
+| `--preview-report` | Turns on preview data by itself and opens the report sheet for the sample contact over Contacts; Send shows Report sent without a network request. With `--preview-data`, Block and Report in the contact profile's More menu, Report in the message menu of other people's messages, and a long press on an incoming contact request also stay local |
+| `--preview-blocked-message` | Turns on preview data by itself and opens the sample group with Ethan Park blocked; his messages show as Message from a blocked account, and tapping one shows it until you leave the conversation |
 | `--preview-connectors` | Debug-only: turns on preview data by itself and opens Settings on Connectors with the in-memory sample client (Services plus On this iPhone; Google Calendar and GitHub connected, Slack needing sign-in, Outlook coming later). Without it, and until the server reports `connectorsVersion`, the Connectors row is absent. Add `--preview-connector-detail=<providerId>` (for example `google_calendar`) to open that connector's detail screen directly |
 | `--preview-authentication` | Provider-authentication catalog from the bundled OMP catalog, with connected providers listed first |
 | `--preview-authentication-detail` | OpenAI detail with no inputs: Saved accounts (Work and Personal ChatGPT accounts) and an Add account row listing Device code, ChatGPT sign-in, and API key |

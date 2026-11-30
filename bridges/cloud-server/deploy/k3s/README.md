@@ -82,6 +82,7 @@ Required production server environment:
 ```bash
 KORDI_CLOUD_PUBLIC_BASE_URL=https://kordi.ai
 KORDI_CLOUD_OAUTH_REDIRECT_ALLOWLIST=http://127.0.0.1:,http://localhost:,https://kordi.ai,kordi://oauth/callback
+KORDI_CLIENT_CALLBACK_SCHEME=kordi
 KORDI_CHAT_SYNC_CURSOR_SECRET=<from kordi-chat-sync>
 KORDI_CHAT_REALTIME_ALLOWED_ORIGINS=https://kordi.ai,tauri://localhost,http://tauri.localhost,http://127.0.0.1:1420,http://127.0.0.1:1422,http://127.0.0.1:1482,http://127.0.0.1:1484,http://127.0.0.1:1486
 KORDI_OAUTH_GOOGLE_CLIENT_ID=...
@@ -93,39 +94,150 @@ KORDI_CLOUD_TRUSTED_PROXIES=127.0.0.1/32,::1/128
 
 For test/self-hosted Cloud servers, use that server's public HTTPS origin for `KORDI_CLOUD_PUBLIC_BASE_URL` and provider callback URLs.
 
+### Settings release builds require
+
+Release images have no built-in identity, model, or endpoint defaults. Debug
+builds fill some of these in, so a setting a local run never needed can leave a
+release pod in a crash loop. Set these explicitly:
+
+| Setting | Needed when | Notes |
+| --- | --- | --- |
+| `KORDI_CLOUD_PUBLIC_BASE_URL` | Always | HTTPS origin, checked before the server starts. |
+| `KORDI_CLIENT_CALLBACK_SCHEME` | Always | Lowercase letters, digits, and `-`, checked before the server starts. It must match the scheme the released desktop and iPhone apps register (`kordi` for the product apps) and the redirect allowlist. The k3s manifest sets it. |
+| `KORDI_SYSTEM_AGENT_OWNER_EMAIL` | System agent on | An email address for the System agent's account. |
+| `KORDI_SYSTEM_AGENT_AGENT_NAME`, `KORDI_SYSTEM_AGENT_AGENT_SUBTITLE` | System agent on | The name and subtitle people see. |
+| `KORDI_SYSTEM_AGENT_PERSONA` | System agent on | 1 to 12000 bytes. Only this name is read; there is no `KORDI_PIP_` fallback. |
+| `KORDI_SYSTEM_AGENT_OPENAI_MODEL` or `KORDI_SERVICE_MODEL_MODEL` | System agent on, OpenAI-compatible provider | Sent verbatim to a non-OpenAI endpoint, for example `openai/<model>` on a router. A leading `openai/` is dropped only for the OpenAI API. |
+| `KORDI_SYSTEM_AGENT_OPENAI_BASE_URL` or `KORDI_SERVICE_MODEL_BASE_URL` | System agent on, OpenAI-compatible provider | Without it the agent runner falls back to the OpenAI API and the server's own model calls fail. |
+| `KORDI_SYSTEM_AGENT_VERTEX_MODEL` and the `KORDI_SERVICE_VERTEX_*` settings | System agent on, `vertex-ai` provider | Required in every build. |
+| `KORDI_SUPPORT_AGENT_NAME`, `KORDI_SUPPORT_AGENT_SUBTITLE`, `KORDI_SUPPORT_PERSONA` | `KORDI_SUPPORT_ENABLED=true` | Besides `KORDI_SUPPORT_OWNER_EMAIL` and the key, which every build requires. |
+| `KORDI_SUPPORT_OPENAI_MODEL`, `KORDI_SUPPORT_OPENAI_BASE_URL` (or the `KORDI_SERVICE_MODEL_*` pair) | `KORDI_SUPPORT_ENABLED=true`, OpenAI-compatible provider | Same model and endpoint rules as the System agent. |
+| `KORDI_CLOUD_SANDBOX_BACKEND` (`k8s` or `fly`), `KORDI_CLOUD_SANDBOX_NAMESPACE`, `KORDI_CLOUD_SANDBOX_IMAGE` | Agent runner | Release runners refuse `local` and an empty backend. The runner manifest sets them. |
+
+The System agent is on once a key (`KORDI_SYSTEM_AGENT_OPENAI_API_KEY` or
+`KORDI_SERVICE_MODEL_API_KEY`) or `KORDI_SYSTEM_AGENT_PROVIDER=vertex-ai` is
+configured, unless `KORDI_SYSTEM_AGENT_ENABLED=false`. The older `KORDI_PIP_*`
+names are still read for every System agent setting except the persona.
+Missing or invalid values stop the server at startup with the setting's name.
+
+`deploy-cloud-server.sh` also builds the MinIO server and client images from
+source on the host and imports them into k3s containerd before it applies
+`minio.yaml`, because MinIO no longer publishes those images. `minio.yaml` and
+the release-identity Job use `imagePullPolicy: Never`, so run the deploy script
+(or `deploy/minio/build-k3s-images.sh` on the host) before applying them by
+hand. See [MinIO images built from source](../../../../deploy/minio/README.md).
+
 `KORDI_CLOUD_TRUSTED_PROXIES` lists the peer addresses or CIDR ranges whose
-`X-Real-IP` (then `X-Forwarded-For`) header names the client for sign-in rate
-limits, login lockouts, and audit records. It defaults to loopback only, and
-headers from any other peer are ignored.
+`X-Real-IP` (then `X-Forwarded-For`) header names the client for per-address
+rate limits, login lockouts, avatar render limits, and audit records. Every
+route resolves the client this way. It defaults to loopback only, and headers
+from any other peer are ignored.
+
+**Production needs the pod-network gateway in this list.** Host Caddy reaches
+the pod from the CNI gateway (for k3s, typically `10.42.0.1/32`), not from
+loopback. With only loopback trusted, every client resolves to the gateway and
+shares one address for every per-address budget. That fails safe (no client can
+choose its own address, and authenticated routes count per account), but
+sign-in, sign-up, public invitation pages, and avatar renders then share one
+bucket across all users. The server logs a warning at startup when it runs in
+Kubernetes with only loopback trusted, and the first time an untrusted internal
+peer forwards `X-Real-IP` or `X-Forwarded-For`; the warning names the peer.
 
 List only proxies that overwrite `X-Real-IP` with the client address. Never
 add pod or service ranges that other workloads can originate from. Pods see
 host Caddy as the node's pod-network gateway (`10.42.0.1` with the default K3s
 pod CIDR). `bridges/cloud-server/deploy/Caddyfile.snippet` already forwards
-the client address: its global options trust the Google Front End ranges plus
-`KORDI_EDGE_LB_ADDRESS` on the `:8080` origin with strict `X-Forwarded-For`
-parsing, and both proxied routes send `header_up X-Real-IP {client_ip}`. Before
-adding the gateway, roll that configuration out on the product host:
+the client address: on the `:8080` origin its global options trust only the
+edge proxy ranges in `KORDI_TRUSTED_PROXIES` (plus `KORDI_EDGE_LB_ADDRESS`),
+read the client from the header named in `KORDI_CLIENT_IP_HEADER` with strict
+parsing, and both proxied routes send `header_up X-Real-IP {client_ip}`.
+
+| Caddy environment | Default | Meaning |
+| --- | --- | --- |
+| `KORDI_TRUSTED_PROXIES` | The original load balancer's ranges | Space-separated CIDR ranges of the proxy in front of `:8080`. A proxy that reaches Caddy through a local connector uses `127.0.0.1/32 ::1/128`. |
+| `KORDI_CLIENT_IP_HEADER` | `X-Forwarded-For` | The header that proxy writes the client address to. |
+| `KORDI_EDGE_LB_ADDRESS` | Empty | One more trusted proxy address, added to the list. |
+
+Set them in the Caddy service environment (for example a `systemctl edit
+caddy` drop-in with `EnvironmentFile=-/etc/caddy/kordi-edge.env`) and keep the
+values in operator configuration; never commit them. Trust only the proxy
+that overwrites the header: any other peer allowed here can name an arbitrary
+client and bypass per-address sign-in limits.
+
+Leave a setting unset, not empty, to keep its default. An empty
+`KORDI_TRUSTED_PROXIES=` still passes `caddy validate`, but it trusts no proxy,
+so every client shares the proxy's address. After each reload, confirm that
+the running `:8080` server has trusted ranges:
+
+```bash
+curl -fsS http://localhost:2019/config/apps/http/servers | python3 -c '
+import json, sys
+edge = [s for s in json.load(sys.stdin).values() if ":8080" in s.get("listen", [])]
+assert edge and edge[0].get("trusted_proxies", {}).get("ranges"), "no trusted proxy ranges on :8080"
+print("trusted proxy ranges:", " ".join(edge[0]["trusted_proxies"]["ranges"]))'
+```
+
+Before adding the gateway, roll that configuration out on the product host:
 
 1. Confirm `caddy version` reports 2.7.0 or newer. `{client_ip}` and
    `trusted_proxies_strict` are unknown to older releases, and the Ubuntu
    24.04 package is 2.6.2; install Caddy from its official package repository
    first if the host still runs the distribution package. `caddy validate`
    fails closed on an older binary.
-2. If a proxy other than the Google Front Ends fronts `:8080`, put its address
-   in `KORDI_EDGE_LB_ADDRESS` in the Caddy service environment (for example a
-   `systemctl edit caddy` drop-in with `EnvironmentFile=-/etc/caddy/kordi-edge.env`).
-   Keep that value in operator configuration; do not commit it.
+2. If a different proxy fronts `:8080`, set `KORDI_TRUSTED_PROXIES` and, when
+   it writes the client address to another header, `KORDI_CLIENT_IP_HEADER`
+   in the Caddy service environment as described above.
 3. Install the snippet as described in the cutover procedure, run
-   `sudo caddy validate --config /etc/caddy/Caddyfile`, and reload Caddy.
+   `sudo caddy validate --config /etc/caddy/Caddyfile`, reload Caddy, and run
+   the trusted-range check above.
 4. Confirm that new `auth.login.*` audit rows record distinct client
    addresses rather than proxy or load balancer addresses.
 5. Add `10.42.0.1/32` to `KORDI_CLOUD_TRUSTED_PROXIES` in the deployment
    manifest and roll the cloud server. Until this step, every client shares one
    rate-limit and lockout bucket, so do it promptly after step 4.
 
-Avatar rendering uses its own throttle, which follows a private proxy's
-`X-Real-IP`.
+Avatar renders that miss the cache use their own per-address budget, resolved
+through `KORDI_CLOUD_TRUSTED_PROXIES` like every other route.
+
+### Rate-limit budgets
+
+Each route has its own budget, so ordinary use of one route never spends
+another's. Authenticated routes count per account; unauthenticated routes count
+per client address and, where the request names one, per email. A refusal is a
+`429` with `Retry-After` and a JSON body
+`{"errorCode": "rate_limited", "message": "...", "retryAfterSeconds": N}`.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `KORDI_CLOUD_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128` | Proxies whose forwarded client address is used. See above. |
+| `KORDI_RATE_LIMIT_BUDGETS` | Unset | Comma-separated overrides, `name=<count>/<window>` or `name=off`. The window is seconds or takes an `s`, `m`, `h`, or `d` suffix, for example `login-address=60/1m,profile-lookup=off`. A malformed entry stops the server at startup; an unknown name is logged. |
+| `KORDI_RATE_LIMIT_TRUSTED_NETWORKS` | Unset | Client ranges (such as an event venue) whose per-address budgets are multiplied. |
+| `KORDI_RATE_LIMIT_TRUSTED_MULTIPLIER` | `20` | The multiplier for those ranges. |
+
+| Budget | Counts per | Default | Routes |
+| --- | --- | --- | --- |
+| `login-address` | Address | 30 per minute | Password sign-in (app and web) |
+| `login-email` | Email | 30 per 15 minutes | Password sign-in; failed attempts also feed the email lockout |
+| `signup-address` | Address | 20 per 10 minutes | Account creation (app and web) |
+| `signup-email` | Email | 10 per 10 minutes | Account creation |
+| `signup-code-address` | Address | 20 per 10 minutes | Sign-up email codes |
+| `signup-code-email` | Email | 10 per hour | Sign-up email codes |
+| `app-token-address` | Address | 60 per minute | Browser sign-in code exchange (refreshes use a per-app budget) |
+| `app-authorize-address` | Address | 60 per minute | Browser sign-in approval |
+| `invitation-view-address` | Address | 120 per minute | Public invitation previews and landing pages |
+| `invitation-page-claim-address` | Address | 30 per minute | Joining a group from its landing page |
+| `avatar-render-address` | Address | 240 per minute | Avatar renders that miss the cache |
+| `profile-lookup` | Account | 600 per minute | Profile lookup by Kordi ID |
+| `group-invitation-link` | Account | 60 per minute | Creating a group invitation link and listing active links |
+| `group-invitation-reset` | Account | 10 per hour | Resetting a group invitation link |
+| `app-invitation-create` | Account | 30 per hour | Creating an app invitation link |
+| `invitation-accept` | Account | 60 per hour | Accepting or claiming group invitations |
+| `memory-import-extract` | Account | 60 per hour | Reading a file chosen in the browser app into memories with the hosted model |
+| `group-leave` | Account | 30 per hour | Leaving a group (`DELETE /v2/chat/group-spaces/:group_space_id/members/me`) |
+| `email-verification` | Account | 10 per hour | Verifying the account email, organization email codes |
+| `account-security-change`, `account-security-proof` | Account | 30 and 20 per hour | Account security page |
+
+Pending-invitation lists and cached avatar renders are not limited.
 
 ### Temporary signup window for older clients
 
@@ -163,10 +275,10 @@ Health check:
 curl https://kordi.ai/health
 ```
 
-## Built-in Kordi Support contact
+## Built-in KordiSpot contact
 
 When `KORDI_SUPPORT_ENABLED=true`, the server prepends one locked, system-owned
-`Kordi Support` agent to every signed-in user's contact list. Direct messages
+`KordiSpot` agent to every signed-in user's contact list. Direct messages
 to that exact agent are queued for the hosted runner. The contact detail also
 contains a support form for questions, product issues, and feedback.
 
@@ -230,18 +342,33 @@ At startup the server logs "Kordi signup email verification is configured" when
 the Secret is complete, otherwise "Kordi password signup is unavailable until
 signup email delivery is configured".
 
-The hosted support chat uses a dedicated OpenAI API key owned by the service.
+For Google Cloud, use [workload identity and Vertex service models](../../../../docs/service-models-google-cloud.md).
+This replaces static service model keys without changing member credentials.
+
+Legacy OpenAI deployments use a dedicated API key owned by the service.
 It never borrows a provider-auth snapshot from the support owner or the person
 asking for help. Store the key only in the `kordi-support-openai` Secret:
 
 ```bash
-read -s -p "Kordi Support OpenAI API key: " KORDI_SUPPORT_OPENAI_API_KEY
+read -s -p "KordiSpot OpenAI API key: " KORDI_SUPPORT_OPENAI_API_KEY
 echo
 kubectl -n kordi-cloud create secret generic kordi-support-openai \
   --from-literal=api-key="$KORDI_SUPPORT_OPENAI_API_KEY" \
   --dry-run=client -o yaml | kubectl apply -f -
 unset KORDI_SUPPORT_OPENAI_API_KEY
 ```
+
+For endpoints that issue short-lived keys, set `KORDI_SUPPORT_OPENAI_API_KEY_FILE`
+to the path of a file that holds only the key, instead of
+`KORDI_SUPPORT_OPENAI_API_KEY`. The server reads the file again each time a
+KordiSpot run needs the key, so a replaced key is used by the next run without
+a restart. Surrounding whitespace is ignored, and the key file takes precedence
+over a shared `KORDI_SERVICE_MODEL_API_KEY`. Setting both KordiSpot settings, or
+a file that is missing or empty at startup, stops the server with a
+configuration error; a file that becomes unreadable later fails only the runs
+that need it, and the error never includes the key. The bundled manifest sets
+`KORDI_SUPPORT_OPENAI_API_KEY` from the Secret; an empty value counts as unset,
+so leave its `api-key` empty (or remove the entry) when you mount a key file.
 
 The system agent is created and locked by the server; it is intentionally
 hidden from normal Factory edit/archive routes.
@@ -288,6 +415,17 @@ of truth for development tunnels, product ports, readiness checks, iOS
 background ringing, and the required two-account acceptance test.
 
 Production calls use the single-node LiveKit deployment in `manifests/livekit.yaml`.
+
+`deploy-cloud-server.sh` applies that deployment and requires the
+`kordi-livekit` Secret unless `KORDI_CLUSTER_LIVEKIT=false` is set on the
+operator workstation. With `false` it skips the Secret check and
+`livekit.yaml`, and scales an existing in-cluster media server to zero. The
+Cloud server's call settings come from the same Secret and are optional: leave
+the Secret absent to run with calls off, or keep it with a `url` that points at
+a separate media host. A Secret missing one of `url`, `api-key`, or
+`api-secret` stops the server at startup. Before building, the deploy refuses
+a Secret whose `url` is empty or on the public origin's host, because that
+would advertise the in-cluster server it is about to stop.
 Create one API key and a secret of at least 32 random bytes, then store the
 client URL and the LiveKit `key: secret` pair without printing either value:
 

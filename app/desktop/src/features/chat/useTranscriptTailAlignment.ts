@@ -1,5 +1,7 @@
+import type { Virtualizer } from '@tanstack/react-virtual';
 import { useCallback, useLayoutEffect, useRef, type MutableRefObject } from 'react';
 import { transcriptLayoutMaxScrollTop } from './virtualTranscriptLayout';
+import { releasePendingTranscriptTailScroll } from './useTranscriptVirtualizer';
 import { alignAndRevealMeasuredTranscriptRows, cancelTranscriptRowLift, captureTranscriptRowLayoutTops } from './virtualTranscriptMotion';
 
 type TailAlignmentOptions = {
@@ -9,7 +11,7 @@ type TailAlignmentOptions = {
   tailAlignmentTargetRef: MutableRefObject<number | null>;
   tailLiftRowsRef: MutableRefObject<HTMLElement[]>;
   sizeContainerRef: MutableRefObject<HTMLDivElement | null>;
-  virtualizer: Parameters<typeof alignAndRevealMeasuredTranscriptRows>[0]['virtualizer'];
+  virtualizer: Virtualizer<HTMLDivElement, HTMLElement>;
   gap: number;
   animateTailResize?: boolean;
   hasItems?: boolean;
@@ -40,6 +42,12 @@ export function useTranscriptTailAlignment({
       tailAlignmentFrameRef.current = null;
     }
   }, [cancelTailLiftAnimation, tailAlignmentActiveRef, tailAlignmentTargetRef]);
+
+  // The reader scrolled away from the latest message.
+  const leaveTail = useCallback(() => {
+    releasePendingTranscriptTailScroll(virtualizer);
+    cancelTailAlignment();
+  }, [cancelTailAlignment, virtualizer]);
 
   const alignViewportToTail = useCallback(() => {
     const element = internalScrollRef.current;
@@ -95,7 +103,8 @@ export function useTranscriptTailAlignment({
 
   useLayoutEffect(() => {
     const container = sizeContainerRef.current;
-    if (!hasItems || suspendTailResize || !container || typeof MutationObserver === 'undefined') return;
+    if (!hasItems || !container || typeof MutationObserver === 'undefined') return;
+    rowLayoutTopsRef.current = captureTranscriptRowLayoutTops(container);
     let lastHeight = container.style.height;
     // The virtualizer can adjust scrollTop before publishing a larger extent;
     // the browser clamps that write against the old height. Repair the tail
@@ -105,7 +114,12 @@ export function useTranscriptTailAlignment({
       const height = container.style.height;
       if (height === lastHeight) return;
       lastHeight = height;
-      if (!viewportWasAtTailRef.current && !tailAlignmentActiveRef.current) return;
+      if (suspendTailResize || (!viewportWasAtTailRef.current && !tailAlignmentActiveRef.current)) {
+        // A disclosure changes row geometry without a new message. Keep the
+        // baseline current so resuming tail following does not replay that move.
+        rowLayoutTopsRef.current = captureTranscriptRowLayoutTops(container);
+        return;
+      }
       if (animateTailResize) scheduleTailAlignment(Number.MAX_SAFE_INTEGER);
       else alignViewportToTail();
     });
@@ -113,5 +127,5 @@ export function useTranscriptTailAlignment({
     return () => observer.disconnect();
   }, [alignViewportToTail, animateTailResize, hasItems, scheduleTailAlignment, sizeContainerRef, suspendTailResize, tailAlignmentActiveRef, viewportWasAtTailRef]);
 
-  return { cancelTailLiftAnimation, cancelTailAlignment, handleUserWheel, scheduleTailAlignment };
+  return { cancelTailLiftAnimation, cancelTailAlignment, handleUserWheel, leaveTail, scheduleTailAlignment };
 }

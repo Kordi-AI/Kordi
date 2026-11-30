@@ -1,3 +1,4 @@
+import './previewChatTheme';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AppShellFrame } from '../../src/app/AppShellFrame';
@@ -164,7 +165,6 @@ function ProjectWorkspacePreview() {
     setChatComposerTextForSession: (sessionId: string, value: string) => setDrafts((current) => ({ ...current, [sessionId]: value })),
     composerControlsRef: { current: null },
     activeRuntimeContextStatus: null,
-    activeRuntimeCacheText: null,
     composerSelection: { mode: 'Send as Me', model: 'GPT-5.6', thinking: 'default' },
     openComposerSelector: null,
     toggleComposerSelector: () => undefined,

@@ -36,16 +36,44 @@ enum Commands {
         #[arg(long)]
         redis_url: Option<String>,
     },
+    /// Initialize the event stream for a new self-hosted deployment.
+    InitializeEventStream,
     /// Migrate legacy inline uploaded avatars into reference-backed assets.
     BackfillAvatarAssets {
         /// Postgres connection string. Falls back to the DATABASE_URL env var.
         #[arg(long)]
         database_url: Option<String>,
     },
+    /// Delete a list of accounts. Everyone else keeps their history, direct
+    /// conversations with the deleted accounts included. Without --confirm
+    /// it is a dry run that changes nothing.
+    DeleteAccounts {
+        /// Postgres connection string. Falls back to the DATABASE_URL env var.
+        #[arg(long)]
+        database_url: Option<String>,
+        /// File with one account id or email per line; blank lines and `#`
+        /// comments are ignored.
+        #[arg(long)]
+        delete_file: std::path::PathBuf,
+        /// An account id or email to keep. Repeat for each account.
+        #[arg(long)]
+        keep: Vec<String>,
+        /// Delete for real. Without it, each deletion is rolled back.
+        #[arg(long)]
+        confirm: bool,
+    },
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if !cfg!(debug_assertions) {
+        kordi_cloud_server::distribution::check_release_startup(|key| std::env::var(key).ok())?;
+    }
+
+    // A set but unusable pages directory is a configuration error, not a
+    // reason to start without the sign-in pages.
+    kordi_cloud_server::web_pages::WebPagesDir::from_env()?;
+
     let cli = Cli::parse();
     match cli.command {
         Commands::Serve {
@@ -67,6 +95,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             )
             .await?;
         }
+        Commands::InitializeEventStream => {
+            let url = std::env::var("NATS_URL").map_err(|_| "NATS_URL is required")?;
+            kordi_cloud_server::events::EventBus::connect(&url)
+                .await?
+                .initialize_stream()
+                .await?;
+            println!("Event stream is available");
+        }
         Commands::BackfillAvatarAssets { database_url } => {
             let database_url = database_url
                 .or_else(|| std::env::var("DATABASE_URL").ok())
@@ -83,6 +119,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if summary.failed > 0 {
                 return Err("Avatar asset backfill completed with failures".into());
             }
+        }
+        Commands::DeleteAccounts {
+            database_url,
+            delete_file,
+            keep,
+            confirm,
+        } => {
+            use kordi_cloud_server::account_deletion::operator;
+            let database_url = database_url
+                .or_else(|| std::env::var("DATABASE_URL").ok())
+                .ok_or("DATABASE_URL is required (env var or --database-url flag)")?;
+            let delete = operator::parse_entries(&std::fs::read_to_string(&delete_file)?);
+            operator::command(operator::Command {
+                database_url,
+                delete,
+                keep: keep.iter().map(|entry| entry.trim().to_string()).collect(),
+                confirm,
+                nats_url: std::env::var("NATS_URL").ok().filter(|url| !url.is_empty()),
+            })
+            .await?;
         }
     }
     Ok(())

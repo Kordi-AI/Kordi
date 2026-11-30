@@ -32,11 +32,14 @@ pub(crate) mod model_options;
 mod models;
 pub(crate) mod proactive_run_folder;
 pub(crate) mod project_actions;
+pub(crate) mod quick_look;
 pub(crate) mod session_actions;
 mod session_commands;
 mod session_lifecycle;
 pub(crate) mod tool_approval;
 pub use session_commands::*;
+mod agent_exchange_runtime;
+mod plan_card_runtime;
 pub(crate) mod session_observation;
 pub(crate) mod session_preparation;
 mod transient_drafts;
@@ -50,10 +53,13 @@ use session_lifecycle::is_missing_session_error;
 pub(crate) use attachments::allow_attachment_asset_scope;
 
 pub(crate) use models::DesktopStoredChatAttachment;
+#[cfg(test)]
+pub(crate) use models::DesktopSyncRefusal;
 pub use models::{
     DesktopArtifactDirectory, DesktopArtifactDirectoryEntry, DesktopBackgroundFollowUp,
     DesktopChatArtifactPreview, DesktopChatArtifactPreviewLine, DesktopChatForkSessionResult,
     DesktopChatMessageRoute, DesktopChatState, DesktopChatToolSnapshot, DesktopChatTurnSnapshot,
+    DesktopTurnStopReason,
 };
 
 pub(crate) use agent_prompt_runner::{run_agent_prompt, DesktopAgentModelRouting};
@@ -108,6 +114,8 @@ struct DesktopChatTurnHandle {
     snapshot: Arc<Mutex<DesktopChatTurnSnapshot>>,
     cancel: tokio_util::sync::CancellationToken,
     execution_lease_deadline: Arc<Mutex<Option<std::time::Instant>>>,
+    /// The last update the cloud refused, named if the lease lapses.
+    lease_refusal: Arc<Mutex<Option<models::DesktopSyncRefusal>>>,
 }
 
 #[derive(Clone, Default)]
@@ -200,6 +208,7 @@ pub async fn desktop_chat_send_message(
             .cloned()
             .ok_or_else(|| "Session is unavailable".to_string())?
     };
+    let _ = crate::cloud_session_refresh::load_fresh_session().await;
     let (provider, model) = {
         let mut session = session_handle.lock().await;
         if !agent_builder::is_agent_builder_session_id(&target_session_id) {
@@ -304,8 +313,14 @@ pub async fn desktop_chat_run_skill_command(
 pub async fn desktop_chat_cancel_turn(
     manager: State<'_, DesktopChatManager>,
     turn_id: String,
+    reason: Option<models::DesktopTurnStopReason>,
 ) -> Result<DesktopChatTurnSnapshot, String> {
-    cancel_turn_by_id(manager.inner(), &turn_id).await
+    cancel_turn_by_id(
+        manager.inner(),
+        &turn_id,
+        reason.and_then(models::DesktopTurnStopReason::sanitized),
+    )
+    .await
 }
 
 #[tauri::command]

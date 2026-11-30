@@ -1,11 +1,12 @@
+pub use crate::runtime_sandbox::{
+    sandbox_backend_for_run, sandbox_backend_mode_from_env, SandboxBackendMode,
+};
 use std::path::PathBuf;
 
 use crate::client::{CloudAgentRun, CloudAgentRunClient, RunnerClientError};
-use crate::k8s_sandbox::K8sSandboxBackend;
 use crate::model_loop::{
     run_model_loop, run_omp_model_loop, CloudModelProvider, OpenAiCompatibleProvider,
 };
-use crate::sandbox_client::{LocalSandboxBackend, SandboxBackendHandle};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunnerStepOutcome {
@@ -32,12 +33,6 @@ pub enum RunnerStepOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SandboxBackendMode {
-    Local,
-    K8s,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudModelEngine {
     Rust,
     Omp,
@@ -57,13 +52,6 @@ fn cloud_model_engine_from_setting(
         _ => Err(crate::model_loop::ModelLoopError::Provider(
             "Invalid cloud agent engine setting; expected omp or rust".into(),
         )),
-    }
-}
-
-pub fn sandbox_backend_mode_from_env() -> SandboxBackendMode {
-    match std::env::var("KORDI_CLOUD_SANDBOX_BACKEND") {
-        Ok(value) if value.trim().eq_ignore_ascii_case("k8s") => SandboxBackendMode::K8s,
-        _ => SandboxBackendMode::Local,
     }
 }
 
@@ -117,33 +105,6 @@ fn scheduled_reminder_response_text(prompt: &str) -> Option<String> {
     Some(ensure_terminal_punctuation(&sentence_case_first(reminder)))
 }
 
-pub fn sandbox_backend_for_run(
-    run: &CloudAgentRun,
-    local_root: PathBuf,
-) -> Result<SandboxBackendHandle, &'static str> {
-    match sandbox_backend_mode_from_env() {
-        SandboxBackendMode::Local => {
-            let id = run.sandbox_id.as_deref().unwrap_or(&run.run_id);
-            if id.is_empty()
-                || !id
-                    .chars()
-                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
-            {
-                return Err("invalid_sandbox_id");
-            }
-            Ok(std::sync::Arc::new(LocalSandboxBackend::new(
-                local_root.join(id),
-            )))
-        }
-        SandboxBackendMode::K8s => {
-            let sandbox_id = run.sandbox_id.as_deref().ok_or("missing_sandbox")?;
-            Ok(std::sync::Arc::new(K8sSandboxBackend::from_env(
-                sandbox_id.to_string(),
-            )))
-        }
-    }
-}
-
 pub async fn process_one_run<C: CloudAgentRunClient + Sync>(
     client: &C,
 ) -> Result<RunnerStepOutcome, RunnerClientError> {
@@ -181,7 +142,25 @@ where
     let Some(run) = client.lease_next_run().await? else {
         return Ok(RunnerStepOutcome::NoRun);
     };
+    let run_id = run.run_id.clone();
+    step_leased_run(client, provider, sandbox_root, engine, run)
+        .await
+        .map_err(|error| error.for_run(&run_id))
+}
 
+/// Runs one leased run to its end. An error leaves the run leased, so its
+/// lease lapses and the server leases it again, a bounded number of times.
+async fn step_leased_run<C, P>(
+    client: &C,
+    provider: &P,
+    sandbox_root: PathBuf,
+    engine: CloudModelEngine,
+    run: CloudAgentRun,
+) -> Result<RunnerStepOutcome, RunnerClientError>
+where
+    C: CloudAgentRunClient + Sync,
+    P: CloudModelProvider + Sync,
+{
     // A memory import runs only on the owner's Mac; the server never leases one.
     if run.status == "cancelled" || run.run_id.starts_with("import_") {
         return Ok(RunnerStepOutcome::SkippedCancelled { run_id: run.run_id });
@@ -210,23 +189,24 @@ where
     }
 
     client.mark_running(&run.run_id).await?;
-    if run.run_id.starts_with(crate::pip::RUN_PREFIX) {
+    if run.run_id.starts_with(crate::system_agent::RUN_PREFIX) {
+        let usage = crate::usage_meter::FacilitatorUsage::default();
         let response = {
-            let generation = async {
+            let generation = usage.measure(async {
                 match client.fetch_provider_auth(&run.run_id).await {
                     Ok(material) => match engine {
-                        CloudModelEngine::Omp => crate::pip::run_omp(client, &run, material).await,
-                        CloudModelEngine::Rust => crate::pip::run_legacy(client, provider, &run, material).await,
+                        CloudModelEngine::Omp => crate::system_agent::run_omp(client, &run, material).await,
+                        CloudModelEngine::Rust => crate::system_agent::run_legacy(client, provider, &run, material).await,
                     }
                         .map_err(|error| {
-                            tracing::warn!(run_id = %run.run_id, error = %error, "pip sweep run failed");
+                            tracing::warn!(run_id = %run.run_id, error = %error, "system agent sweep run failed");
                         }),
                     Err(error) => {
-                        tracing::warn!(run_id = %run.run_id, error = %error, "pip provider auth unavailable");
+                        tracing::warn!(run_id = %run.run_id, error = %error, "system agent provider auth unavailable");
                         Err(())
                     }
                 }
-            };
+            });
             tokio::pin!(generation);
             let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(40));
             heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -248,8 +228,13 @@ where
                 Ok(RunnerStepOutcome::Completed { run_id: run.run_id })
             }
             Err(()) => {
+                // The error code keeps the old name stored in earlier runs.
                 client
-                    .fail_run(&run.run_id, "pip_sweep_failed", "PiP sweep failed.")
+                    .fail_run(
+                        &run.run_id,
+                        "pip_sweep_failed",
+                        "System agent sweep failed.",
+                    )
                     .await?;
                 Ok(RunnerStepOutcome::FailedProviderError { run_id: run.run_id })
             }
@@ -258,7 +243,7 @@ where
     if run.run_id.starts_with(crate::common_ground::RUN_PREFIX) {
         return crate::common_ground::step(client, provider, engine, run).await;
     }
-    if run.run_id.starts_with(crate::proactive::RUN_PREFIX) {
+    if crate::proactive::is_evaluation(&run.run_id) {
         return crate::proactive::step(client, provider, engine, run).await;
     }
     if run.run_id.starts_with("digest_") {
@@ -382,19 +367,30 @@ where
         loop {
             tokio::select! {
                 result = &mut generation => break result,
-                _ = heartbeat.tick() => if client.heartbeat(&run.run_id).await? {
-                    break Ok(GenerationResult::Stopped);
+                _ = heartbeat.tick() => match async {
+                    sandbox.renew_lease().await.map_err(|_| RunnerClientError::Request("Sandbox lease renewal failed".into()))?;
+                    client.heartbeat(&run.run_id).await
+                }.await {
+                    Ok(true) => break Ok(GenerationResult::Stopped),
+                    Ok(false) => {},
+                    Err(_) => break Err(crate::model_loop::ModelLoopError::Provider("Cloud execution lease could not be renewed".into())),
                 },
                 _ = &mut deadline => break Err(crate::model_loop::ModelLoopError::Provider("Cloud execution timed out".into())),
             }
         }
     };
+    // Await VM shutdown before recording a successful or stopped execution.
+    // The persistent volume survives; a failed stop keeps its lease fenced.
+    sandbox.shutdown().await.map_err(|_| {
+        RunnerClientError::Request("Sandbox shutdown could not be confirmed".into())
+    })?;
     let response = match result {
         Ok(response) => response,
         Err(err) => {
             let message = err.to_string();
             let code = match err {
                 crate::model_loop::ModelLoopError::ToolFailed(_) => "tool_error",
+                crate::model_loop::ModelLoopError::ModelUnavailable(_) => "model_unavailable",
                 _ => model_failure_code(&message),
             };
             client
@@ -423,9 +419,13 @@ where
 }
 
 /// A provider that refused the saved sign-in is something the owner can fix by
-/// signing in again, so it gets its own code instead of a generic failure.
+/// signing in again, so it gets its own code instead of a generic failure. So
+/// does a model the provider refuses for the account.
 fn model_failure_code(message: &str) -> &'static str {
     let lower = message.to_ascii_lowercase();
+    if lower.contains("model_not_found") || lower.contains("selected model is unavailable") {
+        return "model_unavailable";
+    }
     let rejected = [
         "sign-in needs attention",
         "401",
@@ -450,6 +450,9 @@ mod common_ground_tests;
 #[path = "runtime_connector_tests.rs"]
 mod connector_tests;
 #[cfg(test)]
+#[path = "runtime_failure_code_tests.rs"]
+mod failure_code_tests;
+#[cfg(test)]
 #[path = "runtime_import_tests.rs"]
 mod import_tests;
 #[cfg(test)]
@@ -461,23 +464,3 @@ mod tests;
 #[cfg(test)]
 #[path = "runtime_tool_only_reply_tests.rs"]
 mod tool_only_reply_tests;
-
-#[cfg(test)]
-mod failure_code_tests {
-    #[test]
-    fn rejected_sign_ins_are_reported_as_reconnectable() {
-        let code = super::model_failure_code;
-        assert_eq!(
-            code("provider error: The provider sign-in needs attention. Reconnect this account."),
-            "provider_auth_rejected"
-        );
-        assert_eq!(
-            code("provider error: 401 Unauthorized"),
-            "provider_auth_rejected"
-        );
-        assert_eq!(
-            code("provider error: The provider is busy or rate-limited."),
-            "model_provider_error"
-        );
-    }
-}
