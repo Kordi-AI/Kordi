@@ -2,7 +2,7 @@
 
 `omp-provider-catalog.json` is a pinned, checked-in snapshot of the oh-my-pi (OMP) provider
 catalog from `@oh-my-pi/pi-catalog@18.22.2`. Three ChatGPT subscription models
-(GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra) use upstream 19.3.0 descriptors.
+(GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1 Terra) use upstream 19.4.0 descriptors.
 The worker retains the 18.x transports for saved Gemini CLI and Google Antigravity accounts.
 
 The snapshot lists every provider bundled with the worker, each with

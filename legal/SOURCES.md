@@ -17,10 +17,10 @@ included with the source supplied for the release.
 
 ## Compiled Bun runtime
 
-Kordi's standalone OMP worker uses Bun 1.4.2. Bun's own code is MIT licensed;
+Kordi's standalone OMP worker uses Bun 1.4.4. Bun's own code is MIT licensed;
 JavaScriptCore/WebKit and TinyCC have LGPL terms. The upstream licensing and
 rebuild instructions are retained in the Bun entry. Bun source is available at
-https://github.com/oven-sh/bun/tree/bun-v1.4.2 and its WebKit fork at
+https://github.com/oven-sh/bun/tree/bun-v1.4.4 and its WebKit fork at
 https://github.com/oven-sh/WebKit. The exact WebKit revision is specified by
 WEBKIT_VERSION in scripts/build/deps/webkit.ts at that Bun tag.
 

@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuthStorage, ModelRegistry, SessionManager, createAgentSession, type AgentSession, type CustomTool, type ExtensionFactory } from '@oh-my-pi/pi-coding-agent';
 import { buildModel } from '@oh-my-pi/pi-catalog/build';
+import { getBundledModel as getLegacyModel } from '@kordi/legacy-google-catalog';
+import { buildModel as buildLegacyModel } from '@kordi/legacy-google-catalog/build';
+import { streamSimple as streamLegacy } from '@kordi/legacy-google-ai/stream';
 import { ompCapabilityOptions } from './capabilities';
 import { toKordiMessage, toOmpMessage } from './messages';
 import { RuntimeError, type JsonObject, type RunRequest, type ToolResult } from './protocol';
@@ -14,6 +17,15 @@ export type RuntimeHost = {
   hook?(name: string, input: JsonObject): Promise<JsonObject>;
   tool(callId: string, name: string, input: unknown, signal?: AbortSignal): Promise<ToolResult>;
 };
+
+type ProviderStream = NonNullable<Parameters<ModelRegistry['registerProvider']>[1]['streamSimple']>;
+
+// Both SDK versions exchange the same stream events. Keep the v18 model policy and
+// explicit account key at this boundary, including for OMP's compaction requests.
+function legacyGoogleStream(model: ReturnType<typeof buildLegacyModel>, credential: string): ProviderStream {
+  const stream = streamLegacy as unknown as ProviderStream;
+  return (_selected, context, options) => stream(model as Parameters<ProviderStream>[0], context, { ...options, apiKey: credential });
+}
 
 /** One admitted Kordi turn. Kordi owns credentials, tool permissions, and persistence. */
 export async function runTurn(request: RunRequest, host: RuntimeHost, signal: AbortSignal) {
@@ -65,19 +77,27 @@ export async function runTurn(request: RunRequest, host: RuntimeHost, signal: Ab
       ignoreLocalModelConfig: true, settings, cacheDbPath: join(agentDir, 'models.db'),
       fetch: async () => { throw new Error('Model discovery is disabled.'); },
     });
-    const catalogModel = modelRegistry.find(request.model.provider, request.model.id);
+    // These two saved OAuth routes use the Cloud Code Assist wire format removed in OMP 19.
+    const legacyGoogle = request.model.provider === 'google-gemini-cli' || request.model.provider === 'google-antigravity';
+    const catalogModel = legacyGoogle ? getLegacyModel(request.model.provider, request.model.id)
+      : modelRegistry.find(request.model.provider, request.model.id);
     if (!catalogModel && (!request.model.api || !request.model.baseUrl)) {
       throw new RuntimeError('model_unavailable', 'The selected model needs an explicit provider transport and endpoint.');
     }
-    const model: any = buildModel({
+    const spec = {
       name: request.model.id, reasoning: true, input: ['text', 'image'],
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384,
       ...catalogModel,
       ...Object.fromEntries(Object.entries(request.model).filter(([, value]) => value !== undefined)),
       headers: { ...catalogModel?.headers, ...request.auth.headers },
-    } as any);
+    };
+    const model: any = buildModel(spec as Parameters<typeof buildModel>[0]);
+    const googleStream = legacyGoogle && model.api === 'google-gemini-cli'
+      ? legacyGoogleStream(buildLegacyModel(spec as Parameters<typeof buildLegacyModel>[0]), credential)
+      : undefined;
     modelRegistry.registerProvider(request.model.provider, {
       baseUrl: model.baseUrl, api: model.api, apiKey: 'kordi-selected-route', headers: model.headers, models: [model],
+      streamSimple: googleStream,
     }, 'kordi-selected-route');
     const sessionManager = SessionManager.inMemory(request.cwd);
     for (const message of request.messages) sessionManager.appendMessage(toOmpMessage(message, model.api, model));

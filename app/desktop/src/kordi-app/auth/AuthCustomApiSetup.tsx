@@ -23,8 +23,8 @@ function validCustomBaseUrl(value: string) {
 type FieldError = { field: 'baseUrl' | 'model' | 'save'; message: string };
 
 type AuthCustomApiSetupProps = {
-  /** Why keys cannot be verified on this backend; Save stays off while set. */
-  disabledReason?: string | null;
+  /** The backend cannot verify keys; Save stays off. */
+  disabled?: boolean;
   /** An existing account to change; saving re-publishes it under the same choice. */
   account?: CustomApiAccount | null;
   onValidateCloudKey?: (providerId: string, apiKey: string) => Promise<{ verified: boolean }>;
@@ -33,21 +33,21 @@ type AuthCustomApiSetupProps = {
   onSaved?: (authChoice: string, options: { edited: boolean }) => void;
 };
 
-function fieldError(error: FieldError | null, field: FieldError['field'], disabledReason: string | null) {
-  return error && error.field === field && error.message !== disabledReason ? error.message : null;
+function fieldError(error: FieldError | null, field: FieldError['field']) {
+  return error && error.field === field ? error.message : null;
 }
 
 /** Kordi-only OpenAI-compatible endpoint; OMP has no catalog entry for it, so the account names its model. */
-export function AuthCustomApiSetup({ account = null, onValidateCloudKey, onSaveCloudKey, onSaved, disabledReason = null }: AuthCustomApiSetupProps) {
+export function AuthCustomApiSetup({ account = null, onValidateCloudKey, onSaveCloudKey, onSaved, disabled = false }: AuthCustomApiSetupProps) {
   const [label, setLabel] = useState(account?.label ?? '');
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState(account?.model ?? '');
   const [apiKey, setApiKey] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<FieldError | null>(null);
-  const baseUrlError = fieldError(error, 'baseUrl', disabledReason);
-  const modelError = fieldError(error, 'model', disabledReason);
-  const saveError = fieldError(error, 'save', disabledReason);
+  const baseUrlError = fieldError(error, 'baseUrl');
+  const modelError = fieldError(error, 'model');
+  const saveError = fieldError(error, 'save');
   // Save stays off until the base URL, model ID and key are all entered.
   const complete = Boolean(baseUrl.trim() && model.trim() && apiKey.trim());
 
@@ -112,7 +112,7 @@ export function AuthCustomApiSetup({ account = null, onValidateCloudKey, onSaveC
           <>
             <input aria-label="API key" type="password" autoComplete="off" placeholder="API key" value={apiKey} onChange={(event) => setApiKey(event.target.value)} className={inputClass} />
             {/* A new key after an error lets a corrected form save at once, past the double-press guard. */}
-            <AuthActionButton key={error ? 'save-retry' : 'save'} type="button" className={authButtonPrimaryClass} title={disabledReason ?? undefined} disabled={Boolean(disabledReason) || saving || !complete} onClick={() => { void save(); }}>
+            <AuthActionButton key={error ? 'save-retry' : 'save'} type="button" className={authButtonPrimaryClass} disabled={disabled || saving || !complete} onClick={() => { void save(); }}>
               {saving ? 'Saving…' : 'Save key'}
             </AuthActionButton>
           </>

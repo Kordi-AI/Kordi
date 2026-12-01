@@ -17,9 +17,12 @@ export function createOmpRuntimeSettings(capabilities: RuntimeCapabilities): Set
   return Settings.isolated({
     'computer.enabled': capabilities.ownerLocal && capabilities.computer,
     'browser.enabled': capabilities.ownerLocal && capabilities.browser,
-    // Upstream enables the archive Eval prelude by default; Kordi admits only computer and browser.
+    // Kordi admits only its explicit host tools and owner-local computer/browser preludes.
     'archive.enabled': false,
+    'commit.enabled': false,
+    'disassembler.backend': 'none',
     'goal.enabled': false,
+    'dev.autoqa': false,
     'task.maxRecursionDepth': 0,
     'task.isolation.enabled': false,
   });

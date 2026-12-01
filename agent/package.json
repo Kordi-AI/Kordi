@@ -1,7 +1,7 @@
 {
   "name": "kordi",
   "version": "0.0.18",
-  "ompRuntimeVersion": "18.12.6",
+  "ompRuntimeVersion": "19.4.0",
   "description": "Kordi \u2014 a Rust-native AI coding agent for the terminal",
   "license": "MIT",
   "repository": {

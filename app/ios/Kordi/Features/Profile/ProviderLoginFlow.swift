@@ -78,8 +78,6 @@ struct ProviderLoginMethodPicker: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("provider-login-method-\(method.id)")
             }
-            SettingsDivider()
-            SettingsCaption("OMP completes each step on Kordi Cloud; provider tokens never reach this iPhone.")
         }
         .navigationTitle("Add \(provider.shortName) account")
         .navigationBarTitleDisplayMode(.inline)
@@ -164,13 +162,11 @@ struct ProviderLoginScreen: View {
                 if showsIntro {
                     SettingsDivider()
                     intro
-                    if model.ompBackendUnavailable {
-                        SettingsCaption(OMPBackendSupport.unavailableMessage)
-                            .accessibilityIdentifier("omp-backend-unavailable")
-                    } else {
-                        SettingsCaption(method.isKeyEntry
-                            ? "OMP checks the key on Kordi Cloud before it is saved to your account."
-                            : "OMP completes each step on Kordi Cloud; provider tokens never reach this iPhone.")
+                    if state.phase == .failed, controller.backendUnavailable, let failure = state.failure {
+                        Text(failure)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("provider-login-error")
                     }
                 }
                 if !controller.transcript.entries.isEmpty, !(state.phase == .failed && controller.backendUnavailable) {
@@ -206,7 +202,7 @@ struct ProviderLoginScreen: View {
             }
         }
         .onAppear {
-            guard autoStart, !didAutoStart, !method.isKeyEntry else { return }
+            guard autoStart, !didAutoStart, !model.ompBackendUnavailable, !method.isKeyEntry else { return }
             didAutoStart = true
             start()
         }
@@ -293,9 +289,6 @@ struct ProviderLoginScreen: View {
                     .padding(.vertical, 6)
                     .accessibilityIdentifier("provider-login-progress")
             }
-        case .failure(let message) where message == OMPBackendSupport.unavailableMessage:
-            // Shown once, in the note above.
-            EmptyView()
         case .failure(let message):
             VStack(alignment: .leading, spacing: 6) {
                 Text(message)

@@ -4,8 +4,7 @@ import { SettingsRow, SettingsSection } from '@/kordi-app/components/settingsLay
 import { cn } from '@/lib/utils';
 import { loginCallbackHint, pasteCodeFallback, type ProviderLoginClient, type ProviderLoginSnapshot } from '@/features/cloud/providerLogin';
 import { loginCallbackPath, loginCallbackPort, type LoginCallbackCapture } from '@/features/cloud/loginCallbackCapture';
-import { OMP_UNAVAILABLE_MESSAGE } from '@/features/cloud/ompAvailability';
-import { AuthActionButton, AuthPageNotice, authButtonNeutralClass, authButtonPrimaryClass } from './AuthDetailPrimitives';
+import { AuthActionButton, authButtonNeutralClass, authButtonPrimaryClass } from './AuthDetailPrimitives';
 import type { AuthAddMethod } from './authAddMethods';
 import { loginMethodVerbs } from './providerCopy';
 import { useProviderLogin } from './useProviderLogin';
@@ -30,7 +29,7 @@ type AuthLoginPageProps = {
   onStartChat?: () => void;
   /** Receives a browser sign-in's localhost redirect on this Mac; without it the user pastes the address. */
   callbackCapture?: LoginCallbackCapture | null;
-  /** The backend has no OMP sign-in: the page explains once and keeps its actions off. */
+  /** The backend has no OMP sign-in: the page keeps its actions off, without a notice. */
   ompUnavailable?: boolean;
   /** Called when a start is refused because the backend has no OMP sign-in; later failures are transient. */
   onOmpUnavailable?: () => void;
@@ -77,7 +76,6 @@ export function AuthLoginPage({ method, suggestedAccountName, renew = null, clie
     ? input.message : null;
   const pasteDescription = pasteMessage ?? callbackHint ?? pasteCodeFallback;
 
-  const blockedTitle = unavailable ? OMP_UNAVAILABLE_MESSAGE : undefined;
   // A busy loopback port is explained before OMP asks for the pasted link.
   const portBusyLine = view.callback === 'port-busy' && running && !input && callbackHint
     && !view.transcript.some((entry) => entry.type === 'answer') ? callbackHint : null;
@@ -129,16 +127,14 @@ export function AuthLoginPage({ method, suggestedAccountName, renew = null, clie
   const copy = (value: string, what: 'code' | 'link') => {
     void navigator.clipboard?.writeText(value).then(() => setCopied(what)).catch(() => undefined);
   };
-  const errorMessage = refusedStart ? null
-    : kind === 'api-key' && view.error?.code === 'login_unsupported'
-      ? 'This provider does not take an API key here. Use another method.'
-      : view.error?.message ?? null;
+  const errorMessage = kind === 'api-key' && view.error?.code === 'login_unsupported'
+    ? 'This provider does not take an API key here. Use another method.'
+    : view.error?.message ?? null;
   // A refused key is shown under the key field, which takes the invalid border.
   const keyError = kind === 'api-key' && errorMessage && (keyStep || !running) ? errorMessage : null;
 
   return (
     <div className="grid min-h-0 min-w-0 w-full pb-6 pt-6">
-      {unavailable ? <AuthPageNotice>{OMP_UNAVAILABLE_MESSAGE}</AuthPageNotice> : null}
       <SettingsSection className="app-auth-detail-section">
         <SettingsRow
           title="Account name"
@@ -186,7 +182,6 @@ export function AuthLoginPage({ method, suggestedAccountName, renew = null, clie
                   key={view.error ? 'save-retry' : 'save'}
                   type="button"
                   className={authButtonPrimaryClass}
-                  title={blockedTitle}
                   disabled={unavailable || !client || !keyValue.trim() || (running && !keyStep) || view.phase === 'completed'}
                   onClick={() => (keyStep ? submit(keyValue.trim()) : begin())}
                 >
@@ -198,15 +193,15 @@ export function AuthLoginPage({ method, suggestedAccountName, renew = null, clie
         ) : !started ? (
           <SettingsRow
             title={method.title}
-            description={instructions}
+            description={<>{instructions}{errorMessage ? <ErrorLine>{errorMessage}</ErrorLine> : null}</>}
             control={(
-              <AuthActionButton key="start" type="button" className={authButtonPrimaryClass} title={blockedTitle} disabled={unavailable || !client} onClick={begin}>
+              <AuthActionButton key="start" type="button" className={authButtonPrimaryClass} disabled={unavailable || !client} onClick={begin}>
                 {loginMethodVerbs[kind]}
               </AuthActionButton>
             )}
           />
         ) : null}
-        {!client ? <SettingsRow title="Hosted sign-in is unavailable" description="Sign in to Kordi to add accounts through OMP." /> : null}
+        {!client ? <SettingsRow title="Hosted sign-in is unavailable" description="Sign in to Kordi to add accounts." /> : null}
       </SettingsSection>
 
       {started ? (

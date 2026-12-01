@@ -6,8 +6,7 @@ import { CODEX_CLIENT_VERSION } from '@oh-my-pi/pi-catalog/wire/codex';
 import { runTurn } from '../src/runtime';
 import type { RunRequest } from '../src/protocol';
 
-// The effective Codex client version must not fall below the latest official
-// Codex CLI release that patches/ pins.
+// Keep the minimum version supported by existing Kordi installations.
 const MINIMUM_CODEX_CLIENT_VERSION = '0.167.0';
 const atLeast = (version: string | null, minimum: string) =>
   (version ?? '').localeCompare(minimum, 'en', { numeric: true }) >= 0;

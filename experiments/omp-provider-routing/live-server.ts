@@ -49,7 +49,7 @@ export function providerCatalogRow(id: string) {
       kind: catalogAuthKind(login),
       name: policy?.name ?? id,
       acceptsApiKey: login.acceptsApiKeyMethod,
-      instructions: rule?.kind === 'api-key' ? rule.instructions ?? null : null,
+      instructions: login.kind === 'api-key' ? login.instructions : null,
       authUrl: rule?.kind === 'api-key' ? rule.authUrl ?? null : null,
       placeholder: rule?.kind === 'api-key' ? rule.placeholder ?? null : null,
       envVars: entry?.envVars ?? [],

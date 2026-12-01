@@ -1,6 +1,6 @@
 import { cloudApiBaseUrl } from './cloudApiEnvironment';
 import { cloudFetchImpl } from './cloudTransport';
-import { isOmpUnavailableResponse, OMP_UNAVAILABLE_MESSAGE } from './ompAvailability';
+import { isOmpUnavailableResponse, SIGN_IN_UNAVAILABLE_MESSAGE } from './ompAvailability';
 import { publishableAccountLabel } from './routeAccountChoice';
 import { loadSession } from './session';
 
@@ -103,7 +103,7 @@ export function isTransientLoginError(error: ProviderLoginError) {
 
 function failureReason(reason?: string | null) {
   const text = reason?.trim().replace(/_/g, ' ');
-  return text ? ` (${text.length > 160 ? `${text.slice(0, 157)}…` : text})` : '';
+  return text && !/\bomp\b/i.test(text) ? ` (${text.length > 160 ? `${text.slice(0, 157)}…` : text})` : '';
 }
 
 /** Recovery text for each server error code; distinct so the user knows what to do next. */
@@ -113,12 +113,12 @@ export function providerLoginErrorMessage(code: ProviderLoginErrorCode, reason?:
     case 'login_expired': return 'This sign-in expired before it finished. Start again.';
     case 'login_account_not_found': return 'This account is no longer saved. Add it again.';
     case 'login_failed': return `The provider did not complete sign-in${failureReason(reason)}. Try again.`;
-    case 'login_unsupported': return 'OMP cannot add this account from Kordi yet.';
-    case 'invalid_login_input': return 'OMP did not accept that value. Check it and try again.';
+    case 'login_unsupported': return "This account can't be added from Kordi yet.";
+    case 'invalid_login_input': return "That value wasn't accepted. Check it and try again.";
     case 'rate_limited': return 'Too many sign-in attempts. Wait a minute and try again.';
-    case 'omp_unavailable': return 'OMP is not reachable right now. Try again in a moment.';
-    case 'provider_auth_not_configured': return OMP_UNAVAILABLE_MESSAGE;
-    case 'omp_busy': return 'OMP is busy with other sign-ins. Try again in a moment.';
+    case 'omp_unavailable': return "Sign-in isn't reachable right now. Try again in a moment.";
+    case 'provider_auth_not_configured': return SIGN_IN_UNAVAILABLE_MESSAGE;
+    case 'omp_busy': return 'Too many sign-ins at once. Try again in a moment.';
     case 'not_signed_in': return 'Sign in to Kordi before adding an account.';
     case 'network_error': return 'Kordi could not reach the server. Check your connection and try again.';
     default: return 'Sign-in could not continue. Try again.';
@@ -308,6 +308,11 @@ export const initialProviderLoginView: ProviderLoginView = {
   statusLine: null, input: null, error: null, snapshot: null, callback: 'off', callbackPort: null,
 };
 
+// Older workers send upstream directions such as GitLab's callback instructions.
+export function providerLoginInstructions(text: string | null | undefined) {
+  return text?.replace(/\bOMP\b/g, 'Kordi') ?? null;
+}
+
 function withProgress(transcript: ProviderLoginTranscriptEntry[], text: string | null | undefined) {
   if (!text) return transcript;
   const last = [...transcript].reverse().find((entry) => entry.type === 'progress');
@@ -346,7 +351,7 @@ function viewFromSession(state: ProviderLoginView, session: ProviderLoginSession
     ...state,
     sessionId: session.sessionId,
     version: version ?? (sameSession ? state.version : -1),
-    auth,
+    auth: auth ? { ...auth, instructions: providerLoginInstructions(auth.instructions) } : null,
     userCode: parseLoginUserCode(auth?.instructions) ?? (sameSession ? state.userCode : null),
     error: null,
   };
@@ -371,7 +376,7 @@ function viewFromSession(state: ProviderLoginView, session: ProviderLoginSession
     phase: 'waiting',
     input: null,
     statusLine: step?.type === 'progress' ? step.message
-      : step?.type === 'open-url' ? step.instructions ?? null
+      : step?.type === 'open-url' ? providerLoginInstructions(step.instructions)
         : input ? null : base.statusLine,
   };
 }
@@ -405,11 +410,11 @@ export function loginCallbackHint(view: ProviderLoginView): string | null {
 export function providerLoginReducer(state: ProviderLoginView, action: ProviderLoginAction): ProviderLoginView {
   switch (action.type) {
     case 'start':
-      return { ...initialProviderLoginView, phase: 'starting', statusLine: 'Starting sign-in with OMP…' };
+      return { ...initialProviderLoginView, phase: 'starting', statusLine: 'Starting sign-in…' };
     case 'session':
       return viewFromSession(state, action.session);
     case 'submit': {
-      const statusLine = state.input?.kind === 'api-key' ? 'Verifying with OMP…' : 'Sending to OMP…';
+      const statusLine = state.input?.kind === 'api-key' ? 'Verifying…' : 'Sending…';
       const answered = action.answer
         ? [...state.transcript, { type: 'answer' as const, label: action.answer.label, value: action.answer.secret ? null : action.answer.value }]
         : state.transcript;

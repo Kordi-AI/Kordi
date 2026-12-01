@@ -157,7 +157,7 @@ test('JSONL worker emits ordered lifecycle and a single terminal result', async 
 }, 20000);
 
 test('compaction returns a boundary that maps back to Kordi history', async () => {
-  const { request, requests } = await fixture(() => textChunks('Preserved conversation summary.'));
+  const { request, requests } = await fixture(() => textChunks('## Goal\nPreserve the conversation summary.'));
   request.model.contextWindow = 16000;
   request.model.maxTokens = 1000;
   request.compaction = { enabled: true, reserveTokens: 2000, keepRecentTokens: 1000, thresholdTokens: 2000 };

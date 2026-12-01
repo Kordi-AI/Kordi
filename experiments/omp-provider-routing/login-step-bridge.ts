@@ -14,7 +14,7 @@
 import { getProviderDefinition, type OAuthController, type OAuthCredentials } from '@oh-my-pi/pi-ai';
 import { DeclarativeOAuthCodeFlow, resolveCallbackOptions } from '@oh-my-pi/pi-ai/registry/engine/oauth-code';
 import { authPolicyFor } from '@oh-my-pi/pi-catalog/compat/auth';
-import { providerLoginPolicy, type ProviderLoginPolicy } from './login-policy';
+import { loginInstructions, providerLoginPolicy, type ProviderLoginPolicy } from './login-policy';
 import type { LoginSessionRecord } from './login-session-store';
 import { HostedLoginError, type LoginRegistry } from './login-session-types';
 import { workerFetch } from './outbound-guard';
@@ -63,7 +63,7 @@ export function createStepController(session: LoginSessionRecord): OAuthControll
         type: 'open-url',
         url: String(info.url),
         launchUrl: browserReachableUrl(info.launchUrl),
-        instructions: info.instructions ?? null,
+        instructions: loginInstructions(info.instructions),
       });
     },
     onProgress: (message) => {

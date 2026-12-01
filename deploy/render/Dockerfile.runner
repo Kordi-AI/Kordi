@@ -18,7 +18,7 @@ RUN cargo build --release -p kordi-cloud-agent-runner
 
 # Build the same pinned standalone OMP worker used by the Mac sidecar. OMP is
 # the default engine; KORDI_CLOUD_AGENT_ENGINE=rust is an explicit rollback.
-FROM docker.io/oven/bun:1.4.2 AS omp-builder
+FROM docker.io/oven/bun:1.4.4 AS omp-builder
 ARG TARGETARCH
 WORKDIR /workspace/shared/omp-runtime
 COPY shared/omp-runtime/package.json shared/omp-runtime/bun.lock ./

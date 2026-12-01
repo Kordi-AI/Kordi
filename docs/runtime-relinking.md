@@ -1,6 +1,6 @@
 # Rebuilding and replacing the LGPL libraries
 
-The verified target is macOS arm64, Bun 1.4.2 and OMP 18.12.6. The recorded
+The verified target is macOS arm64, Bun 1.4.4 and OMP 19.4.0. The recorded
 experiment rebuilt JavaScriptCore and TinyCC with observable test markers,
 rebuilt the worker with that Bun executable, and passed both worker readiness
 and the existing native worker evaluation/browser smoke protocol. A separate
@@ -32,8 +32,8 @@ separate downloads; they are not included in the normal application installer.
 
 ## Rebuild
 
-The demonstrated prerequisites are LLVM 21.1.8, Ninja, CMake, Python, Git, Bun
-1.4.2, Rust nightly-2026-07-20, and the macOS/Xcode SDK. The system compiler/SDK
+The demonstrated prerequisites are LLVM 23.1.6, Ninja, CMake, Python, Git, Bun
+1.4.4, Rust nightly-2026-09-15, and the macOS/Xcode SDK. The system compiler/SDK
 and operating-system libraries are installed separately. Bun's source archive
 contains its full upstream build documentation and pinned build scripts.
 
@@ -52,7 +52,7 @@ tar -xzf sources/build-patches.tar.gz
 ```
 
 Bun's build tools require Git metadata. Initialize `bun/`, fetch the exact
-`bun-v1.4.2` tag from `https://github.com/oven-sh/bun.git`, and use
+`bun-v1.4.4` tag from `https://github.com/oven-sh/bun.git`, and use
 `git reset --mixed FETCH_HEAD` there to record that identity without replacing
 the supplied source files. Do not run that command in your Kordi checkout.
 Apply `patches/macos-sdk-compatibility.patch` to Bun with `git apply`. This
@@ -71,10 +71,10 @@ directory = "/absolute/path/to/bun/vendor-crates"
 Make the desired WebKit/TinyCC modifications. To reproduce the demonstration,
 apply `javascriptcore-proof.patch` under `webkit/` and `tinycc-proof.patch`
 under `tinycc/` using `git apply`. They print distinct markers and are unnecessary
-for ordinary library replacement. From `bun/`, with LLVM 21 in `PATH`, run:
+for ordinary library replacement. From `bun/`, with LLVM 23 in `PATH`, run:
 
 ```sh
-CARGO_HOME="$PWD/../cargo-home" RUSTUP_TOOLCHAIN=nightly-2026-07-20 \
+CARGO_HOME="$PWD/../cargo-home" RUSTUP_TOOLCHAIN=nightly-2026-09-15 \
   BUN_WEBKIT_PATH=../webkit \
   bun scripts/build.ts --profile=release-local --local-deps=tinycc=../tinycc -j6
 ```

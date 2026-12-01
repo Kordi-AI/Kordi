@@ -6,10 +6,10 @@ the subsequent MIT grant. Third-party terms and notices remain separate.
 
 The completed validation covers the frozen dependencies in this checkout:
 
-- macOS arm64: Bun 1.4.2, OMP 18.12.6, modified JavaScriptCore and TinyCC rebuilds,
+- macOS arm64: Bun 1.4.4, OMP 19.4.0, modified JavaScriptCore and TinyCC rebuilds,
   changed executable identity, worker readiness and evaluation/browser probes,
   and execution of C compiled by the modified TinyCC library.
-- Runtime packaging: 3,670 bundled inputs inspected; optional sharp/libvips
+- Runtime packaging: 5,011 bundled inputs inspected; optional sharp/libvips
   excluded from this worker. The OMP native addon links to system libraries and
   its reviewed section identity is checked again during release verification.
 - iOS arm64: WebRTC original notices plus 32 conservative component notice sets;

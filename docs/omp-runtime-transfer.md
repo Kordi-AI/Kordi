@@ -16,7 +16,7 @@ The run-route bridge lives in `bridges/cloud-server/src/cloud_agent_runtime/prov
 
 ### Pinned catalog
 
-`shared/omp-catalog/omp-provider-catalog.json` is a checked-in snapshot of `@oh-my-pi/pi-catalog@18.22.2`. It contains 86 provider rows, including 79 with text models. The three newer ChatGPT subscription models use the 19.3.0 catalog as described in the [catalog source notes](../shared/omp-catalog/README.md). The login-only `openai-codex-device` row stores its credential under `openai-codex`.
+`shared/omp-catalog/omp-provider-catalog.json` is a checked-in snapshot of `@oh-my-pi/pi-catalog@18.22.2`. It contains 86 provider rows, including 79 with text models. The three newer ChatGPT subscription models use the 19.4.0 catalog as described in the [catalog source notes](../shared/omp-catalog/README.md). The login-only `openai-codex-device` row stores its credential under `openai-codex`.
 
 Each provider row carries top-level `baseUrl` and `api` (`string | null`): the base URL and OMP transport `api` kind of its default bundled text model, which is where a claimed credential for that row is sent. `baseUrl` is `null` when OMP only has a template (`{region}`, `<account>`) or a non-https scheme, so nothing guesses a host.
 

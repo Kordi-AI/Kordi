@@ -232,7 +232,7 @@ struct ProviderLoginMethod: Identifiable, Hashable {
 
     /// OMP's own instructions, or one short line that does not name the provider.
     var summary: String {
-        if let instructions = policy.instructions?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
+        if let instructions = policy.instructions?.providerLoginInstructions.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty,
            !instructions.contains("{") {
             return instructions.last.map { ".!?".contains($0) } == true ? instructions : instructions + "."
         }
@@ -241,7 +241,7 @@ struct ProviderLoginMethod: Identifiable, Hashable {
             return "Opens the provider's page in your browser to approve access."
         case .apiKey:
             if let variable = policy.envVars.first(where: { $0.hasSuffix("_API_KEY") }) {
-                return "Paste a key from the provider's console; OMP reads it as \(variable)."
+                return "Paste the key you use for \(variable)."
             }
             return "Paste a key from the provider's console."
         case .deviceCode:
@@ -385,13 +385,15 @@ extension ProviderAuthenticationDefinition {
 /// The one place that decides what a provider-auth failure means. A backend
 /// that predates OMP (an HTTP 404 from these routes) or has OMP switched off
 /// (503 `provider_auth_not_configured`) stays unavailable until a refresh
-/// succeeds. A 503 `omp_unavailable` or `omp_busy` is a passing worker
-/// failure, so the action stays available and can be retried.
+/// succeeds: its actions stay off without a notice, and only an attempt that
+/// still fails shows `unavailableMessage`. A 503 `omp_unavailable` or
+/// `omp_busy` is a passing worker failure, so the action stays available and
+/// can be retried.
 enum OMPBackendSupport {
     static let notConfiguredCode = "provider_auth_not_configured"
     static let transientCode = "omp_unavailable"
-    static let unavailableMessage = "OMP is not available on this backend yet. Saved accounts still work; key verification, route tests and sign-in steps need a newer server."
-    static let transientMessage = "OMP is not responding right now. Wait a moment, then try again."
+    static let unavailableMessage = "Sign-in isn't available right now."
+    static let transientMessage = "Sign-in isn't reachable right now. Try again in a moment."
 
     /// A newer server's own 404s for a missing sign-in or account.
     private static let missingResourceCodes: Set<String> = [
@@ -404,8 +406,20 @@ enum OMPBackendSupport {
         return error.statusCode == 404 && !missingResourceCodes.contains(error.code)
     }
 
+    /// Server text that names the OMP worker is never shown; the caller's own line stands in.
+    static func displayable(_ message: String) -> String? {
+        message.range(of: #"\bOMP\b"#, options: .regularExpression) == nil ? message.nonEmpty : nil
+    }
+
     static func isTransient(_ error: Error) -> Bool {
         guard let error = error as? CloudAPIError else { return false }
         return error.code == transientCode || error.code == "omp_busy"
+    }
+}
+
+extension String {
+    /// Older hosted catalogs and login steps can refer to the upstream app.
+    var providerLoginInstructions: String {
+        replacing(/\bOMP\b/, with: "Kordi")
     }
 }

@@ -17,3 +17,10 @@ test('checked-in OMP catalog snapshot matches the pinned @oh-my-pi/pi-catalog in
 
   expect(regenerated).toEqual(checkedIn);
 });
+
+test('GitLab callback instructions refer to Kordi in the bundled catalog', async () => {
+  const { providers } = await buildCatalogOutput();
+  const directions = providers.find(provider => provider.id === 'gitlab-duo-agent')?.login.instructions;
+  expect(directions).toContain('vscode://');
+  expect(directions).toContain('Kordi');
+});

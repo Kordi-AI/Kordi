@@ -6,8 +6,8 @@ import { CloudAuthError } from '../src/features/cloud/cloudAuthError';
 import {
   isOmpUnavailableError,
   isOmpUnavailableResponse,
-  OMP_UNAVAILABLE_MESSAGE,
   OmpUnavailableError,
+  SIGN_IN_UNAVAILABLE_MESSAGE,
 } from '../src/features/cloud/ompAvailability';
 import { createCloudProviderAuthApi } from '../src/features/cloud/providerAuthClient';
 import { createCloudProviderLoginClient, providerLoginErrorFromResponse, ProviderLoginError } from '../src/features/cloud/providerLogin';
@@ -31,10 +31,18 @@ test('a missing route or OMP not configured is one state; a missing login sessio
   assert.equal(isOmpUnavailableResponse(404, 'not_found'), true);
   assert.equal(isOmpUnavailableResponse(503, 'provider_auth_not_configured'), true);
   assert.equal(isOmpUnavailableResponse(503, 'omp_unavailable'), false, 'a restarting worker is transient');
-  assert.equal(isOmpUnavailableResponse(404, 'login_not_found'), false);
+  for (const code of ['login_not_found', 'account_unavailable', 'provider_auth_not_found']) {
+    assert.equal(isOmpUnavailableResponse(404, code), false, code);
+  }
   assert.equal(isOmpUnavailableResponse(503, 'omp_busy'), false);
   assert.equal(isOmpUnavailableResponse(503, null), false);
-  assert.equal(new OmpUnavailableError().message, OMP_UNAVAILABLE_MESSAGE);
+  assert.equal(new OmpUnavailableError().message, SIGN_IN_UNAVAILABLE_MESSAGE);
+});
+
+test('a failure for a server without hosted sign-in shows one short generic line', () => {
+  assert.equal(SIGN_IN_UNAVAILABLE_MESSAGE, "Sign-in isn't available right now.");
+  assert.doesNotMatch(SIGN_IN_UNAVAILABLE_MESSAGE, /OMP|backend|server/i);
+  assert.equal(providerLoginErrorFromResponse(404, null).message, SIGN_IN_UNAVAILABLE_MESSAGE);
 });
 
 test('provider-auth routes on an older backend report OMP as unavailable', async () => {
@@ -51,10 +59,22 @@ test('provider-auth routes on an older backend report OMP as unavailable', async
   await assert.rejects(restarting.api.ompProviderCatalog(), (caught) => caught instanceof CloudAuthError && !isOmpUnavailableError(caught));
 });
 
+test('server text that names OMP never reaches the page; other server text does', async () => {
+  const named = providerAuthApi(502, { errorCode: 'server_error', message: 'The OMP route test failed. Try again.' });
+  await assert.rejects(
+    named.api.testProviderRoute('token', { provider: 'groq', authChoice: 'profile:work', model: 'groq/m', thinking: 'medium' }),
+    (caught) => caught instanceof CloudAuthError && caught.code === 'server_error' && caught.message === 'Could not test this provider route.',
+  );
+  await assert.rejects(named.api.validateOmpProviderKey('token', 'groq', 'value'), (caught) => caught instanceof CloudAuthError && caught.message === 'Could not verify this provider key.');
+  await assert.rejects(named.api.ompProviderCatalog(), (caught) => caught instanceof CloudAuthError && caught.message === 'Could not load providers.');
+  const plain = providerAuthApi(502, { errorCode: 'server_error', message: 'The provider rejected this key.' });
+  await assert.rejects(plain.api.validateOmpProviderKey('token', 'groq', 'value'), (caught) => caught instanceof CloudAuthError && caught.message === 'The provider rejected this key.');
+});
+
 test('sign-in sessions on an older backend report OMP as unavailable', async () => {
   const unavailable = providerLoginErrorFromResponse(404, null);
   assert.equal(unavailable.code, 'provider_auth_not_configured');
-  assert.equal(unavailable.message, OMP_UNAVAILABLE_MESSAGE);
+  assert.equal(unavailable.message, SIGN_IN_UNAVAILABLE_MESSAGE);
   assert.equal(isOmpUnavailableError(unavailable), true);
   assert.equal(isOmpUnavailableError(providerLoginErrorFromResponse(503, { errorCode: 'provider_auth_not_configured' })), true);
   const restarting = providerLoginErrorFromResponse(503, { errorCode: 'omp_unavailable' });

@@ -69,8 +69,8 @@ test('prompt, paste-code and api-key steps ask for input with the right masking'
   assert.equal(key.input?.kind, 'api-key');
   assert.equal(key.input?.secret, true);
   assert.equal(key.input?.authUrl, 'https://keys.example');
-  assert.equal(providerLoginReducer(key, { type: 'submit' }).statusLine, 'Verifying with OMP…');
-  assert.equal(providerLoginReducer(prompt, { type: 'submit' }).statusLine, 'Sending to OMP…');
+  assert.equal(providerLoginReducer(key, { type: 'submit' }).statusLine, 'Verifying…');
+  assert.equal(providerLoginReducer(prompt, { type: 'submit' }).statusLine, 'Sending…');
 });
 
 test('progress steps update one status line and stale versions are ignored', () => {
@@ -278,4 +278,17 @@ test('a busy loopback port names the port and keeps the paste field', () => {
   const detail = providerLoginReducer(busy, { type: 'session', session: session({ status: 'awaiting-input', step: { type: 'prompt', message: 'Google Cloud project ID' }, version: 2 }) });
   assert.equal(loginCallbackHint(detail), null, 'a prompt for another detail gets no port hint');
   assert.equal(providerLoginReducer(busy, { type: 'start' }).callbackPort, null);
+});
+
+test('a live GitLab callback from an older worker names the app receiving the code', () => {
+  const directions = "Copy the full callback URL from VS Code and paste it back into OMP.";
+  const state = providerLoginReducer(initialProviderLoginView, {
+    type: 'session',
+    session: {
+      sessionId: 'gitlab', status: 'running', version: 1, auth: null,
+      step: { type: 'open-url', url: 'https://gitlab.com/oauth/authorize', instructions: directions },
+    },
+  });
+  assert.equal(state.auth?.instructions, directions.replace('OMP', 'Kordi'));
+  assert.equal(state.statusLine, state.auth?.instructions);
 });

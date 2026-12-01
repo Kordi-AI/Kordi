@@ -11,7 +11,7 @@ function add(identity, ecosystem, integrity) {
   const at = identity.lastIndexOf('@');
   if (at <= 0) throw new Error(`Unsupported locked identity: ${identity}`);
   const row = packages.get(identity) ?? { name: identity.slice(0, at), version: identity.slice(at + 1), ecosystems: [], integrity };
-  row.ecosystems.push(ecosystem);
+  if (!row.ecosystems.includes(ecosystem)) row.ecosystems.push(ecosystem);
   packages.set(identity, row);
 }
 for (const [identity, entry] of Object.entries(pnpm.packages)) add(identity, 'pnpm', entry.resolution?.integrity);

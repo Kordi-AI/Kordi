@@ -60,10 +60,6 @@ struct ProviderAuthenticationDetailView: View {
                 if !loginMethods.isEmpty {
                     SettingsDivider()
                     addAccountButton
-                    if model.ompBackendUnavailable {
-                        SettingsCaption(OMPBackendSupport.unavailableMessage)
-                            .accessibilityIdentifier("omp-backend-unavailable")
-                    }
                 } else if provider.id == ProviderAuthenticationDefinition.custom.id {
                     customAccountForm
                 } else {
