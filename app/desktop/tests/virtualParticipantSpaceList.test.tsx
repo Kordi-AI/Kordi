@@ -3,6 +3,7 @@ import test from 'node:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ChatSidebarRow } from '../src/pages/sidebar/VirtualChatList';
+import { CHANNEL_HEIGHT, HEADER_HEIGHT } from '../src/pages/sidebar/participantSpaceLayout';
 import { installDom, flush, sidebarTestDom } from './support/virtualSidebarHarness';
 
 let VirtualChatList: typeof import('../src/pages/sidebar/VirtualChatList').VirtualChatList;
@@ -59,7 +60,7 @@ test('group collapse retains inert channels and reversing reuses the same channe
   await render(expanded);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
   assert.equal(host.querySelector('[data-chat-sidebar-row="session:channel-0"]'), channel);
-  assert.equal(clip?.style.height, '138px');
+  assert.equal(clip?.style.height, String(3 * CHANNEL_HEIGHT) + 'px');
   assert.equal(clip?.getAttribute('aria-hidden'), 'false');
   await render(collapsed);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 240)); });
@@ -69,20 +70,21 @@ test('group collapse retains inert channels and reversing reuses the same channe
 test('a large group keeps channels virtualized while scrolling inside one space', async () => {
   const { host, render } = await groupListHarness();
   const rows = channelRows(5_000);
+  const channel1000Top = HEADER_HEIGHT + 1000 * CHANNEL_HEIGHT;
   await render(rows);
   assert.ok(host.querySelectorAll('[data-chat-sidebar-row]').length < 30);
   const viewport = host.querySelector<HTMLElement>('[data-virtual-chat-list]')!;
-  await act(async () => viewport.scrollTo({ top: 46_064 }));
+  await act(async () => viewport.scrollTo({ top: channel1000Top }));
   await flush();
   assert.ok(host.querySelector('[data-chat-sidebar-row="session:channel-1000"]'));
   assert.equal(host.querySelector('[data-chat-sidebar-row="session:channel-0"]'), null);
   assert.ok(host.querySelectorAll('[data-chat-sidebar-row]').length < 30);
   await render(rows, 'channel-4900');
-  assert.ok(viewport.scrollTop > 200_000);
+  assert.ok(viewport.scrollTop >= 4900 * CHANNEL_HEIGHT - viewport.clientHeight);
   assert.ok(host.querySelector('[data-chat-sidebar-row="session:channel-4900"]'));
-  await act(async () => viewport.scrollTo({ top: 46_064 }));
+  await act(async () => viewport.scrollTo({ top: channel1000Top }));
   await render([...rows], 'channel-4900');
-  assert.equal(viewport.scrollTop, 46_064);
+  assert.equal(viewport.scrollTop, channel1000Top);
 });
 
 test('reduced-motion collapse removes retained channels without waiting for the reveal', async () => {
@@ -167,7 +169,7 @@ test('selecting a deep channel waits for an opening group to finish measuring', 
   await act(async () => sidebarTestDom.notifyMeasuredResize());
   await flush();
   const viewport = host.querySelector<HTMLElement>('[data-virtual-chat-list]')!;
-  assert.ok(viewport.scrollTop > 20_000, 'selection must be retried after the opening clip grows');
+  assert.ok(viewport.scrollTop >= 490 * CHANNEL_HEIGHT - viewport.clientHeight, 'selection must be retried after the opening clip grows');
   assert.ok(host.querySelector('[data-chat-sidebar-row="session:channel-490"]'));
 });
 
@@ -182,7 +184,7 @@ test('selecting a channel in a distant group scrolls again after that group moun
   await act(async () => sidebarTestDom.notifyMeasuredResize());
   await flush();
   const viewport = host.querySelector<HTMLElement>('[data-virtual-chat-list]')!;
-  assert.ok(viewport.scrollTop > 30_000);
+  assert.ok(viewport.scrollTop >= preceding.length * HEADER_HEIGHT + 490 * CHANNEL_HEIGHT - viewport.clientHeight);
   assert.ok(host.querySelector('[data-chat-sidebar-row="session:channel-490"]'));
 });
 
@@ -195,5 +197,5 @@ test('returning to a channel after selecting a direct chat restores channel navi
   const viewport = host.querySelector<HTMLElement>('[data-virtual-chat-list]')!;
   await act(async () => viewport.scrollTo({ top: 0 }));
   await render(rows, 'channel-490');
-  assert.ok(viewport.scrollTop > 20_000);
+  assert.ok(viewport.scrollTop >= 490 * CHANNEL_HEIGHT - viewport.clientHeight);
 });

@@ -55,10 +55,8 @@ function sidebarMarkup(message: Message) {
   }) as never));
 }
 
-function previewLines(markup: string) {
-  const space = /app-participant-space-row-preview[\s\S]*?<span class="min-w-0 truncate">([\s\S]*?)<\/span>\s*<\/div>/.exec(markup)?.[1] ?? '';
-  const session = /app-participant-space-session-preview[^>]*>([\s\S]*?)<\/div>/.exec(markup)?.[1] ?? '';
-  return { space, session };
+function groupPreview(markup: string) {
+  return /app-participant-space-row-preview[\s\S]*?<span class="min-w-0 truncate">([\s\S]*?)<\/span>\s*<\/div>/.exec(markup)?.[1] ?? '';
 }
 
 const neverFetch: DocumentTitleFetch = () => new Promise(() => undefined);
@@ -85,25 +83,23 @@ test('only a single cloud Markdown or HTML attachment names a document', () => {
   assert.equal(previewDocumentAttachment(attachmentMessage([markdown, { ...markdown, attachmentId: 'att_other' }])), null);
 });
 
-test('sidebar group and channel previews show a renamed document after a rename event', () => {
+test('the sidebar group preview shows a renamed document after a rename event', () => {
   const message = attachmentMessage([markdown]);
-  const before = previewLines(sidebarMarkup(message));
-  assert.equal(before.space, 'Untitled 2.md');
-  assert.equal(before.session, 'Untitled 2.md');
+  const before = groupPreview(sidebarMarkup(message));
+  assert.equal(before, 'Untitled 2.md');
 
   notifyDocumentSyncEvents([{ eventType: 'document.updated', payload: { attachmentId: 'att_untitled_2', revision: 3, change: 'title', title: 'xixi xhiqueuqoe' } }]);
-  const after = previewLines(sidebarMarkup(message));
-  assert.equal(after.space, 'xixi xhiqueuqoe');
-  assert.equal(after.session, 'xixi xhiqueuqoe');
+  const after = groupPreview(sidebarMarkup(message));
+  assert.equal(after, 'xixi xhiqueuqoe');
 });
 
 test('sidebar previews keep the file name without a title, for text messages and for other files', () => {
   rememberDocumentTitle('att_pdf', 'Paper title');
-  assert.equal(previewLines(sidebarMarkup(attachmentMessage([{ ...markdown, name: 'paper.pdf', attachmentId: 'att_pdf' }]))).session, 'paper.pdf');
-  assert.equal(previewLines(sidebarMarkup(attachmentMessage([markdown]))).session, 'Untitled 2.md');
+  assert.equal(groupPreview(sidebarMarkup(attachmentMessage([{ ...markdown, name: 'paper.pdf', attachmentId: 'att_pdf' }]))), 'paper.pdf');
+  assert.equal(groupPreview(sidebarMarkup(attachmentMessage([markdown]))), 'Untitled 2.md');
 
   rememberDocumentTitle('att_untitled_2', 'Q4 plan');
-  assert.equal(previewLines(sidebarMarkup(attachmentMessage([markdown], 'Notes for Friday'))).session, 'Notes for Friday');
+  assert.equal(groupPreview(sidebarMarkup(attachmentMessage([markdown], 'Notes for Friday'))), 'Notes for Friday');
 });
 
 test('a rendered sidebar preview fetches a missing title once and re-renders', async () => {

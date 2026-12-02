@@ -142,7 +142,7 @@ test('closed group rows stay listed, dimmed, with Closed and no unread or new-ch
   }) as never));
 
   assert.match(markup, /data-testid="participant-space-row"[^>]*data-closed="true"/);
-  assert.match(markup, /data-testid="participant-space-session-row"[^>]*data-session-preview="Closed"[^>]*data-closed="true"/);
+  assert.match(markup, /data-testid="participant-space-session-row"[^>]*data-closed="true"[^>]*>(?:(?!<\/button>)[\s\S])*?>Closed<\/span>/);
   assert.doesNotMatch(markup, /Bea: hi/);
   assert.doesNotMatch(markup, /data-participant-space-context-create/);
   assert.doesNotMatch(markup, /data-unread-count|app-sidebar-unread-badge/);

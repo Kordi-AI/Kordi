@@ -79,8 +79,7 @@
   color: var(--app-sidebar-title-text) !important;
 }
 
-.kordi-app.theme-light .app-workspace-sidebar .app-participant-space-row-preview,
-.kordi-app.theme-light .app-workspace-sidebar .app-participant-space-session-preview {
+.kordi-app.theme-light .app-workspace-sidebar .app-participant-space-row-preview {
   color: var(--app-sidebar-preview-text) !important;
 }
 

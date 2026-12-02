@@ -1,6 +1,6 @@
 import type { ChatSidebarRow } from './chatSidebarRows';
 
-export const CHANNEL_HEIGHT = 46;
+export const CHANNEL_HEIGHT = 32;
 export const HEADER_HEIGHT = 64;
 export const OVERSCAN = 4;
 
