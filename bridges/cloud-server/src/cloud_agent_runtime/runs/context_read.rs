@@ -94,7 +94,7 @@ async fn authorize(pool: &PgPool, run_id: &str, actor: &ContextActor) -> RunResu
          FROM cloud_agent_fallback_runs run LEFT JOIN cloud_agent_fallback_runs parent ON parent.run_id=run.parent_run_id LEFT JOIN cloud_agent_subsessions sub ON sub.subsession_id=run.subsession_id
          WHERE run.run_id=$1 AND run.claimed_by=$2 AND run.execution_backend=$3
          AND ($4::text IS NULL OR run.owner_account_id=$4)
-         AND run.status IN ('leased','running') AND run.lease_expires_at::timestamptz>now()"
+         AND run.cancel_requested_at IS NULL AND run.status IN ('leased','running') AND run.lease_expires_at::timestamptz>now()"
     ).bind(run_id).bind(&actor.executor).bind(actor.backend).bind(&actor.account).fetch_optional(pool).await?;
     let (session_id, request_message_id, owner, requester) = run.ok_or(RunError::NotFound)?;
     let claim = ClaimRunRequest {
@@ -120,6 +120,15 @@ async fn authorize(pool: &PgPool, run_id: &str, actor: &ContextActor) -> RunResu
     })
 }
 
+/// A receiving agent gets the approved text, without the originating private chat's history.
+pub(super) async fn private_handoff(pool: &PgPool, run: &str) -> RunResult<bool> {
+    let (restricted,): (bool,) = query_as("SELECT EXISTS(SELECT 1 FROM cloud_agent_fallback_runs r
+        JOIN cloud_chat_conversations c ON c.legacy_session_id=r.session_id WHERE r.run_id=$1
+        AND c.kind='ai' AND r.connector_audience='shared' AND r.request_message_id LIKE 'agent-exchange:%')")
+        .bind(run).fetch_one(pool).await?;
+    Ok(restricted)
+}
+
 async fn read_for_actor(
     state: &ServerState,
     run_id: &str,
@@ -129,6 +138,9 @@ async fn read_for_actor(
 ) -> RunResult<Value> {
     let pool = state.db_pool();
     let scope = authorize(pool, run_id, actor).await?;
+    if actor.observation.is_none() && private_handoff(pool, run_id).await? {
+        return Err(RunError::NotFound);
+    }
     if tool == "read_calendar" {
         // Another member's request reaches only the run owner's calendar, and
         // only in a shared conversation; the reader decides the disclosure.

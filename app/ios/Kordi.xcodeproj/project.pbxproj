@@ -238,6 +238,7 @@
 		715CD4AE535A1B1B2B6D4973 /* CloudWireCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D60F97D3355040D5CEBF231 /* CloudWireCache.swift */; };
 		71760D2EC5D3821215E9A63B /* CommonGroundGroupInvites.swift in Sources */ = {isa = PBXBuildFile; fileRef = F961643C6DBED86CB0F490B6 /* CommonGroundGroupInvites.swift */; };
 		719C3D9F59C2EFD4B35654FC /* CloudMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7028359C98849CFD0A5FCE /* CloudMemory.swift */; };
+		727DDFF26974D7596E551D0F /* ContextCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A8718EEC534FDC3D90AE95 /* ContextCardView.swift */; };
 		72DEE2500485956AAB9B2458 /* CloudConnectorsAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E24067FAE92D2E21D10ED67 /* CloudConnectorsAPI.swift */; };
 		735940ACD507FDA270A98C8A /* SignupAvatarRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D8174EC8BFB7A84E06048DB /* SignupAvatarRenderer.swift */; };
 		741F7D673A152CD924795AEF /* CloudOAuthSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 151CB7A492FFA22F02806ED0 /* CloudOAuthSession.swift */; };
@@ -1040,6 +1041,7 @@
 		D6B70D03EA8C02F0F10917A6 /* DigestCalendarService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DigestCalendarService.swift; sourceTree = "<group>"; };
 		D74570B49B4FD614FE68DAF0 /* CommonGroundPersonActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonGroundPersonActions.swift; sourceTree = "<group>"; };
 		D754E3537F473F98052E1220 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		D7A8718EEC534FDC3D90AE95 /* ContextCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextCardView.swift; sourceTree = "<group>"; };
 		D8A0D4656EE35E183A198472 /* SessionRuntimeRouteStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionRuntimeRouteStore.swift; sourceTree = "<group>"; };
 		D9C013E8001C316A9C9CA130 /* KordiMarkdownListParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KordiMarkdownListParserTests.swift; sourceTree = "<group>"; };
 		DA243B6979BEEBADE478E33E /* CloudMessageStateProjectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudMessageStateProjectorTests.swift; sourceTree = "<group>"; };
@@ -1351,6 +1353,7 @@
 				442174FAD2A3DF14419AC2C0 /* ComposerTextView.swift */,
 				F12ADFCB554A69C285C7F753 /* ComposerView.swift */,
 				33D2AF3B66E209A9728305F4 /* ContactPresencePresentation.swift */,
+				D7A8718EEC534FDC3D90AE95 /* ContextCardView.swift */,
 				2694CE5BEFCA20290C1D5F49 /* ConversationDraftPrefill.swift */,
 				28702B9B56ABA49A3411856E /* ConversationHeaderTrailingLabel.swift */,
 				8E3BB5862C5807A1AD1244A0 /* ConversationInitialLoadingView.swift */,
@@ -2598,6 +2601,7 @@
 				691BF7D7B54DBD3A2F4B37BF /* ContactsRoomInvitationRow.swift in Sources */,
 				0ECD5A149AA56F8FE8606C0A /* ContactsRowLayout.swift in Sources */,
 				EB453D88857B3296BE127B94 /* ContactsView.swift in Sources */,
+				727DDFF26974D7596E551D0F /* ContextCardView.swift in Sources */,
 				E209B4E4DD968CF6AD4028E2 /* Conversation.swift in Sources */,
 				E4A4BE07B471079F6C29983E /* ConversationDraftPrefill.swift in Sources */,
 				36F11A76114A0EA7BA9EFD6B /* ConversationHeaderTrailingLabel.swift in Sources */,

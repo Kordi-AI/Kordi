@@ -87,7 +87,7 @@ export async function runAgentExchangeOnMac(
       route,
       lease.contextMessages(run.systemPrompt ? [{ id: `agent-exchange-policy:${run.runId}`, authorName: 'Kordi runtime', authorKind: 'agent', contextRole: 'system', text: run.systemPrompt }] : []),
       [],
-      run.sessionId,
+      run.sessionId.startsWith('session:self-agent:') ? null : run.sessionId,
       lease.deadline,
     );
     lease.attach(turn.id);

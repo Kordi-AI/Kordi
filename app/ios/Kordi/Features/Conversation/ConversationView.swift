@@ -1218,9 +1218,9 @@ struct ConversationView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar(navigationBarVisibility, for: .navigationBar)
         .toolbar { conversationToolbar }
-        .task(id: "\(scheduleScope)|\(scenePhase)|\(model.memoryCapabilities?.privateSchedulingVersion ?? 0)") {
+        .task(id: "\(scheduleScope)|\(scenePhase)|\(model.memoryCapabilities?.privateSchedulingVersion ?? 0)|\(model.memoryCapabilities?.contextSharingVersion ?? 0)") {
             await privateScheduling.follow(model, session: conversation.sessionId, scope: scheduleScope,
-                enabled: conversation.kind == .group && scenePhase == .active && model.memoryCapabilities?.privateSchedulingVersion == 1)
+                enabled: scenePhase == .active && (model.memoryCapabilities?.contextSharingVersion == 1 || (conversation.kind == .group && model.memoryCapabilities?.privateSchedulingVersion == 1)))
         }
         .task(id: scopedThreadRootMessageID) {
             guard scopedThreadRootMessageID != nil, !cachedThreadRevealDeadlinePassed else { return }
@@ -1761,8 +1761,8 @@ struct ConversationView: View {
                     if !frame.isEmpty { deleteCaptureFrames.frames[message.id] = frame }
                 }
             }
-            if scopedThreadRootMessageID == nil, let card = privateScheduling.card(message, scope: scheduleScope) {
-                PrivateSchedulingCard(card: card) { await privateScheduling.refresh(model, session: conversation.sessionId, scope: scheduleScope) }
+            ForEach(scopedThreadRootMessageID == nil ? privateScheduling.cards(message, scope: scheduleScope) : [], id: \.id) { card in
+                ContextCardView(card: card) { await privateScheduling.refresh(model, session: conversation.sessionId, scope: scheduleScope) }
                     .id(card.id + scheduleScope)
             }
         }

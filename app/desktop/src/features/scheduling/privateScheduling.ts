@@ -6,6 +6,7 @@ import { useCloudAuthCapabilities } from '@/features/cloud/cloudAuthCapabilities
 
 export interface PrivateRequest {
   id: string;
+  kind?: 'scheduling';
   sourceIds: string[];
   organizer: boolean;
   ownerName: string;
@@ -25,6 +26,26 @@ export interface PrivateRequest {
   candidates: string[];
   chosen: string | null;
   history: { description: string; at: string }[];
+}
+
+export type DisclosureRequest = Pick<PrivateRequest, 'id' | 'sourceIds' | 'expiresAt' | 'history' | 'organizer'> & {
+  kind: 'disclosure';
+  dataSource?: 'memory' | 'profile' | null;
+  handoff?: boolean;
+  draft?: string | null;
+  stage: 'request' | 'review' | 'sent' | 'expired' | 'stopped';
+  categories: string[];
+  audience: string;
+  requester: string | null;
+  client: string | null;
+  canStop: boolean;
+  purpose: string | null;
+  result: string | null;
+};
+type ChatRequest = PrivateRequest | DisclosureRequest;
+
+export function decideDisclosure(accountId: string, id: string, body: object) {
+  return request<{ entries?: string[] }>(accountId, '/v1/cloud/context-sharing/' + encodeURIComponent(id), body);
 }
 
 async function request<T>(
@@ -58,15 +79,16 @@ export function changeRequest(accountId: string, id: string, body: object) {
     body,
   );
 }
-const empty = new Map<string, PrivateRequest>();
+const empty = new Map<string, ChatRequest[]>();
 export function usePrivateScheduling(sessionId: string, group: boolean) {
   const client = useMemo(() => defaultCloudAuthClient(), []);
-  const capabilities = useCloudAuthCapabilities(group ? client : null);
+  const capabilities = useCloudAuthCapabilities(client);
   const accountId =
-    group && capabilities?.privateSchedulingVersion
+    (capabilities?.contextSharingVersion || (group && capabilities?.privateSchedulingVersion))
       ? cachedSessionSnapshot()?.accountId
       : undefined;
-  const scope = JSON.stringify([accountId, sessionId]);
+  const endpoint = capabilities?.contextSharingVersion ? 'context-sharing' : 'private-scheduling';
+  const scope = JSON.stringify([accountId, sessionId, endpoint]);
   const [generation, setGeneration] = useState(0);
   const refresh = useCallback(() => setGeneration((n) => n + 1), []);
   const [data, setData] = useState({ scope: '', items: empty });
@@ -76,14 +98,14 @@ export function usePrivateScheduling(sessionId: string, group: boolean) {
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
-        const rows = await request<PrivateRequest[]>(
+        const rows = await request<ChatRequest[]>(
           accountId!,
-          `/v1/cloud/private-scheduling?sessionId=${encodeURIComponent(sessionId)}`,
+          `/v1/cloud/${endpoint}?sessionId=${encodeURIComponent(sessionId)}`,
         );
         if (!active) return;
-        const items = new Map<string, PrivateRequest>();
+        const items = new Map<string, ChatRequest[]>();
         for (const row of rows)
-          for (const id of row.sourceIds) items.set(id, row);
+          for (const id of new Set(row.sourceIds)) items.set(id, [...(items.get(id) ?? []), row]);
         setData({ scope, items });
       } catch {
         if (active) setData({ scope, items: empty });
@@ -96,7 +118,7 @@ export function usePrivateScheduling(sessionId: string, group: boolean) {
       active = false;
       clearTimeout(timer);
     };
-  }, [accountId, group, sessionId, scope, generation]);
+  }, [accountId, endpoint, sessionId, scope, generation]);
   return {
     accountId,
     requests: data.scope === scope ? data.items : empty,

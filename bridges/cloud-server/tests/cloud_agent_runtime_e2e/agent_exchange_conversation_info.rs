@@ -89,7 +89,7 @@ async fn a_shared_run_reads_conversation_info_and_gets_a_tail_note() {
         .iter()
         .all(|p| p.get("location").is_none()));
 
-    // Profile fields set later and a member who left reach the next run.
+    // The next run sees membership changes and keeps updated profile fields private.
     query("UPDATE cloud_accounts SET location='Synthetic City', time_zone='Asia/Shanghai' WHERE account_id=$1")
         .bind(&f.people[1].account_id).execute(&f.pool).await.unwrap();
     query("UPDATE cloud_accounts SET time_zone='America/Los_Angeles' WHERE account_id=$1")
@@ -115,7 +115,7 @@ async fn a_shared_run_reads_conversation_info_and_gets_a_tail_note() {
         2,
         "members changed: {note}"
     );
-    assert_eq!(note["nowTimeZone"], "America/Los_Angeles");
+    assert_eq!(note["nowTimeZone"], "UTC");
     let info = f.info(resume["runId"].as_str().unwrap(), claim).await;
     let beta = info["people"]
         .as_array()
@@ -123,8 +123,8 @@ async fn a_shared_run_reads_conversation_info_and_gets_a_tail_note() {
         .iter()
         .find(|p| p["participantId"] == f.people[1].account_id.as_str())
         .unwrap();
-    assert_eq!(beta["location"], "Synthetic City");
-    assert_eq!(beta["timeZone"], "Asia/Shanghai");
+    assert!(beta.get("location").is_none());
+    assert!(beta.get("timeZone").is_none());
     assert!(
         !info.to_string().contains(&f.people[2].account_id),
         "only active members"

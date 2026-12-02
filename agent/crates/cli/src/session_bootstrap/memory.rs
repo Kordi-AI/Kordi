@@ -350,19 +350,10 @@ fn scope_artifacts(
             &project_scope_id,
         ),
     ];
+    if kordi_tools::memory_categories::shared_chat_session(session_id) {
+        artifacts.clear();
+    }
     if let Some(group_scope_id) = group_scope_id_for_session(session_id) {
-        for artifact in artifacts.iter_mut().flatten() {
-            let original_count = artifact.lessons.len();
-            artifact.lessons.retain(|lesson| {
-                !kordi_tools::memory_categories::private_scheduling_memory(
-                    artifact.scope,
-                    &lesson.categories,
-                )
-            });
-            if artifact.lessons.len() != original_count {
-                artifact.path_line.clear();
-            }
-        }
         artifacts.push(scope_artifact(
             artifact_path(artifacts_dir, "group", &group_scope_id),
             "group",

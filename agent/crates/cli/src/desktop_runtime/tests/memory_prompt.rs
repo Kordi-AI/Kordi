@@ -329,8 +329,7 @@ const GROUP_SESSION: &str = "cloud-agent:acct_a:session:group:gs-memory-test:req
 const GLOBAL_MEMORY: &str = "Reply briefly.";
 const GROUP_MEMORY: &str = "Start every reply in this group with Hi team.";
 
-/// A group request session whose prompt block was built with the global
-/// memory only. Returns the group lesson file path.
+/// A group request session with a private global memory on disk. Returns the group lesson file path.
 async fn global_only_group_runtime(
     cwd: &std::path::Path,
 ) -> Result<(DesktopRuntimeSession, std::path::PathBuf)> {
@@ -342,7 +341,7 @@ async fn global_only_group_runtime(
     let global_path = lesson("global", kordi_tools::reflection_tool::GLOBAL_SCOPE_ID);
     write_conversation_memory(&global_path, GLOBAL_MEMORY)?;
     runtime.refresh_memory_prompt_section();
-    assert!(runtime.setup.system_prompt.contains(GLOBAL_MEMORY));
+    assert!(!runtime.setup.system_prompt.contains(GLOBAL_MEMORY));
     assert!(!runtime.setup.system_prompt.contains("This group:"));
     Ok((runtime, lesson("group", "session:group:gs-memory-test")))
 }
@@ -368,7 +367,7 @@ async fn memories_missing_from_the_prompt_block_arrive_as_an_update() -> Result<
     assert!(!entries[0].1.contains("Removed:"));
     assert!(!entries[0].1.contains(&format!("(Global) {GLOBAL_MEMORY}")));
     assert_eq!(entries[1].0, "memory_snapshot");
-    assert!(entries[1].1.contains(GLOBAL_MEMORY) && entries[1].1.contains(GROUP_MEMORY));
+    assert!(!entries[1].1.contains(GLOBAL_MEMORY) && entries[1].1.contains(GROUP_MEMORY));
     assert_eq!(runtime.setup.system_prompt, prompt);
     Ok(())
 }
@@ -398,7 +397,7 @@ async fn a_prompt_block_matching_the_files_records_only_a_snapshot() -> Result<(
     let entries = memory_entries(&runtime)?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].0, "memory_snapshot");
-    assert!(entries[0].1.contains(GLOBAL_MEMORY) && entries[0].1.contains(GROUP_MEMORY));
+    assert!(!entries[0].1.contains(GLOBAL_MEMORY) && entries[0].1.contains(GROUP_MEMORY));
     Ok(())
 }
 

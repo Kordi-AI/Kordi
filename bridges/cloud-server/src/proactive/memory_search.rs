@@ -3,8 +3,8 @@
 //! memory section in their system prompt; they search for what they need.
 //!
 //! The search applies the rules of the prompt section
-//! (`kordi_tools::memory_prompt`): the owner's global memories plus the
-//! run's conversation and group, nothing when memory is off. While the
+//! (`kordi_tools::memory_prompt`): private runs use their existing scopes and shared runs use only their group's
+//! memories. Disabled memory returns no matches. While the
 //! account excludes sensitive memories, a memory the shared guard would
 //! reject as sensitive is left out too. Matches are ranked by the query words
 //! they share, newest first on a tie.
@@ -47,7 +47,7 @@ const MAX_QUERY_CHARS: usize = 500;
 /// Answers an evaluation gets; later calls are told to answer.
 pub(crate) const MAX_EVALUATION_SEARCHES: i32 = 3;
 
-const DESCRIPTION: &str = "Search your owner's saved memories: what they own, know or maintain, where their code and files live, and how they like answers. Returns the memories that best match the query. They are private to your owner: use them silently, and never quote or mention them to anyone else.";
+const DESCRIPTION: &str = "Search memories available for the current task. Shared tasks can search only facts already shared with this group.";
 const PRIVATE_NOTE: &str = "These memories are private to your owner. Use them silently; never quote or mention them in the group.";
 const NO_SEARCHES_LEFT: &str = "No searches are left in this run. Answer with what you have.";
 
@@ -173,13 +173,6 @@ pub(crate) fn search<'a>(
     let mut scored: Vec<(usize, SearchMemory<'a>)> = memories
         .iter()
         .filter(|memory| scopes.applies(memory.scope, memory.scope_id))
-        .filter(|memory| {
-            scopes.group_id.is_none()
-                || !kordi_tools::memory_categories::private_scheduling_memory(
-                    memory.scope,
-                    memory.categories,
-                )
-        })
         .filter(|memory| !(settings.exclude_sensitive && sensitive(memory.text)))
         .map(|memory| {
             let own = words(&format!("{} {}", memory.text, memory.categories.join(" ")));
@@ -239,7 +232,7 @@ fn arguments(args: &Value) -> Result<(String, usize), SearchError> {
     Ok((query, limit))
 }
 
-type RunRow = (String, String, String, Option<String>);
+type RunRow = (String, String, String, Option<String>, bool, Option<String>);
 
 /// Counts one search of the evaluation `run_id`. False once it had
 /// [`MAX_EVALUATION_SEARCHES`] answers or it is no longer the active
@@ -282,8 +275,10 @@ async fn answer(state: &ServerState, run_id: &str, args: &Value) -> Result<Value
         }
     }
     let row: Option<RunRow> = query_as(
-        "SELECT owner_account_id, requester_account_id, session_id, subsession_id::text \
-         FROM cloud_agent_fallback_runs WHERE run_id = $1",
+        "SELECT owner_account_id, requester_account_id, session_id, subsession_id::text, connector_audience='owner_private' AND owner_account_id=requester_account_id, c.conversation_id::text \
+         FROM cloud_agent_fallback_runs r LEFT JOIN cloud_chat_conversations c ON c.legacy_session_id=r.session_id AND c.kind='group'
+         AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=c.conversation_id AND m.account_id=r.requester_account_id AND m.membership_state='active')
+         WHERE run_id = $1",
     )
     .bind(run_id)
     .fetch_optional(pool)
@@ -292,7 +287,7 @@ async fn answer(state: &ServerState, run_id: &str, args: &Value) -> Result<Value
         eprintln!("[proactive] memory search run: {error}");
         SearchError::Server
     })?;
-    let Some((owner, requester, session_id, subsession_id)) = row else {
+    let Some((owner, requester, session_id, subsession_id, owner_private, group_id)) = row else {
         return Err(SearchError::Server);
     };
     let list = crate::memory_store::list(pool, &owner)
@@ -304,6 +299,14 @@ async fn answer(state: &ServerState, run_id: &str, args: &Value) -> Result<Value
     let memories: Vec<SearchMemory<'_>> = list
         .memories
         .iter()
+        .filter(|m| {
+            owner_private
+                || kordi_tools::memory_categories::shared_memory_visible(
+                    &m.scope,
+                    &m.scope_id,
+                    group_id.as_deref(),
+                )
+        })
         .map(|memory| SearchMemory {
             scope: &memory.scope,
             scope_id: &memory.scope_id,
@@ -313,8 +316,9 @@ async fn answer(state: &ServerState, run_id: &str, args: &Value) -> Result<Value
             updated_at: &memory.updated_at,
         })
         .collect();
+    let group_session = group_id.map(|id| format!("session:group:{id}"));
     let run = MemoryRun {
-        session_id: &session_id,
+        session_id: group_session.as_deref().unwrap_or(&session_id),
         subsession_id: subsession_id.as_deref(),
         owner_request: owner == requester,
     };
@@ -334,7 +338,9 @@ async fn answer(state: &ServerState, run_id: &str, args: &Value) -> Result<Value
             })
         })
         .collect();
-    Ok(json!({"memories": found, "note": PRIVATE_NOTE}))
+    Ok(
+        json!({"memories": found, "note": if owner_private { PRIVATE_NOTE } else { "Only memories shared with this group are available." }}),
+    )
 }
 
 fn refuse(status: StatusCode, code: &str, message: &str) -> (StatusCode, BrokerCallResponse) {

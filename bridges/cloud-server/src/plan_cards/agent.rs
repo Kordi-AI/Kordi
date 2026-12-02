@@ -241,6 +241,9 @@ pub(crate) async fn execute(
     if action == "capabilities" {
         return Ok(json!({"available": true}));
     }
+    if action == "request_context" {
+        return super::private_scheduling::disclosure::open(pool, run, arguments).await;
+    }
     if action == "schedule_privately" {
         return super::private_scheduling::open(pool, run, arguments).await;
     }

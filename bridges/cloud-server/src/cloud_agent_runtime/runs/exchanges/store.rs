@@ -257,6 +257,33 @@ pub(super) async fn send(
         Ok(target) => target,
         Err(_) => return Err(super::refusal::agent(pool, parent, target_ref).await),
     };
+    if parent.kind == "ai" {
+        return super::handoff::open(pool, parent, target, key, text).await;
+    }
+    send_agent(
+        pool,
+        parent,
+        target,
+        key,
+        text,
+        SendAuthority::Lease(executor, account),
+    )
+    .await
+}
+
+pub(super) enum SendAuthority<'a> {
+    Lease(&'a str, Option<&'a str>),
+    OwnerApproval(Uuid),
+}
+
+pub(super) async fn send_agent(
+    pool: &PgPool,
+    parent: &Parent,
+    target: &Target,
+    key: &str,
+    text: &str,
+    authority: SendAuthority<'_>,
+) -> RunResult<Value> {
     // Another person's agent runs only when its owner allowed AI; the
     // requester's own agents only when they did not decline it.
     let ready = if target.owner_account_id == parent.requester {
@@ -280,9 +307,17 @@ pub(super) async fn send(
     let mut tx = pool.begin().await?;
     super::super::super::run_locks::lock_run(&mut tx, &parent.root).await?;
     // Revalidate the lease and membership after obtaining the root's budget lock.
-    authorize(pool, &parent.run, Some((executor, account))).await?;
-    let existing: Option<(Uuid,String,String,String)> = query_as("SELECT exchange_id,status,COALESCE(target_agent_id,''),request_text FROM cloud_agent_exchanges WHERE parent_run_id=$1 AND (request_key=$2 OR (target_agent_id=$3 AND request_text=$4))")
-        .bind(&parent.run).bind(key).bind(&target.agent_id).bind(text).fetch_optional(&mut *tx).await?;
+    match authority {
+        SendAuthority::Lease(executor, account) => {
+            authorize(pool, &parent.run, Some((executor, account))).await?;
+        }
+        SendAuthority::OwnerApproval(id) => {
+            authorize(pool, &parent.run, None).await?;
+            super::handoff::consume(&mut tx, id, parent, target, text).await?;
+        }
+    }
+    let existing: Option<(Uuid,String,String,String)> = query_as("SELECT exchange_id,status,COALESCE(target_agent_id,''),request_text FROM cloud_agent_exchanges WHERE parent_run_id=$1 AND (request_key=$2 OR ($5 AND target_agent_id=$3 AND request_text=$4))")
+        .bind(&parent.run).bind(key).bind(&target.agent_id).bind(text).bind(matches!(authority, SendAuthority::Lease(_, _))).fetch_optional(&mut *tx).await?;
     if let Some((id, status, agent, request_text)) = existing {
         if agent != target.agent_id || request_text != text {
             return Err(super::refusal::rejected(super::refusal::REUSED_CALL));
@@ -308,7 +343,11 @@ pub(super) async fn send(
     )
     .await?;
     // A follow-up in the same task continues the discussion with this agent.
-    let earlier = rounds::earlier(&mut tx, &parent.root, id, Some(&target.agent_id)).await?;
+    let earlier = if matches!(authority, SendAuthority::OwnerApproval(_)) {
+        Vec::new()
+    } else {
+        rounds::earlier(&mut tx, &parent.root, id, Some(&target.agent_id)).await?
+    };
     let prompt = rounds::target_prompt(text, &earlier);
     query("INSERT INTO cloud_agent_exchanges(exchange_id,parent_run_id,root_run_id,request_key,target_owner_id,target_agent_id,request_text) VALUES($1,$2,$3,$4,$5,$6,$7)")
         .bind(id).bind(&parent.run).bind(&parent.root).bind(key).bind(&target.owner_account_id).bind(&target.agent_id).bind(text).execute(&mut *tx).await?;

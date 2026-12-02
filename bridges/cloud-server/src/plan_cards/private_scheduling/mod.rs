@@ -1,6 +1,7 @@
 //! Private decisions anchored to a public group request. Only the confirmed
 //! time is written to the shared conversation.
 mod actions;
+pub(super) mod disclosure;
 mod preferences;
 use super::{
     agent::AgentRun,

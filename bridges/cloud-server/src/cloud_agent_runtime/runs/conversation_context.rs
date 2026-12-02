@@ -1,7 +1,5 @@
 //! What a run in a direct or group conversation may know about it: the kind
-//! and title, the people (owner and requester marked) with their profile
-//! location and time zone when set, their agents, and the current time in the
-//! owner's time zone. Agents read it with `read_session mode=info`, which also
+//! and title, the people (owner and requester marked) with their agents, and the current time in UTC. Agents read it with `read_session mode=info`, which also
 //! lists the task's open questions and the conversation's plan cards; each run
 //! also gets a short runtime note at the tail of its context (the time, and
 //! the members only when they changed since the agent's previous run here),
@@ -15,8 +13,6 @@ use std::collections::BTreeSet;
 
 use super::RunResult;
 
-/// Longest profile location kept, in characters.
-const LOCATION_CHARS: usize = 120;
 /// Longest display or agent name kept, in characters.
 const NAME_CHARS: usize = 80;
 /// Longest open question kept, in characters.
@@ -24,15 +20,11 @@ const QUESTION_CHARS: usize = 300;
 /// Plan cards listed.
 const PLAN_CARDS: i64 = 3;
 
-/// One active member: account, display name, public handle, location, time
-/// zone, and whether their profile may be shown to an agent.
+/// Public addressing information for one active member.
 pub(super) struct Member {
     pub account_id: String,
     pub name: String,
     pub public_handle: Option<String>,
-    pub location: Option<String>,
-    pub time_zone: Option<String>,
-    pub ai_allowed: bool,
     /// Tells this person apart from someone with the same name.
     pub suffix: String,
 }
@@ -57,18 +49,9 @@ pub(super) struct Snapshot {
     pub agents: Vec<Agent>,
     /// Owner, requester, and the agent running.
     pub ids: (String, String, String),
-    pub owner_zone: Option<String>,
 }
 
-type MemberRow = (
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    bool,
-    String,
-);
+type MemberRow = (String, Option<String>, Option<String>, String);
 
 /// The conversation of a run in a direct or group conversation; `None` for
 /// any other run, such as the owner's private agent chat.
@@ -85,29 +68,24 @@ pub(super) async fn load(pool: &PgPool, run: &str) -> RunResult<Option<Snapshot>
     let Some((conversation_id, kind, title, owner, requester, agent)) = row else {
         return Ok(None);
     };
-    let rows: Vec<MemberRow> = query_as(
-        &format!("SELECT a.account_id,a.display_name,a.public_handle,a.location,a.time_zone,a.ai_consent_status<>'declined',{OWNER_SUFFIX_SQL}
+    let rows: Vec<MemberRow> = query_as(&format!(
+        "SELECT a.account_id,a.display_name,a.public_handle,{OWNER_SUFFIX_SQL}
          FROM cloud_chat_conversation_members m JOIN cloud_accounts a USING(account_id)
          WHERE m.conversation_id=$1 AND m.membership_state='active'
-         ORDER BY m.joined_at,a.account_id"),
-    )
+         ORDER BY m.joined_at,a.account_id"
+    ))
     .bind(conversation_id)
     .fetch_all(pool)
     .await?;
     let members: Vec<Member> = rows
         .into_iter()
         .filter(|row| !crate::system_account::is_service_account(&row.0))
-        .map(
-            |(account_id, name, public_handle, location, time_zone, ai_allowed, suffix)| Member {
-                account_id,
-                name: name.unwrap_or_default(),
-                public_handle,
-                location,
-                time_zone,
-                ai_allowed,
-                suffix,
-            },
-        )
+        .map(|(account_id, name, public_handle, suffix)| Member {
+            account_id,
+            name: name.unwrap_or_default(),
+            public_handle,
+            suffix,
+        })
         .collect();
     let agents: Vec<(String, String, String)> = query_as(
         "SELECT * FROM (SELECT 'cloud-agent:'||m.account_id,COALESCE(NULLIF(btrim(p.display_name),''),'Kordi'),m.account_id
@@ -132,24 +110,12 @@ pub(super) async fn load(pool: &PgPool, run: &str) -> RunResult<Option<Snapshot>
             owner_account_id,
         })
         .collect();
-    // The owner's profile time zone; their own request may also use the
-    // time zone their Mac reported, which is not shown to anyone else.
-    let (owner_zone,): (Option<String>,) = query_as(
-        "SELECT COALESCE(NULLIF(btrim(a.time_zone),''),CASE WHEN $2 THEN (SELECT NULLIF(btrim(d.timezone),'') FROM cloud_account_digests d WHERE d.account_id=a.account_id) END)
-         FROM cloud_accounts a WHERE a.account_id=$1",
-    )
-    .bind(&owner)
-    .bind(owner == requester)
-    .fetch_optional(pool)
-    .await?
-    .unwrap_or((None,));
     Ok(Some(Snapshot {
         conversation_id,
         conversation: Conversation { kind, title },
         members,
         agents,
         ids: (owner, requester, agent),
-        owner_zone,
     }))
 }
 
@@ -336,10 +302,6 @@ fn mention(value: &str) -> String {
     )
 }
 
-fn zone(value: Option<&str>) -> Option<chrono_tz::Tz> {
-    value.and_then(|zone| zone.trim().parse().ok())
-}
-
 /// The conversation as data: kind and title, people, agents, and the time.
 pub(super) fn view(snapshot: &Snapshot, now: DateTime<Utc>) -> Value {
     let Snapshot {
@@ -347,7 +309,6 @@ pub(super) fn view(snapshot: &Snapshot, now: DateTime<Utc>) -> Value {
         members,
         agents,
         ids: (owner, requester, running),
-        owner_zone,
         ..
     } = snapshot;
     let featured: BTreeSet<String> = [owner.clone(), requester.clone()].into();
@@ -398,20 +359,6 @@ pub(super) fn view(snapshot: &Snapshot, now: DateTime<Utc>) -> Value {
             if member.account_id == *requester {
                 person["isRequester"] = json!(true);
             }
-            // Profile fields are shown only for people who allow AI.
-            if member.ai_allowed {
-                if let Some(location) = member
-                    .location
-                    .as_deref()
-                    .map(|l| clip(l, LOCATION_CHARS))
-                    .filter(|l| !l.is_empty())
-                {
-                    person["location"] = json!(location);
-                }
-                if let Some(time_zone) = zone(member.time_zone.as_deref()) {
-                    person["timeZone"] = json!(time_zone.name());
-                }
-            }
             person
         })
         .collect();
@@ -449,25 +396,13 @@ pub(super) fn view(snapshot: &Snapshot, now: DateTime<Utc>) -> Value {
             value
         })
         .collect();
-    let (now, zone_name) = match zone(owner_zone.as_deref()) {
-        Some(tz) => (
-            now.with_timezone(&tz)
-                .format("%A %Y-%m-%d %H:%M %:z")
-                .to_string(),
-            tz.name().to_owned(),
-        ),
-        None => (
-            now.format("%A %Y-%m-%d %H:%M UTC").to_string(),
-            "UTC".into(),
-        ),
-    };
     let mut data = json!({
         "conversation":{"kind":conversation.kind},
         "memberCount":members.len(),
         "people":people,
         "agents":agents,
-        "now":now,
-        "nowTimeZone":zone_name,
+        "now":now.format("%A %Y-%m-%d %H:%M UTC").to_string(),
+        "nowTimeZone":"UTC",
         "ownerAccountId":owner,
         "requesterAccountId":requester,
         "identity":"Names can repeat: identify people by participantId or handle and agents by agentId or handle, never by display name. Your owner is ownerAccountId; I, me, and you in the request mean requesterAccountId.",

@@ -211,7 +211,7 @@ conversation, so providers can reuse it: it carries only stable guidance
 tail of the context:
 
 - The turn identity (request, requester, policy) and a short runtime note:
-  the current time in the owner's time zone (else UTC), the members only when
+  the current time in UTC, the members only when
   they changed since the agent's previous run in this conversation, and whom
   reach_out can reach for this request. The Mac stores it as a hidden message
   before the request; the cloud runner sends it after the history (OMP: a
@@ -219,14 +219,13 @@ tail of the context:
   from admission (`turn_identity`), whichever executor takes the run.
 - `read_session mode=info` returns the conversation kind and title, active
   people with display name and @handle (owner and requester marked), their
-  agents and whose they are, each person's profile location and time zone
-  when set (not for people who declined AI), the current time, this task's
+  agents and whose they are, the current time, this task's
   open questions, and live plan cards (summary). It is scoped to the run's
-  lease on the cloud runner and the Mac. Names and profile fields are
+  lease on the cloud runner and the Mac. Member names are
   untrusted data.
 
 Stable guidance tells agents to use it instead of asking who is in the chat,
-where they are, or what day it is, and to reply in the language of the
+or what day it is, and to reply in the language of the
 current request. Model and thinking-effort change notices never appear in
 run history.
 
@@ -297,3 +296,26 @@ waiting; a claim for an agent the request does not name is refused without a
 reply, so no client can post a failure as someone else's agent. `read_session mode=info` marks `ownerAccountId` and
 `requesterAccountId`, and stable guidance tells agents to identify people and
 agents by id or handle, never by display name.
+
+### Consent for personal context
+
+A leased agent can use `plan_card request_context` to request personal information
+for a single task in a direct chat or group. It specifies a purpose, an audience
+and up to three categories. The server binds the request to its source message,
+requester and agent. The person sees the request in the original conversation.
+They can review eligible saved memories or explicitly requested profile fields,
+edit the exact answer, or write it from scratch. Only a confirmed answer is
+delivered. Group publication checks that the audience still matches the one
+shown when the request opened. A new purpose or recipient opens a separate approval in the same conversation.
+
+A private assistant retains access to its existing private tools. When it calls
+`reach_out` to send text to another Kordi agent, the owner reviews the draft and
+receiving agent first. The exchange dispatches the edited text once and grants
+the receiver no access to the originating private chat or its private connectors.
+A public group message and an already-delivered agent prompt can outlive the
+permission. The private member view expires after 30 minutes or on revocation.
+
+Kordi uses the purpose and client binding in [HCP authorization](https://github.com/loyalagents/hcp-spec/blob/324c4ee709bf433e0a9fa04f847edf61021b9e27/spec/2.0-draft-3/source/s6.md)
+and the audience and minimization rules in [HCP disclosure](https://github.com/loyalagents/hcp-spec/blob/324c4ee709bf433e0a9fa04f847edf61021b9e27/spec/2.0-draft-3/source/s7.md).
+This first-party flow does not implement the HCP wire protocol, portable grants,
+third-party client registration or enforcement after an external recipient copies text.

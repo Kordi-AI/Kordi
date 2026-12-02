@@ -56,8 +56,16 @@ pub fn memory_routing_rules() -> String {
     )
 }
 
-pub fn private_scheduling_memory(scope: &str, categories: &[String]) -> bool {
-    scope != "group" && categories.iter().any(|c| c == "coordination_context")
+/// Only facts already shared with this exact audience belong in an ambient
+/// agent prompt. Category labels never make a person's private fact public.
+pub fn shared_memory_visible(scope: &str, scope_id: &str, group: Option<&str>) -> bool {
+    scope == "group" && group.is_some_and(|id| !id.is_empty() && id.eq_ignore_ascii_case(scope_id))
+}
+
+pub fn shared_chat_session(session: &str) -> bool {
+    session.contains("session:group:")
+        || session.contains("session:direct-person:")
+        || session.contains(":request:agent-exchange:")
 }
 
 pub fn is_memory_category(value: &str) -> bool {

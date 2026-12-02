@@ -149,10 +149,10 @@ tool, `search_memory`, which the server answers (`proactive::memory_search`)
 on the Mac and in the cloud.
 
 - Input `{query, limit?}`; `limit` is 5 by default and 10 at most.
-- It searches the memories the run's memory section would show, with the
-  scope rules of `kordi_tools::memory_prompt` for the run's session,
-  subsession and owner request: the owner's global memories, the
-  conversation's and the group's. With memory off it finds nothing. While
+- Shared evaluations and approved group runs search facts saved for the
+  active group. The server resolves membership and the group id from the
+  conversation. A private personal-agent evaluation keeps its existing
+  private memory scope. With memory off it finds nothing. While
   the account excludes sensitive memories, a memory the shared guard
   (`kordi_tools::memory_guard`) rejects as sensitive is left out too.
 - Ranking: lowercase word stems of the memory's text and category, without
@@ -161,8 +161,7 @@ on the Mac and in the cloud.
   ties go to the newest. Only memories that share a word come back; a query
   with no words returns the newest. No embeddings.
 - Answer: `{"memories": [{"text", "scope", "category", "updatedAt"}],
-  "note"}`. The note and the tool description say the memories are private
-  to the owner and must not be quoted or mentioned in the group.
+  "note"}`. The note identifies the scope available to this run.
 - An evaluation gets three answers at most, counted in
   `cloud_agent_proactive_state.memory_searches` (migration 0155) while it
   is the active evaluation of its group; the sweep resets the count when

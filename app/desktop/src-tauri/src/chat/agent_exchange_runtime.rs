@@ -82,11 +82,13 @@ pub(super) async fn build(
                 Box::pin(async move {
                     let id = request.tool_call_id.as_deref().ok_or_else(unavailable)?;
                     let response = transport.call("send", id, send_arguments(&request)).await?;
+                    let id = if response["status"] == "owner_approval_requested" {
+                        &response["requestId"]
+                    } else {
+                        &response["exchangeId"]
+                    };
                     Ok(ReachOutResponse {
-                        conversation_id: response["exchangeId"]
-                            .as_str()
-                            .ok_or_else(unavailable)?
-                            .into(),
+                        conversation_id: id.as_str().ok_or_else(unavailable)?.into(),
                         target_kind: response["targetKind"].as_str().unwrap_or("agent").into(),
                         target_display_name: response["target"]["name"]
                             .as_str()

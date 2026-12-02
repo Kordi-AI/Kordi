@@ -8,7 +8,7 @@ if (origin.hostname !== '127.0.0.1')
   throw new Error('Use a disposable loopback server.');
 const group = process.env.SCHEDULING_TEST_GROUP;
 const chatUrl = new URL('/app/chats/' + encodeURIComponent(group), origin).href;
-const cardsUrl = new URL('/v1/cloud/private-scheduling', origin);
+const cardsUrl = new URL('/v1/cloud/context-sharing', origin);
 cardsUrl.searchParams.set('sessionId', group);
 const browser = await chromium.launch();
 try {
@@ -39,8 +39,9 @@ try {
     people.push(page);
   }
   const [owner, peer, observer] = people;
+  const personal = process.env.CONTEXT_TEST_CASE === 'health';
   const card = (page) =>
-    page.getByRole('region', { name: 'Private scheduling request' });
+    page.getByRole('region', { name: personal ? 'Personal context request' : 'Private scheduling request' });
   const onlyInGroup = async (page) => {
     const snapshot = await page.evaluate(
       async ({ url, account }) => {
@@ -56,43 +57,59 @@ try {
   };
   await onlyInGroup(peer);
   await onlyInGroup(observer);
-  const disclosure = card(owner)
-    .locator('summary')
-    .filter({ hasText: 'Private to your Kordi' });
-  await disclosure.focus();
-  await disclosure.press('Enter');
-  await expect(
-    card(owner).getByText('I prefer afternoon meetings.'),
-  ).toBeVisible();
-  await card(owner).getByRole('button', { name: 'Allow once' }).click();
-  await expect(card(owner).getByText('Share these two times?')).toBeVisible();
-  await onlyInGroup(peer);
-  await card(owner)
-    .getByRole('button', { name: /^Share with / })
-    .click();
-  await expect(card(peer).getByRole('radio')).toHaveCount(2, {
-    timeout: 15000,
-  });
-  await expect(card(peer)).not.toContainText('I prefer afternoon meetings.');
-  await onlyInGroup(observer);
-  await card(peer).getByRole('radio').first().check();
-  await card(peer)
-    .getByRole('button', { name: /^Approve for / })
-    .click();
-  await expect(
-    card(owner).getByRole('button', { name: /^Send to / }),
-  ).toBeVisible({ timeout: 15000 });
-  await card(owner)
-    .getByRole('button', { name: /^Send to / })
-    .click();
-  await expect(card(owner).getByText('Agreed time sent')).toBeVisible();
-  await observer.reload();
-  await expect(
-    observer
-      .getByRole('region', { name: 'Conversation messages' })
-      .getByText(/^Agreed meeting time:/),
-  ).toHaveCount(1);
-  await onlyInGroup(observer);
+  if (personal) {
+    await card(owner).getByRole('button', { name: 'Allow one private review' }).click();
+    await card(owner).getByRole('button', { name: 'I prefer step-free access.' }).click();
+    const exact = 'Please choose a step-free venue.';
+    await card(owner).getByRole('textbox').fill(exact);
+    await onlyInGroup(peer);
+    await onlyInGroup(observer);
+    await card(owner).getByRole('button', { name: 'Share approved text' }).click();
+    await expect(card(peer).getByText(exact)).toBeVisible({ timeout: 15000 });
+    await expect(card(peer)).not.toContainText('I prefer step-free access.');
+    await onlyInGroup(observer);
+    await card(owner).getByRole('button', { name: 'Stop access' }).click();
+    await expect(card(peer)).toHaveCount(0, { timeout: 15000 });
+    await onlyInGroup(peer);
+  } else {
+    const disclosure = card(owner)
+      .locator('summary')
+      .filter({ hasText: 'Private to your Kordi' });
+    await disclosure.focus();
+    await disclosure.press('Enter');
+    await expect(
+      card(owner).getByText('I prefer afternoon meetings.'),
+    ).toBeVisible();
+    await card(owner).getByRole('button', { name: 'Allow once' }).click();
+    await expect(card(owner).getByText('Share these two times?')).toBeVisible();
+    await onlyInGroup(peer);
+    await card(owner)
+      .getByRole('button', { name: /^Share with / })
+      .click();
+    await expect(card(peer).getByRole('radio')).toHaveCount(2, {
+      timeout: 15000,
+    });
+    await expect(card(peer)).not.toContainText('I prefer afternoon meetings.');
+    await onlyInGroup(observer);
+    await card(peer).getByRole('radio').first().check();
+    await card(peer)
+      .getByRole('button', { name: /^Approve for / })
+      .click();
+    await expect(
+      card(owner).getByRole('button', { name: /^Send to / }),
+    ).toBeVisible({ timeout: 15000 });
+    await card(owner)
+      .getByRole('button', { name: /^Send to / })
+      .click();
+    await expect(card(owner).getByText('Agreed time sent')).toBeVisible();
+    await observer.reload();
+    await expect(
+      observer
+        .getByRole('region', { name: 'Conversation messages' })
+        .getByText(/^Agreed meeting time:/),
+    ).toHaveCount(1);
+    await onlyInGroup(observer);
+  }
 } finally {
   await browser.close();
 }

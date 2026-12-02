@@ -154,6 +154,13 @@ impl Tool for ReachOutTool {
             }
         };
 
+        if response.status == "owner_approval_requested" {
+            let notice = response
+                .response_text
+                .clone()
+                .unwrap_or_else(|| "Waiting for your approval.".into());
+            return Ok(text_result(notice, Some(json!(response))));
+        }
         let mut lines = Vec::new();
         lines.push(format!(
             "Outreach conversation: {} ({})",

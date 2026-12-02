@@ -148,7 +148,8 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // moves to 6.048 MB.
 // The Beta 11 provider catalog and release highlights bring desktop to 6066.64 kB.
 // The private scheduling card, its account-scoped reads, and review controls add about 8 kB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_077_000;
+// General personal-context review and exact-text handoffs add up to 4 kB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_081_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
@@ -225,7 +226,7 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // Removing the retired in-app sign-in form removes 16.5 kB there (6098.2 kB measured locally), so it moves to 6.101 MB.
 // The same catalog and highlights bring the web application to 6119.21 kB.
 // The browser uses the same private scheduling flow as the desktop transcript.
-const MAX_WEB_APP_DIST_BYTES = 6_130_000;
+const MAX_WEB_APP_DIST_BYTES = 6_134_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;

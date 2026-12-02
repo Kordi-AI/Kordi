@@ -341,6 +341,7 @@ export function ChatMainWorkspace({
               viewport={{
                 navigationAccessory: threadShortcut,
                 sessionKey: activeConv.id,
+                contextSessionId: activeConv.canonicalSessionId ?? activeConv.id,
                 messages: presentation.messages,
                 scrollRef: transcript.chatTranscriptScrollRef,
                 unreadCount: mainTranscriptUnread(activeConv),

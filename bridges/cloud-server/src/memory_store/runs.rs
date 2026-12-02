@@ -34,8 +34,9 @@ pub(crate) struct LeasedRun {
     pub requester_account_id: String,
     /// The run's session id plus its subsession id, when it has one.
     pub conversation_ids: Vec<String>,
-    /// The group id of a `session:group:<id>` session.
+    /// The canonical conversation id of an active group.
     pub group_id: Option<String>,
+    pub owner_private: bool,
 }
 
 impl LeasedRun {
@@ -44,12 +45,9 @@ impl LeasedRun {
         requester_account_id: String,
         session_id: String,
         subsession_id: Option<String>,
+        owner_private: bool,
+        group_id: Option<String>,
     ) -> Self {
-        let group_id = session_id
-            .strip_prefix("session:group:")
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
         let mut conversation_ids = vec![session_id];
         if let Some(subsession_id) = subsession_id.filter(|id| !id.trim().is_empty()) {
             if subsession_id != conversation_ids[0] {
@@ -61,6 +59,7 @@ impl LeasedRun {
             requester_account_id,
             conversation_ids,
             group_id,
+            owner_private,
         }
     }
 
@@ -102,19 +101,29 @@ pub(crate) async fn leased_run(
     run_id: &str,
     runner_id: &str,
 ) -> MemoryResult<Option<LeasedRun>> {
-    let row: Option<(String, String, String, Option<String>)> = query_as(
-        "SELECT owner_account_id, requester_account_id, session_id, subsession_id::text \
-         FROM cloud_agent_fallback_runs \
+    let row: Option<(String, String, String, Option<String>, bool, Option<String>)> = query_as(
+        "SELECT owner_account_id, requester_account_id, session_id, subsession_id::text, connector_audience='owner_private' AND owner_account_id=requester_account_id, c.conversation_id::text \
+         FROM cloud_agent_fallback_runs r LEFT JOIN cloud_chat_conversations c ON c.legacy_session_id=r.session_id AND c.kind='group'
+           AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=c.conversation_id AND m.account_id=r.requester_account_id AND m.membership_state='active') \
          WHERE run_id = $1 AND claimed_by = $2 AND execution_backend = 'cloud' \
-           AND status IN ('leased', 'running') AND lease_expires_at::timestamptz > now()",
+           AND cancel_requested_at IS NULL AND status IN ('leased', 'running') AND lease_expires_at::timestamptz > now()",
     )
     .bind(run_id)
     .bind(runner_id)
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|(owner, requester, session_id, subsession_id)| {
-        LeasedRun::new(owner, requester, session_id, subsession_id)
-    }))
+    Ok(row.map(
+        |(owner, requester, session_id, subsession_id, owner_private, group_id)| {
+            LeasedRun::new(
+                owner,
+                requester,
+                session_id,
+                subsession_id,
+                owner_private,
+                group_id,
+            )
+        },
+    ))
 }
 
 /// Writes one audit row. Mirrors the account routes' `write_audit` so runner

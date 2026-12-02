@@ -213,5 +213,5 @@ fn only_proactive_runs_carry_the_read_only_tool() {
     assert!(tool["description"]
         .as_str()
         .unwrap()
-        .contains("never quote or mention them"));
+        .contains("already shared with this group"));
 }

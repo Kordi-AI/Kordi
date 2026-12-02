@@ -32,7 +32,7 @@ impl DesktopRuntimeSession {
         // Without a snapshot the model knows what the prompt's memory block
         // lists, which may predate a scope learned later (a group id). The
         // memories the block left out for the caps count as known too.
-        let previous = match snapshot {
+        let mut previous = match snapshot {
             Some(previous) => previous,
             None => {
                 let prompt = self.effective_system_prompt()?;
@@ -47,6 +47,9 @@ impl DesktopRuntimeSession {
                 listed
             }
         };
+        if kordi_tools::memory_categories::shared_chat_session(&self.setup.session_id) {
+            previous.retain(|entry| entry.scope == "group");
+        }
         let Some(text) = memory_update_message(&previous, &current, &shown) else {
             // The prompt already shows the current memories; only record them.
             if !had_snapshot && !current.is_empty() {

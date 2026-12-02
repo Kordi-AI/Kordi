@@ -89,6 +89,8 @@ pub struct AuthCapabilitiesResponse {
     pub memory_version: u32,
     #[serde(rename = "privateSchedulingVersion")]
     pub private_scheduling_version: u32,
+    #[serde(rename = "contextSharingVersion")]
+    pub context_sharing_version: u32,
     /// `commonGroundVersion` when the Common ground routes can build cards
     /// (#1847), and `commonGroundNearbyVersion` with it (#2100).
     #[serde(flatten)]

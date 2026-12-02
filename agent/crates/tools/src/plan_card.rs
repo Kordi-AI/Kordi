@@ -20,7 +20,7 @@ use crate::{Tool, ToolContext, ToolMetadata, ToolResult, ToolRiskLevel};
 
 pub const NAME: &str = "plan_card";
 
-const DESCRIPTION: &str = "Open or update the shared card for a plan you are settling in this chat, instead of only writing the plan in a message. Members answer, vote, and confirm on the card, and a confirmed plan goes on their Kordi calendars. Use kind vote with 2 to 4 options when people need to choose between times, places, or ideas, instead of listing the choices in chat. Use kind plan once a plan is concrete: a time is agreed, or one proposal people should confirm. Put what is still open in openItems, for example \"place\". Open one card per plan: later changes, including turning a decided vote into the plan, use update with the eventId that create returned. Never open a second card for the same plan. In a group, when your owner asks to find a time with one other person, call schedule_privately before any outreach, personal memory read or public vote. Supply the other member's recipientAccountId from read_session info, durationMinutes, and two to eight candidateStarts from the requested period. Derive candidates solely from the public request, with different times of day where possible. The participants complete the private workflow themselves. End this turn without posting options, private information or a shared plan.";
+const DESCRIPTION: &str = "Open or update the shared card for a plan you are settling in this chat, instead of only writing the plan in a message. Members answer, vote, and confirm on the card, and a confirmed plan goes on their Kordi calendars. Use kind vote with 2 to 4 options when people need to choose between times, places, or ideas, instead of listing the choices in chat. Use kind plan once a plan is concrete: a time is agreed, or one proposal people should confirm. Put what is still open in openItems, for example \"place\". Open one card per plan: later changes, including turning a decided vote into the plan, use update with the eventId that create returned. Never open a second card for the same plan. In a group, when your owner asks to find a time with one other person, call schedule_privately before any outreach, personal memory read or public vote. Supply the other member's recipientAccountId from read_session info, durationMinutes, and two to eight candidateStarts from the requested period. Derive candidates solely from the public request, with different times of day where possible. The participants complete the private workflow themselves. For any other task needing personal information, call request_context with the minimum categories, a specific purpose and audience (member or conversation). For a member specify recipientAccountId. Request only public metadata. Never put personal values in the tool arguments or seek them through another tool or agent. The subject privately reviews the exact information before release. End the turn after opening either private request.";
 
 /// One call as the runtime forwards it: `action` is `create` or `update`,
 /// and `arguments` are the model's arguments unchanged.
@@ -48,8 +48,12 @@ pub fn parameters_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["create", "update", "schedule_privately"]},
+            "action": {"type": "string", "enum": ["create", "update", "schedule_privately", "request_context"]},
             "recipientAccountId":{"type":"string","description":"For private scheduling: the other member's exact account ID."},
+            "purpose":{"type":"string","description":"The task this personal context will serve, using only information from this request."},
+            "categories":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"string","enum":crate::memory_categories::MEMORY_CATEGORIES}},
+            "source":{"type":"string","enum":["memory","profile"],"description":"Use profile only to request profile location or time zone. Defaults to saved memory."},
+            "audience":{"type":"string","enum":["member","conversation"]},
             "durationMinutes":{"type":"integer","minimum":5,"maximum":480},
             "candidateStarts":{"type":"array","minItems":2,"maxItems":8,"items":instant("Candidate start")},
             "kind": {"type": "string", "enum": ["plan", "vote"], "description": "plan for one concrete plan; vote to let people choose between options."},
@@ -122,7 +126,7 @@ impl Tool for PlanCardTool {
             .filter(|action| {
                 matches!(
                     *action,
-                    "create" | "update" | "propose" | "schedule_privately"
+                    "create" | "update" | "propose" | "schedule_privately" | "request_context"
                 )
             })
             .ok_or_else(|| {
@@ -152,6 +156,9 @@ impl Tool for PlanCardTool {
 
 /// What the model reads back: the card id to update later and the card.
 pub fn summary(result: &Value) -> String {
+    if result["status"] == "context_requested" {
+        return "Private context approval requested. End the turn. Only the person can authorize disclosure.".into();
+    }
     if result["status"] == "private_request_opened" {
         return "Private scheduling request opened in the group. End this turn; the participants will review it privately.".into();
     }
@@ -202,7 +209,11 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("create, update, or schedule_privately"));
+        assert!(
+            error
+                .to_string()
+                .contains("create, update, or schedule_privately")
+        );
     }
 
     #[tokio::test]

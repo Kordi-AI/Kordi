@@ -5,17 +5,26 @@ use chrono::Timelike;
 use sqlx_postgres::PgConnection;
 
 pub(super) async fn read(conn: &mut PgConnection, owner: &str) -> Result<Vec<String>, Rejection> {
+    read_categories(conn, owner, &["coordination_context".to_string()]).await
+}
+
+pub(super) async fn read_categories(
+    conn: &mut PgConnection,
+    owner: &str,
+    categories: &[String],
+) -> Result<Vec<String>, Rejection> {
     use kordi_tools::memory_guard::{check_memory_text, MemoryGuardOptions};
     let rows: Vec<(String, bool)> = query_as(
         "SELECT m.text, COALESCE(settings.exclude_sensitive, true)
          FROM cloud_account_memories m
          LEFT JOIN cloud_account_memory_settings settings ON settings.account_id=m.owner_account_id
          WHERE m.owner_account_id=$1 AND m.archived_at IS NULL AND m.scope='global'
-           AND m.categories=ARRAY['coordination_context']::text[]
+           AND cardinality(m.categories)>0 AND m.categories <@ $2::text[]
            AND m.declaration_type='user-declared' AND COALESCE(settings.memory_enabled,true)
          ORDER BY m.updated_at DESC LIMIT 5",
     )
     .bind(owner)
+    .bind(categories)
     .fetch_all(conn)
     .await
     .map_err(db)?;

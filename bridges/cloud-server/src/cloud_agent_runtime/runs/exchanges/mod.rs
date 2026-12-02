@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 mod answering;
 mod decision;
+pub(crate) mod handoff;
 mod lifecycle;
 mod main_row;
 mod outcome;

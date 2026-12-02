@@ -1,4 +1,6 @@
 //! Durable request/reply/continuation with three synthetic authenticated Macs.
+#[path = "agent_exchanges/fixture_conversation.rs"]
+mod fixture_conversation;
 use super::*;
 use sqlx_core::{query::query, query_as::query_as};
 
@@ -23,6 +25,22 @@ impl Fixture {
         Self::with_request(group, requester, "Ask Beta and continue").await
     }
     pub(super) async fn with_request(group: bool, requester: usize, prompt: &str) -> Option<Self> {
+        Self::for_kind(
+            if group {
+                ConversationKind::Group
+            } else {
+                ConversationKind::Direct
+            },
+            requester,
+            prompt,
+        )
+        .await
+    }
+    pub(super) async fn for_kind(
+        kind: ConversationKind,
+        requester: usize,
+        prompt: &str,
+    ) -> Option<Self> {
         let pool = try_pool().await?;
         let router = test_router(Arc::new(signup_email_fixture::state(pool.clone())));
         let mut people = vec![];
@@ -55,52 +73,10 @@ impl Fixture {
         }
         accept_contacts(&router, &people[0], &people[1]).await;
         accept_contacts(&router, &people[0], &people[2]).await;
-        let session = if group {
-            format!("session:group:{}", uuid::Uuid::new_v4())
-        } else {
-            let mut ids = [people[0].account_id.clone(), people[1].account_id.clone()];
-            ids.sort();
-            format!("session:direct-person:{}:{}", ids[0], ids[1])
-        };
+        let (session, logical) =
+            fixture_conversation::create(&pool, &people, kind, requester, prompt).await;
         let owner = &people[0];
         let asker = &people[requester];
-        let conversation = create_test_conversation(
-            &pool,
-            &owner.account_id,
-            &session,
-            if group {
-                ConversationKind::Group
-            } else {
-                ConversationKind::Direct
-            },
-            people[1..if group { 3 } else { 2 }]
-                .iter()
-                .map(|p| p.account_id.clone())
-                .collect(),
-        )
-        .await;
-        let logical = uuid::Uuid::new_v4().to_string();
-        let participants: Vec<Value> = people
-            .iter()
-            .map(|p| json!({"accountId":p.account_id,"displayName":"Synthetic participant"}))
-            .collect();
-        let envelope = json!({"kind":"group-message","groupId":session,"createdByAccountId":owner.account_id,"actor":{"accountId":owner.account_id,"displayName":"Synthetic owner"},"participants":participants,
-            "message":{"id":logical,"senderAccountId":asker.account_id,"senderKind":"human","text":prompt,"createdAtMs":chrono::Utc::now().timestamp_millis(),"targetCloudAgentId":format!("cloud-agent:{}",owner.account_id),"targetCloudAgentOwnerAccountId":owner.account_id,"targetCloudAgentName":"Kordi"}});
-        let wire = insert_test_message(
-            &pool,
-            &asker.account_id,
-            conversation,
-            &if group {
-                format!(
-                    "kordi-cloud-group:{}",
-                    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(envelope.to_string())
-                )
-            } else {
-                prompt.into()
-            },
-        )
-        .await;
-        let logical = if group { logical } else { wire };
         let claim = uuid::Uuid::new_v4();
         let body = json!({"requestMessageId":logical,"sessionId":session,"ownerAccountId":owner.account_id,"requesterAccountId":asker.account_id,"prompt":prompt,"idempotencyKey":logical,"claimId":claim});
         let response = router

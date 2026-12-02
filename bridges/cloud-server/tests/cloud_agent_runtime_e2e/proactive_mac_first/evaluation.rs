@@ -28,8 +28,8 @@ async fn a_ready_mac_runs_the_held_evaluation_with_only_the_memory_search() {
     fx.seed_memory("global", "account", "Prefers short answers.")
         .await;
     fx.seed_memory(
-        "conversation",
-        &fx.session_id,
+        "group",
+        &fx.group.to_string(),
         "This group ships on Fridays.",
     )
     .await;
@@ -79,7 +79,7 @@ async fn a_ready_mac_runs_the_held_evaluation_with_only_the_memory_search() {
     assert_eq!(system_prompt, base.trim());
     assert!(!system_prompt.contains("## Memories"));
     assert!(!system_prompt.contains("Prefers short answers."));
-    assert!(system_prompt.contains("search your owner's memories with search_memory"));
+    assert!(system_prompt.contains("search this group's memories with search_memory"));
     let search = |query: &str| json!({"query": query});
     let (status, _) = fx
         .observe(
@@ -106,11 +106,11 @@ async fn a_ready_mac_runs_the_held_evaluation_with_only_the_memory_search() {
         .observe(&run_id, claim_id, "search_memory", search("short answers"))
         .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(found(&answer), vec!["Prefers short answers."]);
+    assert!(found(&answer).is_empty());
     assert!(answer["note"]
         .as_str()
         .unwrap()
-        .contains("never quote or mention them"));
+        .contains("shared with this group"));
     let (_, answer) = fx
         .observe(&run_id, claim_id, "search_memory", search("ships Friday"))
         .await;
@@ -272,7 +272,7 @@ async fn a_released_evaluation_goes_to_the_cloud_once_with_the_same_prompt() {
     assert_eq!(tool_names(&run["connectorTools"]), vec!["search_memory"]);
     let (status, answer) = runner_search(&fx.router, runner, &run_id, "British English").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(found(&answer["result"]), vec!["Answer in British English."]);
+    assert!(found(&answer["result"]).is_empty());
     let (status, _) = runner_search(&fx.router, "runner-other", &run_id, "runbook").await;
     assert_eq!(
         status,

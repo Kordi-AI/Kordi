@@ -23,24 +23,24 @@ private struct SchedulingResult: Decodable { let preferences: [String]? }
 
 @MainActor
 final class ConversationScheduling: ObservableObject {
-    @Published private var bySource: [String: PrivateSchedule] = [:]
+    @Published private var bySource: [String: [ContextCard]] = [:]
     private var scope: String?
     private var readRevision = 0
-    func card(_ message: ChatMessage, scope: String) -> PrivateSchedule? {
-        guard self.scope == scope else { return nil }
-        return bySource[message.id] ?? message.clientMessageId.flatMap { bySource[$0] }
+    func cards(_ message: ChatMessage, scope: String) -> [ContextCard] {
+        guard self.scope == scope else { return [] }
+        return bySource[message.id] ?? message.clientMessageId.flatMap { bySource[$0] } ?? []
     }
     func refresh(_ model: AppModel, session: String, scope: String) async {
         guard let token = model.sessionToken, self.scope == scope else { return }
         readRevision += 1
         let revision = readRevision
         do {
-            let cards: [PrivateSchedule] = try await model.api.send(
-                path: "/v1/cloud/private-scheduling", method: "GET", token: token,
+            let cards: [ContextCard] = try await model.api.send(
+                path: model.memoryCapabilities?.contextSharingVersion == 1 ? "/v1/cloud/context-sharing" : "/v1/cloud/private-scheduling", method: "GET", token: token,
                 query: [URLQueryItem(name: "sessionId", value: session)], fallback: "Could not load private requests.")
             guard !Task.isCancelled, revision == readRevision, self.scope == scope, model.sessionToken == token else { return }
-            var next: [String: PrivateSchedule] = [:]
-            for card in cards { for id in card.sourceIds { next[id] = card } }
+            var next: [String: [ContextCard]] = [:]
+            for card in cards { for id in Set(card.sourceIds) { next[id, default: []].append(card) } }
             if next != bySource { bySource = next }
         } catch {
             if !Task.isCancelled, revision == readRevision, self.scope == scope { bySource = [:] }

@@ -104,7 +104,7 @@ async fn an_allowed_offer_runs_on_the_ready_mac_and_answers_as_the_agent() {
     assert!(tool_names(&claimed["connectorTools"]).contains(&"search_memory".to_string()));
     let prompt = claimed["prompt"].as_str().unwrap();
     assert!(prompt.contains("Mina asked you to help Riya"));
-    assert!(prompt.contains("First search your owner's memories with search_memory"));
+    assert!(prompt.contains("First search this group's memories with search_memory"));
     let (system_prompt,): (String,) =
         query_as("SELECT system_prompt FROM cloud_agent_fallback_runs WHERE run_id = $1")
             .bind(&run_id)
@@ -131,9 +131,9 @@ async fn an_allowed_offer_runs_on_the_ready_mac_and_answers_as_the_agent() {
     // The Mac turn searches through the broker as the claim holder.
     let (status, answer) = fx.mac_search(&run_id, claim_id, "deploy scripts").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(
-        found(&answer["result"]),
-        vec!["Keeps the deploy scripts in the ops repo."]
+    assert!(
+        found(&answer["result"]).is_empty(),
+        "A private file location is outside this group's consent"
     );
     let (status, _) = fx
         .mac_search(&run_id, uuid::Uuid::new_v4(), "deploy scripts")
@@ -266,7 +266,7 @@ async fn a_released_approved_run_goes_to_the_cloud_once() {
         .contains("British English"));
     let (status, answer) = runner_search(&fx.router, runner, &run_id, "British English").await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(found(&answer["result"]), vec!["Answer in British English."]);
+    assert!(found(&answer["result"]).is_empty());
     let (status, late) = fx.mac_claim(&run_id, uuid::Uuid::new_v4()).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(late["acquired"], false);

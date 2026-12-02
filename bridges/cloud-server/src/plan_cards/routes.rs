@@ -31,6 +31,14 @@ pub fn routes(state: Arc<ServerState>) -> Router {
             "/v1/cloud/private-scheduling/:id",
             post(super::private_scheduling::act),
         )
+        .route(
+            "/v1/cloud/context-sharing",
+            get(super::private_scheduling::disclosure::list),
+        )
+        .route(
+            "/v1/cloud/context-sharing/:id",
+            post(super::private_scheduling::disclosure::act),
+        )
         .route("/v1/cloud/plan_cards", post(handle))
         .route("/v1/cloud/plan_cards/:event_id", get(snapshot))
         .route_layer(middleware::from_fn_with_state(

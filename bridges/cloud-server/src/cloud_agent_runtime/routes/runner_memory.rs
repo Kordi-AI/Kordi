@@ -71,13 +71,17 @@ pub(super) async fn list(
     };
     match memory_store::list(state.db_pool(), &run.owner_account_id).await {
         Ok(mut list) => {
-            if run.group_id.is_some() {
-                list.memories.retain(|m| {
-                    !kordi_tools::memory_categories::private_scheduling_memory(
-                        &m.scope,
-                        &m.categories,
+            if !run.owner_private {
+                list.memories.retain(|memory| {
+                    kordi_tools::memory_categories::shared_memory_visible(
+                        &memory.scope,
+                        &memory.scope_id,
+                        run.group_id.as_deref(),
                     )
                 });
+            }
+            if !list.settings.memory_enabled {
+                list.memories.clear();
             }
             Json(list).into_response()
         }

@@ -78,4 +78,14 @@ pub(super) const LATEST_MIGRATIONS: &[EmbeddedMigration] = &[
         "0209_deleted_account_credentials.sql"
     ),
     migration!(210, "private scheduling", "0210_private_scheduling.sql"),
+    migration!(
+        211,
+        "personal context disclosure",
+        "0211_context_disclosure.sql"
+    ),
+    migration!(
+        212,
+        "private agent handoff",
+        "0212_private_agent_handoff.sql"
+    ),
 ];

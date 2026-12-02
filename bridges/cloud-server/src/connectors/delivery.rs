@@ -260,6 +260,7 @@ pub struct ActiveLease {
     pub account_id: String,
     /// False when someone other than the owner requested the run.
     pub requester_is_owner: bool,
+    pub owner_private: bool,
     pub agent_id: String,
     pub trigger: RunTrigger,
     pub tools: Vec<LeaseConnectorTool>,
@@ -286,14 +287,14 @@ pub async fn load_active_lease(
             executor,
         } => ("desktop", executor.as_str(), Some(account_id.as_str())),
     };
-    let row: Option<(String, bool, String, String, Value)> = query_as(
-        "SELECT owner_account_id, requester_account_id = owner_account_id, \
+    let row: Option<(String, bool, bool, String, String, Value)> = query_as(
+        "SELECT owner_account_id, requester_account_id = owner_account_id, connector_audience='owner_private', \
          execution_agent_id, run_trigger, connector_tools_json \
          FROM cloud_agent_fallback_runs \
          WHERE run_id = $1 AND execution_backend = $2 AND claimed_by = $3 \
            AND ($4::text IS NULL OR owner_account_id = $4) \
            AND status IN ('leased', 'running') \
-           AND lease_expires_at IS NOT NULL \
+           AND cancel_requested_at IS NULL AND lease_expires_at IS NOT NULL \
            AND lease_expires_at::timestamptz > now()",
     )
     .bind(run_id)
@@ -303,10 +304,11 @@ pub async fn load_active_lease(
     .fetch_optional(pool)
     .await?;
     Ok(row.map(
-        |(account_id, requester_is_owner, agent_id, trigger, tools)| ActiveLease {
+        |(account_id, requester_is_owner, owner_private, agent_id, trigger, tools)| ActiveLease {
             run_id: run_id.to_string(),
             account_id,
             requester_is_owner,
+            owner_private,
             agent_id,
             trigger: RunTrigger::parse(&trigger),
             tools: tools_from_json(tools),

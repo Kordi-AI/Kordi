@@ -154,8 +154,8 @@ impl Fixture {
         query(
             "INSERT INTO cloud_agent_fallback_runs \
              (run_id, idempotency_key, request_message_id, session_id, owner_account_id, \
-              requester_account_id, status, prompt, claimed_by, lease_expires_at, created_at, updated_at) \
-             VALUES ($1, $1, $1, $6, $2, $7, 'leased', 'hello', $3, $4, $5, $5)",
+              requester_account_id, status, prompt, claimed_by, lease_expires_at, created_at, updated_at, connector_audience) \
+             VALUES ($1, $1, $1, $6, $2, $7, 'leased', 'hello', $3, $4, $5, $5, CASE WHEN $6='memory-test-session' THEN 'owner_private' ELSE 'shared' END)",
         )
         .bind(&run_id)
         .bind(&self.account_id)
@@ -470,6 +470,7 @@ fn capabilities_report_memory_version() {
         connectors_version: None,
         memory_version: 4,
         private_scheduling_version: 1,
+        context_sharing_version: 1,
         common_ground: Default::default(),
         contact_profile_version: CONTACT_PROFILE_VERSION,
         contact_permissions_version: 1,

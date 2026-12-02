@@ -148,34 +148,7 @@ pub(super) async fn load_secret(
 }
 
 /// Error codes the broker returns. The HTTP route maps them to statuses.
-pub mod codes {
-    pub const INVALID_REQUEST: &str = "invalid_request";
-    pub const LEASE_INVALID: &str = "lease_invalid";
-    pub const NOT_FOUND: &str = "connector_not_found";
-    pub const NOT_CONNECTED: &str = "connector_not_connected";
-    pub const AGENT_NOT_GRANTED: &str = "agent_not_granted";
-    pub const UNKNOWN_TOOL: &str = "unknown_tool";
-    pub const NOT_ON_LEASE: &str = "tool_not_on_lease";
-    pub const ACT_DISABLED: &str = "act_disabled";
-    pub const BLOCKED_BACKGROUND: &str = "blocked_background";
-    pub const REQUESTER_NOT_OWNER: &str = "requester_not_owner";
-    pub const ACT_REQUIRES_DESKTOP: &str = "act_requires_desktop";
-    pub const UNAVAILABLE: &str = "connector_unavailable";
-    pub const PROVIDER_FAILED: &str = "provider_failed";
-    pub const BUDGET_EXCEEDED: &str = "connector_budget_exceeded";
-    pub const SERVER_ERROR: &str = "server_error";
-
-    /// Codes the HTTP route answers with 403.
-    pub const FORBIDDEN: [&str; 7] = [
-        LEASE_INVALID,
-        NOT_ON_LEASE,
-        AGENT_NOT_GRANTED,
-        ACT_DISABLED,
-        BLOCKED_BACKGROUND,
-        REQUESTER_NOT_OWNER,
-        ACT_REQUIRES_DESKTOP,
-    ];
-}
+pub mod codes;
 
 struct AuditContext<'a> {
     pool: &'a PgPool,
@@ -267,6 +240,12 @@ async fn call_inner(
     if !lease.requester_is_owner {
         let message = "Only the owner's own runs can use connector tools.";
         return Err(reject(codes::REQUESTER_NOT_OWNER, message));
+    }
+    if !lease.owner_private {
+        return Err(reject(
+            codes::NOT_ON_LEASE,
+            "Connector access requires the owner's private task.",
+        ));
     }
     warn_on_body_mismatch(request, &lease);
     let account_id = lease.account_id.as_str();
