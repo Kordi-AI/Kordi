@@ -178,19 +178,21 @@ async fn group_turns_and_background_tasks_offer_create_document() {
     ]);
     crate::cloud_session::store_session_for_test(OWNER).unwrap();
 
-    // The owner's own request: every lease tool, create_document included.
+    // An owner asking in the group gets its document tools. Personal connectors stay private.
     let owner = prepared_tools(
         &root,
         &format!("cloud-agent:{OWNER}:{GROUP}:request:msg_owner"),
         vec![identity(OWNER, Some(group_lease()))],
     )
     .await;
-    for name in [CREATE_DOCUMENT_TOOL, "read_document", "gmail_send"] {
+    for name in [CREATE_DOCUMENT_TOOL, "read_document"] {
         assert!(
             owner.iter().any(|tool| tool == name),
             "{name} missing: {owner:?}"
         );
     }
+
+    assert!(!owner.iter().any(|tool| tool == "gmail_send"), "{owner:?}");
 
     // A member's request: the shared document tools only.
     let member = prepared_tools(

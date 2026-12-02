@@ -123,7 +123,7 @@ export function PrivateSchedulingCard({
               if (e.currentTarget.open && !prefs) void act('inspect');
             }}
           >
-            <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded py-1.5 focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+            <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded py-1.5 [&::-webkit-details-marker]:hidden">
               <LockKeyhole aria-hidden size={14} />
               <span className="flex-1">
                 <strong>Private to your Kordi</strong> · Scheduling preferences
