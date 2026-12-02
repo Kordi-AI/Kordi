@@ -25,6 +25,7 @@ test('Contacts retains the desktop search and opens the selected contact detail'
 });
 
 test('Digest retains desktop views and imports ICS through the hosted app asset base', async ({ page, baseURL }) => {
+  await page.clock.setFixedTime(new Date('2026-11-05T12:00:00Z'));
   await installChatFixture(page, baseURL!);
   const events: Record<string, unknown>[] = [];
   const parserPaths: string[] = [];
