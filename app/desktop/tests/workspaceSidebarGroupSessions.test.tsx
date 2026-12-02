@@ -17,14 +17,15 @@ test('WorkspaceSidebar keeps group child host rows mounted across parent refresh
   assert.match(source, /<ParticipantSpaceSessionRow[\s\S]*session=\{row\.session\}[\s\S]*space=\{row\.space\}/);
 });
 
-test('WorkspaceSidebar aligns child session hashtags and shows only the latest-message preview', () => {
+test('WorkspaceSidebar shows channel names in compact rows and keeps the preview and time on the group', () => {
   const chatConversations = [
     conversation({
       id: 'session:group-duplicate-preview',
       canonicalSessionId: 'session:group-duplicate-preview',
       name: 'Dinner plans',
-      subtitle: 'Dinner plans',
-      messages: [{ role: 'person', sender: 'Alice', text: 'Dinner plans', time: '16:02' }],
+      subtitle: 'See you there',
+      updatedAtLabel: '16:02',
+      messages: [{ role: 'person', sender: 'Alice', text: 'See you there', time: '16:02' }],
       participants: ['Me', 'Alice', 'Bob'],
       canonicalMessageCount: 1,
       canonicalParticipants: [
@@ -40,19 +41,26 @@ test('WorkspaceSidebar aligns child session hashtags and shows only the latest-m
     participantSpaces,
     contactParticipantSpaces: participantSpaces,
     activeConvId: 'session:group-duplicate-preview',
+    pinnedSessionIds: new Set([chatConversations[0].id]),
     initialSelectedParticipantSpaceId: participantSpaces[0]?.id,
   }) as never));
   const shellCss = readDesktopShellCss();
 
   assert.doesNotMatch(markup, /pl-\[3\.25rem\]/);
   assert.match(markup, /# Dinner plans/);
-  assert.match(markup, /data-session-preview-line="Dinner plans"/);
+  const channel = markup.match(/<button[^>]*data-testid="participant-space-session-row"[\s\S]*?<\/button>/)?.[0];
+  assert.ok(channel);
+  assert.match(channel, /aria-label="Pinned"/);
+  assert.match(channel, /># Dinner plans<\/span>/);
+  assert.doesNotMatch(channel, /See you there|16:02|No messages yet|app-session-meta-time/);
+  assert.match(markup, />See you there<\/span>/);
+  assert.match(markup, />16:02<\/span>/);
+  assert.match(markup, /data-chat-sidebar-row="session:[^"]+"[^>]*style="height:32px/);
   assert.doesNotMatch(markup, /data-session-message-count/);
   assert.doesNotMatch(markup, /Dinner plans · 1 message/);
   assert.doesNotMatch(markup, /Group •/);
   assert.match(markup, /data-session-id-label="Group chat"/);
   assert.doesNotMatch(markup, /Session ID: session:group-duplicate-preview/);
-  assert.match(markup, /app-participant-space-session-preview/);
   assert.match(markup, /app-participant-space-session-title/);
   assert.match(markup, /app-participant-space-session-side/);
   assert.doesNotMatch(markup, /app-participant-space-session-fork/);

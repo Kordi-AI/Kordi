@@ -77,7 +77,7 @@ export function SidebarSessionMetaColumn({
   reserveStatusSpace = true,
   muted = false,
 }: {
-  timeLabel: string;
+  timeLabel?: string;
   unreadCount?: number;
   unreadMentionCount?: number;
   threadAttention?: ThreadAttention;
@@ -91,18 +91,21 @@ export function SidebarSessionMetaColumn({
   return (
     <div
       className={cn(
-        'app-session-meta-inline flex min-w-[2.9rem] shrink-0 items-center justify-end pt-px',
+        'app-session-meta-inline flex shrink-0 items-center justify-end pt-px',
+        timeLabel !== undefined && 'min-w-[2.9rem]',
         hasStatusLine && 'gap-1.5',
       )}
     >
-      <span
-        className={cn(
-          'app-session-meta-time whitespace-nowrap text-right text-[10px] font-medium leading-none tabular-nums',
-          active && 'app-session-meta-time-active',
-        )}
-      >
-        {timeLabel}
-      </span>
+      {timeLabel !== undefined ? (
+        <span
+          className={cn(
+            'app-session-meta-time whitespace-nowrap text-right text-[10px] font-medium leading-none tabular-nums',
+            active && 'app-session-meta-time-active',
+          )}
+        >
+          {timeLabel}
+        </span>
+      ) : null}
       {reserveStatusSpace || hasStatusLine ? (
         <div
           className={cn(

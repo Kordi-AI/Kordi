@@ -310,8 +310,8 @@ test('WorkspaceSidebar expanded group space keeps contextual create on the first
   assert.match(markup, /data-participant-space-row-actions="true"/);
   assert.match(markup, /aria-label="Create session in Alice, Bob"/);
   assert.match(markup, /data-participant-space-context-create="true"/);
-  assert.match(markup, /data-session-preview="New group preview"/);
-  assert.match(markup, /data-session-updated-at="10:00"/);
+  assert.match(markup, />New group preview<\/span>/);
+  assert.match(markup, />10:00<\/span>/);
 });
 
 test('WorkspaceSidebar keeps group channel creation available when an empty chat exists', () => {
