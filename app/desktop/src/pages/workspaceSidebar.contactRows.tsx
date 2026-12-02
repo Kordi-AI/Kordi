@@ -11,7 +11,6 @@ import {
   participantSpacePreviewAttachment,
   participantSpaceSessionIdLabel,
   participantSpaceSessionPreferenceId,
-  participantSpaceSessionPreviewText,
   participantSpaceSessionRowTitle,
   groupSpacePreferenceId,
   sessionContextMenuTargetForConversation,
@@ -54,14 +53,8 @@ function ParticipantSpaceSessionRow({
   const conversation = session.conversation;
   const isActive =
     activeConvId === session.id || activeConvId === session.canonicalSessionId;
-  const sessionRowTimeLabel =
-    session.updatedAtLabel ?? conversation.updatedAtLabel ?? '--:--';
-  // A chat kept with a deleted account stays a normal row: its last message, no dimming.
   const readOnly = isClosedConversation(conversation);
   const closed = readOnly && !isDeletedAccountConversation(conversation);
-  const sessionPreview = closed
-    ? 'Closed'
-    : participantSpaceSessionPreviewText(session.preview) || 'No messages yet';
   const sessionRowTitle = participantSpaceSessionRowTitle(session.title);
   const sessionIdLabel = participantSpaceSessionIdLabel(session);
   const preferenceSessionId = participantSpaceSessionPreferenceId(session);
@@ -74,10 +67,7 @@ function ParticipantSpaceSessionRow({
       data-testid="participant-space-session-row"
       data-help-target="chat-export"
       data-agent-session-row={session.id}
-      data-session-preview={sessionPreview}
-      data-session-preview-line={sessionPreview}
       data-session-id-label={sessionIdLabel}
-      data-session-updated-at={sessionRowTimeLabel}
       data-closed={closed ? 'true' : undefined}
       onClick={() => actions.onSelectChatSession(session.id)}
       onContextMenu={(event) => {
@@ -109,32 +99,20 @@ function ParticipantSpaceSessionRow({
         closed && 'app-session-row-closed',
       )}
     >
-      <div className="app-participant-space-session-main min-w-0">
-        <div className="flex items-center gap-1.5">
-          <span className="app-session-row-title app-participant-space-session-title min-w-0 truncate text-[12px] font-medium">
-            {sessionRowTitle}
-          </span>
-          {model.pinnedSessionIds.has(preferenceSessionId) ? (
-            <Pin className="h-3 w-3 shrink-0 text-slate-400" aria-label="Pinned" />
-          ) : null}
-          {model.mutedSessionIds.has(preferenceSessionId) ? (
-            <BellOff className="h-3 w-3 shrink-0 text-slate-400" aria-label="Muted" />
-          ) : null}
-        </div>
-        <div
-          className={cn(
-            'app-participant-space-session-preview mt-px truncate text-[10.5px] leading-[1.05rem]',
-            isActive ? 'text-slate-300' : 'text-slate-500',
-            !closed && session.statusIndicator?.live
-              && 'app-participant-space-session-preview-live',
-          )}
-        >
-          {closed ? sessionPreview : <SidebarPreviewText text={sessionPreview} conversations={[conversation]} />}
-        </div>
+      <div className="app-participant-space-session-main flex items-center gap-1.5">
+        <span className="app-session-row-title app-participant-space-session-title min-w-0 truncate text-[12px] font-medium">
+          {sessionRowTitle}
+        </span>
+        {model.pinnedSessionIds.has(preferenceSessionId) ? (
+          <Pin className="h-3 w-3 shrink-0 text-slate-400" aria-label="Pinned" />
+        ) : null}
+        {model.mutedSessionIds.has(preferenceSessionId) ? (
+          <BellOff className="h-3 w-3 shrink-0 text-slate-400" aria-label="Muted" />
+        ) : null}
+        {closed ? <span className="shrink-0 text-[10.5px] text-[var(--app-sidebar-preview-text)]">Closed</span> : null}
       </div>
       <div className="app-participant-space-session-side">
         <SidebarSessionMetaColumn
-          timeLabel={sessionRowTimeLabel}
           threadAttention={closed ? undefined : conversation.threadAttention}
           unreadCount={rowUnreadCount}
           unreadMentionCount={rowUnreadCount > 0 ? conversation.unreadMentions : 0}
