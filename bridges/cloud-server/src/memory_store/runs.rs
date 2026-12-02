@@ -94,6 +94,8 @@ fn same_group_id(left: &str, right: &str) -> bool {
     }
 }
 
+type LeasedRunRow = (String, String, String, Option<String>, bool, Option<String>);
+
 /// A cloud run currently leased by `runner_id`, matching the lease check used
 /// by the runner context routes.
 pub(crate) async fn leased_run(
@@ -101,7 +103,7 @@ pub(crate) async fn leased_run(
     run_id: &str,
     runner_id: &str,
 ) -> MemoryResult<Option<LeasedRun>> {
-    let row: Option<(String, String, String, Option<String>, bool, Option<String>)> = query_as(
+    let row: Option<LeasedRunRow> = query_as(
         "SELECT owner_account_id, requester_account_id, session_id, subsession_id::text, connector_audience='owner_private' AND owner_account_id=requester_account_id, c.conversation_id::text \
          FROM cloud_agent_fallback_runs r LEFT JOIN cloud_chat_conversations c ON c.legacy_session_id=r.session_id AND c.kind='group'
            AND EXISTS(SELECT 1 FROM cloud_chat_conversation_members m WHERE m.conversation_id=c.conversation_id AND m.account_id=r.requester_account_id AND m.membership_state='active') \

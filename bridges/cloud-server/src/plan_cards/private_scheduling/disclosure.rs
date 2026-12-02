@@ -180,6 +180,17 @@ pub(crate) async fn act(
     }
 }
 
+type DisclosureRow = (
+    String,
+    String,
+    Vec<String>,
+    String,
+    Uuid,
+    DateTime<Utc>,
+    Option<String>,
+    bool,
+);
+
 async fn decide(pool: &PgPool, id: Uuid, owner: &str, input: Decision) -> Result<Value, Rejection> {
     let mut tx = pool.begin().await.map_err(db)?;
     // Membership writers and message publication lock the conversation first.
@@ -198,16 +209,7 @@ async fn decide(pool: &PgPool, id: Uuid, owner: &str, input: Decision) -> Result
     let sql=format!("SELECT s.stage,s.audience,s.categories,s.data_source,s.conversation_id,s.expires_at,s.approved_text,
       s.original_members=ARRAY(SELECT account_id FROM cloud_chat_conversation_members WHERE conversation_id=c.conversation_id AND membership_state='active' ORDER BY account_id)
       {ACTIVE} AND s.request_id=$1 AND s.owner_id=$2 FOR UPDATE OF s FOR SHARE OF m,a,b,q");
-    let (stage, audience, categories, data_source, conversation, deadline, approved, same_members): (
-        String,
-        String,
-        Vec<String>,
-        String,
-        Uuid,
-        DateTime<Utc>,
-        Option<String>,
-        bool,
-    ) = query_as(&sql)
+    let (stage, audience, categories, data_source, conversation, deadline, approved, same_members): DisclosureRow = query_as(&sql)
         .bind(id)
         .bind(owner)
         .fetch_optional(&mut *tx)

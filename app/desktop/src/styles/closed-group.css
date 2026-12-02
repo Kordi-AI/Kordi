@@ -4,8 +4,7 @@
 .app-workspace-sidebar .app-session-row-closed.app-participant-space-row-button > :first-child,
 .app-workspace-sidebar .app-session-row-closed .app-participant-space-row-title,
 .app-workspace-sidebar .app-session-row-closed .app-participant-space-row-preview,
-.app-workspace-sidebar .app-session-row-closed .app-participant-space-session-title,
-.app-workspace-sidebar .app-session-row-closed .app-participant-space-session-preview {
+.app-workspace-sidebar .app-session-row-closed .app-participant-space-session-title {
   opacity: 0.55;
 }
 

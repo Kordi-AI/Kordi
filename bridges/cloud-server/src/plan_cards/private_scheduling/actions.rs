@@ -14,6 +14,20 @@ pub(crate) enum Action {
     Stop,
     Publish,
 }
+
+type SchedulingRow = (
+    String,
+    String,
+    Uuid,
+    String,
+    Vec<DateTime<Utc>>,
+    Vec<DateTime<Utc>>,
+    Option<DateTime<Utc>>,
+    DateTime<Utc>,
+    i32,
+    bool,
+);
+
 pub(super) async fn apply(
     pool: &PgPool,
     id: Uuid,
@@ -21,9 +35,7 @@ pub(super) async fn apply(
     input: Action,
 ) -> Result<Value, Rejection> {
     let mut tx = pool.begin().await.map_err(db)?;
-    let (owner,recipient,conversation,stage,proposed,mut candidates,mut chosen,deadline,duration,shared):
-     (String,String,Uuid,String,Vec<DateTime<Utc>>,Vec<DateTime<Utc>>,Option<DateTime<Utc>>,DateTime<Utc>,i32,bool)
-     =query_as("SELECT s.owner_id,s.recipient_id,s.conversation_id,s.stage,s.proposed,s.candidates,s.chosen,s.expires_at,s.duration,s.shared FROM cloud_private_scheduling s
+    let (owner,recipient,conversation,stage,proposed,mut candidates,mut chosen,deadline,duration,shared): SchedulingRow = query_as("SELECT s.owner_id,s.recipient_id,s.conversation_id,s.stage,s.proposed,s.candidates,s.chosen,s.expires_at,s.duration,s.shared FROM cloud_private_scheduling s
         JOIN cloud_chat_messages m ON m.message_id=s.source_id AND m.deleted_at IS NULL
         JOIN cloud_chat_conversation_members a ON a.conversation_id=s.conversation_id AND a.account_id=s.owner_id AND a.membership_state='active'
         JOIN cloud_chat_conversation_members b ON b.conversation_id=s.conversation_id AND b.account_id=s.recipient_id AND b.membership_state='active'
