@@ -20,6 +20,9 @@ impl Fixture {
     }
     /// The root run is Alpha's agent working on a request from `requester`.
     async fn requested_by(group: bool, requester: usize) -> Option<Self> {
+        Self::with_request(group, requester, "Ask Beta and continue").await
+    }
+    pub(super) async fn with_request(group: bool, requester: usize, prompt: &str) -> Option<Self> {
         let pool = try_pool().await?;
         let router = test_router(Arc::new(signup_email_fixture::state(pool.clone())));
         let mut people = vec![];
@@ -82,7 +85,7 @@ impl Fixture {
             .map(|p| json!({"accountId":p.account_id,"displayName":"Synthetic participant"}))
             .collect();
         let envelope = json!({"kind":"group-message","groupId":session,"createdByAccountId":owner.account_id,"actor":{"accountId":owner.account_id,"displayName":"Synthetic owner"},"participants":participants,
-            "message":{"id":logical,"senderAccountId":asker.account_id,"senderKind":"human","text":"Ask Beta and continue","createdAtMs":chrono::Utc::now().timestamp_millis(),"targetCloudAgentId":format!("cloud-agent:{}",owner.account_id),"targetCloudAgentOwnerAccountId":owner.account_id,"targetCloudAgentName":"Kordi"}});
+            "message":{"id":logical,"senderAccountId":asker.account_id,"senderKind":"human","text":prompt,"createdAtMs":chrono::Utc::now().timestamp_millis(),"targetCloudAgentId":format!("cloud-agent:{}",owner.account_id),"targetCloudAgentOwnerAccountId":owner.account_id,"targetCloudAgentName":"Kordi"}});
         let wire = insert_test_message(
             &pool,
             &asker.account_id,
@@ -93,13 +96,13 @@ impl Fixture {
                     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(envelope.to_string())
                 )
             } else {
-                "Ask Beta and continue".into()
+                prompt.into()
             },
         )
         .await;
         let logical = if group { logical } else { wire };
         let claim = uuid::Uuid::new_v4();
-        let body = json!({"requestMessageId":logical,"sessionId":session,"ownerAccountId":owner.account_id,"requesterAccountId":asker.account_id,"prompt":"Ask Beta and continue","idempotencyKey":logical,"claimId":claim});
+        let body = json!({"requestMessageId":logical,"sessionId":session,"ownerAccountId":owner.account_id,"requesterAccountId":asker.account_id,"prompt":prompt,"idempotencyKey":logical,"claimId":claim});
         let response = router
             .clone()
             .oneshot(post_json_with_token(

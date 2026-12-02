@@ -221,6 +221,7 @@
 		678D44977B05B2B048711F3E /* CommonGroundSyncHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1FEB81FF5B5F28FBE068E68F /* CommonGroundSyncHints.swift */; };
 		68545B137503BCCB74EC902C /* CommonGroundCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7805CAF02455FD762B57398 /* CommonGroundCardView.swift */; };
 		688B8035C36DDCB0F8505288 /* AttachmentTransferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21B553E883C637AF55134AE /* AttachmentTransferTests.swift */; };
+		68AA0137B50359E6AC806D68 /* PrivateSchedulingCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2CB19A7925388FDE1F2AD38 /* PrivateSchedulingCard.swift */; };
 		691BF7D7B54DBD3A2F4B37BF /* ContactsRoomInvitationRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AFAED81BF65810378154948 /* ContactsRoomInvitationRow.swift */; };
 		69B60317B1A3F374C6950257 /* ConnectorDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48C933E64AB182D0C9D4561A /* ConnectorDetailView.swift */; };
 		69D4F068B672A070ABFA4628 /* MessageSeenByViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 345899F7E892FF650233533E /* MessageSeenByViews.swift */; };
@@ -1092,6 +1093,7 @@
 		F12ADFCB554A69C285C7F753 /* ComposerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerView.swift; sourceTree = "<group>"; };
 		F17BBDC564A7E237E5E9672F /* DocumentRenameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentRenameTests.swift; sourceTree = "<group>"; };
 		F295E2A446D7EAFDACB11A6C /* ContactProfileMatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactProfileMatch.swift; sourceTree = "<group>"; };
+		F2CB19A7925388FDE1F2AD38 /* PrivateSchedulingCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateSchedulingCard.swift; sourceTree = "<group>"; };
 		F2EFF937AFEAB7652C8D71E4 /* ProviderAuthenticationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderAuthenticationView.swift; sourceTree = "<group>"; };
 		F305FE926E2E9CD51093F80E /* MessageSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageSource.swift; sourceTree = "<group>"; };
 		F357ED39C59FAD90F5BF85AB /* CommonGroundRoomViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommonGroundRoomViews.swift; sourceTree = "<group>"; };
@@ -1388,6 +1390,7 @@
 				4341AB98A04360584EC3B4BD /* PhotoSendReviewSheet.swift */,
 				C6973B0CB3175E03F69AAA6A /* PinnedMessageBar.swift */,
 				C36D8E21FB8E12DA41407C6F /* PlanCardView.swift */,
+				F2CB19A7925388FDE1F2AD38 /* PrivateSchedulingCard.swift */,
 				AD13862210BEA3CE6AF34CFF /* SessionDetailHero.swift */,
 				656611314D66110242070726 /* SessionDetailSections.swift */,
 				5610E7F5FABA1874E1D24FFA /* SessionDetailSheet.swift */,
@@ -2737,6 +2740,7 @@
 				C44AB4CDAC5B8D7F66D2F952 /* PreviewData.swift in Sources */,
 				D67B2FDF891943457DB0C1F3 /* PreviewMemoryCards.swift in Sources */,
 				11DBFE58DCB91D13EE71F491 /* PreviewProviderLoginSimulator.swift in Sources */,
+				68AA0137B50359E6AC806D68 /* PrivateSchedulingCard.swift in Sources */,
 				C02ECC4C56779FDA9C23948B /* ProfileCardView.swift in Sources */,
 				3B4A1D0C5C651A9A695B801F /* ProfileDeviceSync.swift in Sources */,
 				B448AA97D036B9F71899B43F /* ProfileDraft.swift in Sources */,

@@ -29,6 +29,7 @@ pub(crate) mod agent;
 mod agent_proposal;
 pub mod calendar;
 pub mod models;
+mod private_scheduling;
 pub(crate) mod projection;
 mod revise;
 mod routes;

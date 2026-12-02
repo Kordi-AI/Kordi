@@ -77,4 +77,5 @@ pub(super) const LATEST_MIGRATIONS: &[EmbeddedMigration] = &[
         "deleted account credentials",
         "0209_deleted_account_credentials.sql"
     ),
+    migration!(210, "private scheduling", "0210_private_scheduling.sql"),
 ];

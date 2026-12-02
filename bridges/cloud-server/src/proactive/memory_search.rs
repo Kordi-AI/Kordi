@@ -173,6 +173,13 @@ pub(crate) fn search<'a>(
     let mut scored: Vec<(usize, SearchMemory<'a>)> = memories
         .iter()
         .filter(|memory| scopes.applies(memory.scope, memory.scope_id))
+        .filter(|memory| {
+            scopes.group_id.is_none()
+                || !kordi_tools::memory_categories::private_scheduling_memory(
+                    memory.scope,
+                    memory.categories,
+                )
+        })
         .filter(|memory| !(settings.exclude_sensitive && sensitive(memory.text)))
         .map(|memory| {
             let own = words(&format!("{} {}", memory.text, memory.categories.join(" ")));

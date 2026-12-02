@@ -469,6 +469,7 @@ fn capabilities_report_memory_version() {
         oauth_providers: Vec::new(),
         connectors_version: None,
         memory_version: 4,
+        private_scheduling_version: 1,
         common_ground: Default::default(),
         contact_profile_version: CONTACT_PROFILE_VERSION,
         contact_permissions_version: 1,

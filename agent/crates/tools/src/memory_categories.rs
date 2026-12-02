@@ -56,6 +56,10 @@ pub fn memory_routing_rules() -> String {
     )
 }
 
+pub fn private_scheduling_memory(scope: &str, categories: &[String]) -> bool {
+    scope != "group" && categories.iter().any(|c| c == "coordination_context")
+}
+
 pub fn is_memory_category(value: &str) -> bool {
     MEMORY_CATEGORIES.contains(&value)
 }

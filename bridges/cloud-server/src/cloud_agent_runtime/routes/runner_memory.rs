@@ -65,12 +65,22 @@ pub(super) async fn list(
     Path(run_id): Path<String>,
     Query(input): Query<RunnerMemoryQuery>,
 ) -> Response {
-    let owner = match leased_run(&state, &headers, &run_id, input.runner_id.as_deref()).await {
-        Ok(run) => run.owner_account_id,
+    let run = match leased_run(&state, &headers, &run_id, input.runner_id.as_deref()).await {
+        Ok(run) => run,
         Err(response) => return *response,
     };
-    match memory_store::list(state.db_pool(), &owner).await {
-        Ok(list) => Json(list).into_response(),
+    match memory_store::list(state.db_pool(), &run.owner_account_id).await {
+        Ok(mut list) => {
+            if run.group_id.is_some() {
+                list.memories.retain(|m| {
+                    !kordi_tools::memory_categories::private_scheduling_memory(
+                        &m.scope,
+                        &m.categories,
+                    )
+                });
+            }
+            Json(list).into_response()
+        }
         Err(error) => error.into_response(),
     }
 }

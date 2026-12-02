@@ -23,6 +23,14 @@ use super::wire::{blank_to_none, error, store_error, Rejection, Request};
 
 pub fn routes(state: Arc<ServerState>) -> Router {
     Router::new()
+        .route(
+            "/v1/cloud/private-scheduling",
+            get(super::private_scheduling::list),
+        )
+        .route(
+            "/v1/cloud/private-scheduling/:id",
+            post(super::private_scheduling::act),
+        )
         .route("/v1/cloud/plan_cards", post(handle))
         .route("/v1/cloud/plan_cards/:event_id", get(snapshot))
         .route_layer(middleware::from_fn_with_state(

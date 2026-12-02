@@ -260,6 +260,8 @@ struct ConversationView: View {
     private var messageLayout: MessageLayout { MessageLayout.resolve(messageLayoutRawValue) }
     @EnvironmentObject private var model: AppModel
     @Environment(\.kordiChatTheme) private var chatTheme
+    @StateObject private var privateScheduling = ConversationScheduling()
+    private var scheduleScope: String { "\(model.account?.accountId ?? "")|\(conversation.sessionId)" }
     @EnvironmentObject private var callCoordinator: KordiCallCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.calendar) private var calendar
@@ -1216,6 +1218,10 @@ struct ConversationView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar(navigationBarVisibility, for: .navigationBar)
         .toolbar { conversationToolbar }
+        .task(id: "\(scheduleScope)|\(scenePhase)|\(model.memoryCapabilities?.privateSchedulingVersion ?? 0)") {
+            await privateScheduling.follow(model, session: conversation.sessionId, scope: scheduleScope,
+                enabled: conversation.kind == .group && scenePhase == .active && model.memoryCapabilities?.privateSchedulingVersion == 1)
+        }
         .task(id: scopedThreadRootMessageID) {
             guard scopedThreadRootMessageID != nil, !cachedThreadRevealDeadlinePassed else { return }
             // Fallback only: positioning normally reveals a cached discussion within a few frames.
@@ -1754,6 +1760,10 @@ struct ConversationView: View {
                 } action: { frame in
                     if !frame.isEmpty { deleteCaptureFrames.frames[message.id] = frame }
                 }
+            }
+            if scopedThreadRootMessageID == nil, let card = privateScheduling.card(message, scope: scheduleScope) {
+                PrivateSchedulingCard(card: card) { await privateScheduling.refresh(model, session: conversation.sessionId, scope: scheduleScope) }
+                    .id(card.id + scheduleScope)
             }
         }
         .modifier(MentionPresentationModifier(isPending: scopedThreadRootMessageID != nil && scenePhase == .active && message.author != .me, viewportFrame: viewportFrame) {

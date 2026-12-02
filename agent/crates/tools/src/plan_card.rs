@@ -20,7 +20,7 @@ use crate::{Tool, ToolContext, ToolMetadata, ToolResult, ToolRiskLevel};
 
 pub const NAME: &str = "plan_card";
 
-const DESCRIPTION: &str = "Open or update the shared card for a plan you are settling in this chat, instead of only writing the plan in a message. Members answer, vote, and confirm on the card, and a confirmed plan goes on their Kordi calendars. Use kind vote with 2 to 4 options when people need to choose between times, places, or ideas, instead of listing the choices in chat. Use kind plan once a plan is concrete: a time is agreed, or one proposal people should confirm. Put what is still open in openItems, for example \"place\". Open one card per plan: later changes, including turning a decided vote into the plan, use update with the eventId that create returned. Never open a second card for the same plan.";
+const DESCRIPTION: &str = "Open or update the shared card for a plan you are settling in this chat, instead of only writing the plan in a message. Members answer, vote, and confirm on the card, and a confirmed plan goes on their Kordi calendars. Use kind vote with 2 to 4 options when people need to choose between times, places, or ideas, instead of listing the choices in chat. Use kind plan once a plan is concrete: a time is agreed, or one proposal people should confirm. Put what is still open in openItems, for example \"place\". Open one card per plan: later changes, including turning a decided vote into the plan, use update with the eventId that create returned. Never open a second card for the same plan. In a group, when your owner asks to find a time with one other person, call schedule_privately before any outreach, personal memory read or public vote. Supply the other member's recipientAccountId from read_session info, durationMinutes, and two to eight candidateStarts from the requested period. Derive candidates solely from the public request, with different times of day where possible. The participants complete the private workflow themselves. End this turn without posting options, private information or a shared plan.";
 
 /// One call as the runtime forwards it: `action` is `create` or `update`,
 /// and `arguments` are the model's arguments unchanged.
@@ -48,7 +48,10 @@ pub fn parameters_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["create", "update"]},
+            "action": {"type": "string", "enum": ["create", "update", "schedule_privately"]},
+            "recipientAccountId":{"type":"string","description":"For private scheduling: the other member's exact account ID."},
+            "durationMinutes":{"type":"integer","minimum":5,"maximum":480},
+            "candidateStarts":{"type":"array","minItems":2,"maxItems":8,"items":instant("Candidate start")},
             "kind": {"type": "string", "enum": ["plan", "vote"], "description": "plan for one concrete plan; vote to let people choose between options."},
             "eventId": {"type": "string", "description": "For update: the card's eventId from create."},
             "title": {"type": "string", "description": "Short title, for example 'Coffee chat'. Required for create."},
@@ -116,8 +119,17 @@ impl Tool for PlanCardTool {
             .and_then(Value::as_str)
             .map(str::trim)
             // `propose` is the System agent's name; the server maps it.
-            .filter(|action| matches!(*action, "create" | "update" | "propose"))
-            .ok_or_else(|| KordiError::Tool("plan_card action must be create or update".into()))?
+            .filter(|action| {
+                matches!(
+                    *action,
+                    "create" | "update" | "propose" | "schedule_privately"
+                )
+            })
+            .ok_or_else(|| {
+                KordiError::Tool(
+                    "plan_card action must be create, update, or schedule_privately".into(),
+                )
+            })?
             .to_string();
         let Some(runtime) = ctx.plan_card.clone() else {
             return Err(KordiError::Tool(
@@ -140,6 +152,9 @@ impl Tool for PlanCardTool {
 
 /// What the model reads back: the card id to update later and the card.
 pub fn summary(result: &Value) -> String {
+    if result["status"] == "private_request_opened" {
+        return "Private scheduling request opened in the group. End this turn; the participants will review it privately.".into();
+    }
     format!(
         "The {} card is in the chat. eventId: {}. Update this card for any change to the plan.\n{}",
         result["kind"].as_str().unwrap_or("plan"),
@@ -187,7 +202,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("create or update"));
+        assert!(error.to_string().contains("create, update, or schedule_privately"));
     }
 
     #[tokio::test]

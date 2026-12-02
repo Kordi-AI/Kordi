@@ -241,6 +241,9 @@ pub(crate) async fn execute(
     if action == "capabilities" {
         return Ok(json!({"available": true}));
     }
+    if action == "schedule_privately" {
+        return super::private_scheduling::open(pool, run, arguments).await;
+    }
     let arguments: CardArguments = serde_json::from_value(arguments).map_err(|err| {
         bad_request(
             "invalid_plan_card_request",
