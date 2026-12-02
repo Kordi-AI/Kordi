@@ -249,6 +249,14 @@ async fn runner_list_includes_group_memories_of_other_members() {
     let run_id =
         g.b.leased_run_in(&runner_id, &g.session_id(), &g.b.account_id)
             .await;
+    let mut private = memory_body("I prefer step-free venues.");
+    private["scope"] = json!("global");
+    private["scopeId"] = json!("account");
+    private["category"] = json!("health_context");
+    assert_eq!(
+        g.b.send("POST", "/v1/cloud/memory", Some(private)).await.0,
+        StatusCode::CREATED
+    );
     let (_, saved) =
         g.a.send(
             "POST",

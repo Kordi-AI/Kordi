@@ -218,6 +218,9 @@ async fn context(
     if subsession && !super::super::subsession_execution::revalidate(pool, run_id).await? {
         return Err(RunError::NotFound);
     }
+    if super::context_read::private_handoff(pool, run_id).await? {
+        return Ok(json!({"prompt":prompt,"messages":[]}));
+    }
     let mut frozen = if let Some(frozen) = frozen {
         frozen
     } else if subsession {

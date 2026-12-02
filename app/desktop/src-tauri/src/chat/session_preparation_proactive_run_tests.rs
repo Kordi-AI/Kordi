@@ -2,7 +2,7 @@
 //! preparation path: its session opens as a proactive run, even when it was
 //! loaded as an ordinary chat first, and its prompt carries none of the
 //! owner's preloaded memories. An ordinary owner request in the same group
-//! keeps them. Once stored, the run's session stays a proactive run however
+//! also keeps the owner's private memories out of the shared prompt. Once stored, the run's session stays a proactive run however
 //! it is resumed.
 
 use super::group_tools_tests::{group_lease, identity, EnvGuard, GROUP, OWNER};
@@ -41,6 +41,16 @@ async fn approved_proactive_runs_get_no_preloaded_memories() {
     )
     .unwrap();
 
+    let private = kordi_cli::desktop_runtime::DesktopRuntimeSession::create_with_id(
+        root.clone(),
+        "private-memory-control",
+    )
+    .await
+    .unwrap();
+    assert!(private
+        .next_turn_system_prompt()
+        .contains("Reply in metric units."));
+
     let manager = DesktopChatManager::default();
     for (request, proactive_run) in [("msg_owner", false), ("proactive_run_synthetic", true)] {
         let session_id = format!("cloud-agent:{OWNER}:{GROUP}:request:{request}");
@@ -71,12 +81,8 @@ async fn approved_proactive_runs_get_no_preloaded_memories() {
         .await
         .unwrap();
         let prompt = runtime.next_turn_system_prompt();
-        assert_eq!(prompt.contains("## Memories"), !proactive_run, "{request}");
-        assert_eq!(
-            prompt.contains("Reply in metric units."),
-            !proactive_run,
-            "{request}"
-        );
+        assert!(!prompt.contains("## Memories"), "{request}");
+        assert!(!prompt.contains("Reply in metric units."), "{request}");
     }
     // Unloaded, the run's session comes back as a proactive run through a
     // path that names no working folder: a follow-up after it was unloaded,

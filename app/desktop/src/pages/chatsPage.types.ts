@@ -247,6 +247,7 @@ export type ChatsPageProps = {
 export type ChatSessionPaneViewport = {
   navigationAccessory?: ReactNode;
   sessionKey: string;
+  contextSessionId?: string;
   messages: readonly Message[];
   scrollRef: RefObject<HTMLDivElement | null>;
   scrollClassName: string;

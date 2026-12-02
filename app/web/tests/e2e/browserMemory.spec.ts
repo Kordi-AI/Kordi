@@ -4,6 +4,7 @@ import { chatConversationId, installChatFixture } from './chatFixture';
 import { installMemoryFixture, syntheticChatMemory, syntheticGlobalMemory } from './memoryFixture';
 
 async function openMemorySettings(page: Page) {
+  await expect(page.getByRole('main').getByText('The browser conversation is ready.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Open profile', exact: true }).click();
   await page.getByRole('button', { name: 'Open account settings', exact: true }).click();
   await page.getByRole('button', { name: 'Memory', exact: true }).click();

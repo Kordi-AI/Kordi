@@ -9,6 +9,9 @@ use super::{DesktopChatContextMessage, DesktopRuntimeSession, ensure_session_row
 impl DesktopRuntimeSession {
     /// Resolve authority from persisted application metadata, never participant text.
     pub(super) fn turn_execution_policy(&self) -> Result<kordi_tools::ExecutionPolicy> {
+        if kordi_tools::memory_categories::shared_chat_session(&self.setup.session_id) {
+            return Ok(kordi_tools::ExecutionPolicy::Shared);
+        }
         if let Some(context) = self.runtime_identity_context()? {
             let identity: RuntimeIdentity = serde_json::from_str(&context.text)?;
             if !identity.owner_account_id.trim().is_empty()
@@ -112,7 +115,16 @@ impl DesktopRuntimeSession {
             return Ok(());
         }
         if let Some(prompt) = self.frozen_identity_prompt()? {
-            self.setup.system_prompt = prompt;
+            self.setup.system_prompt =
+                if kordi_tools::memory_categories::shared_chat_session(&self.setup.session_id) {
+                    let block = crate::session_bootstrap::memory::memory_prompt_block(
+                        self.setup.memory_prompt.as_ref(),
+                        &self.setup.session_id,
+                    );
+                    super::prompt_context::with_memory_context(&prompt, &block)
+                } else {
+                    prompt
+                };
             return Ok(());
         }
         let parent_id =

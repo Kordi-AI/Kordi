@@ -57,6 +57,8 @@ pub(super) async fn auth_capabilities(
             .is_some()
             .then_some(crate::connectors::CONNECTORS_VERSION),
         memory_version: 4,
+        private_scheduling_version: 1,
+        context_sharing_version: 1,
         common_ground: crate::common_ground::capabilities(&state),
         contact_profile_version: CONTACT_PROFILE_VERSION,
         contact_permissions_version: crate::contact_permissions::CONTACT_PERMISSIONS_VERSION,

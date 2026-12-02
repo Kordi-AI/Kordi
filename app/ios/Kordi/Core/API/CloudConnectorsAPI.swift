@@ -15,6 +15,8 @@ struct CloudAuthCapabilities: Decodable, Equatable {
     /// Present when the server offers account memory and replay state routes.
     /// Older servers omit it, and the Memory screen stays hidden.
     let memoryVersion: Int?
+    let contextSharingVersion: Int?
+    let privateSchedulingVersion: Int?
     /// Present when the server serves `/v1/cloud/common-ground`.
     let commonGroundVersion: Int?
     /// Present when the server serves `/v1/cloud/common-ground/nearby`.
@@ -26,7 +28,7 @@ struct CloudAuthCapabilities: Decodable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case password, oauthProviders, connectorsVersion, memoryVersion, commonGroundVersion, commonGroundNearbyVersion
-        case contactProfileVersion, contactPermissionsVersion
+        case contactProfileVersion, contactPermissionsVersion, privateSchedulingVersion, contextSharingVersion
     }
 
     init(
@@ -34,6 +36,8 @@ struct CloudAuthCapabilities: Decodable, Equatable {
         oauthProviders: [String] = [],
         connectorsVersion: Int? = nil,
         memoryVersion: Int? = nil,
+        privateSchedulingVersion: Int? = nil,
+        contextSharingVersion: Int? = nil,
         commonGroundVersion: Int? = nil,
         commonGroundNearbyVersion: Int? = nil,
         contactProfileVersion: Int? = nil,
@@ -43,6 +47,8 @@ struct CloudAuthCapabilities: Decodable, Equatable {
         self.oauthProviders = oauthProviders
         self.connectorsVersion = connectorsVersion
         self.memoryVersion = memoryVersion
+        self.contextSharingVersion = contextSharingVersion
+        self.privateSchedulingVersion = privateSchedulingVersion
         self.commonGroundVersion = commonGroundVersion
         self.commonGroundNearbyVersion = commonGroundNearbyVersion
         self.contactProfileVersion = contactProfileVersion
@@ -54,6 +60,8 @@ struct CloudAuthCapabilities: Decodable, Equatable {
         password = try? container.decodeIfPresent(Bool.self, forKey: .password)
         oauthProviders = (try? container.decodeIfPresent([String].self, forKey: .oauthProviders)) ?? []
         connectorsVersion = try? container.decodeIfPresent(Int.self, forKey: .connectorsVersion)
+        contextSharingVersion = try? container.decodeIfPresent(Int.self, forKey: .contextSharingVersion)
+        privateSchedulingVersion = try? container.decodeIfPresent(Int.self, forKey: .privateSchedulingVersion)
         memoryVersion = try? container.decodeIfPresent(Int.self, forKey: .memoryVersion)
         commonGroundVersion = try? container.decodeIfPresent(Int.self, forKey: .commonGroundVersion)
         commonGroundNearbyVersion = try? container.decodeIfPresent(Int.self, forKey: .commonGroundNearbyVersion)

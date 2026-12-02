@@ -1,3 +1,6 @@
+import { ContextDisclosureCard } from '@/features/scheduling/ContextDisclosureCard';
+import { usePrivateScheduling } from '@/features/scheduling/privateScheduling';
+import { PrivateSchedulingCard } from '@/features/scheduling/PrivateSchedulingCard';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMessageLayout } from '@/app/messageLayoutPreference';
 import { resolveTranscriptPlanCards } from '@/features/cloud/planCardSnapshot';
@@ -47,6 +50,7 @@ export function useChatTranscriptViewport({
 }) {
   const {
     sessionKey,
+  contextSessionId,
     scrollRef,
     scrollClassName,
     unreadCount = 0,
@@ -151,6 +155,8 @@ export function useChatTranscriptViewport({
   }, [scrollRef]);
   const transcriptColumns = transcriptContentColumns(transcriptViewportWidth);
   const threadLayout = useMessageLayout() === 'threads';
+  const { requests: privateRequests, accountId: privateAccount, refresh: refreshPrivate } =
+    usePrivateScheduling(contextSessionId ?? sessionKey, densityMode === 'group-compact');
   const { timeZone, now } = useTranscriptTimeZone();
   const timeSeparatorCache = useMemo(() => createTranscriptTimeSeparatorCache(), []);
   const dateSeparatorCache = useMemo(() => createTranscriptTimeSeparatorCache(), []);
@@ -279,6 +285,8 @@ export function useChatTranscriptViewport({
         if ('pinActivity' in entry) return <PinActivityNotice activity={entry.pinActivity} />;
         const { message, originalIndex: idx } = entry;
         const activationKey = renderKeys.get(message) ?? message.id ?? message.entryId ?? '';
+        const attachedRequests = [message.id, message.clientMessageId, message.entryId, ...(message.replyAliasIds ?? [])]
+          .map(id => id ? privateRequests.get(id) : undefined).find(Boolean);
         const timestampMs = message.timestampMs;
         const validTimestamp = typeof timestampMs === 'number' && Number.isFinite(timestampMs)
           && !Number.isNaN(new Date(timestampMs).getTime());
@@ -350,6 +358,12 @@ export function useChatTranscriptViewport({
             continuesAgentRun={!pinBoundaries.after.has(idx) && continuesAgentTranscriptRun(transcriptMessages, idx, groupingSeparators)}
           /></BlockedMessageGate>}
           </div>
+          {privateAccount && !selectionMode && attachedRequests?.map(privateRequest => (
+            privateRequest.kind === 'disclosure'
+              ? <ContextDisclosureCard key={privateAccount + privateRequest.id} accountId={privateAccount} card={privateRequest} refresh={refreshPrivate} />
+              : <PrivateSchedulingCard key={privateAccount + privateRequest.id} accountId={privateAccount}
+              card={privateRequest} refresh={refreshPrivate} />
+          ))}
           {idx === forkSnapshotBoundaryIndex && activeForkSourceSessionId ? (
             <div className="my-2 flex items-center gap-3 px-2 text-[11px] font-medium uppercase tracking-[0.06em] text-sky-300">
               <span className="h-px flex-1 bg-sky-500/30" aria-hidden="true" />
@@ -447,6 +461,7 @@ export function useChatTranscriptViewport({
     pinnedMessageIds,
     plainAgentResponse,
     presentation.firstUnreadMessageId,
+    privateRequests, privateAccount, refreshPrivate,
     queuedMessages,
     relatedAgentSessionStatusById,
     scrollClassName,

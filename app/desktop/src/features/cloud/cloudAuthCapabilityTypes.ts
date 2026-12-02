@@ -5,6 +5,8 @@ export type CloudAuthCapabilities = {
   oauthProviders: CloudOAuthProvider[];
   connectorsVersion?: number | null; // Present when the server serves /v1/cloud/connectors.
   memoryVersion?: number;
+  contextSharingVersion?: number;
+  privateSchedulingVersion?: number;
   commonGroundVersion?: number | null; // Present when the server serves /v1/cloud/common-ground.
   commonGroundNearbyVersion?: number | null; // Present when the server serves /v1/cloud/common-ground/nearby.
   contactProfileVersion?: number | null; // Present when the server serves /v1/cloud/contacts/{id}/profile.

@@ -1,14 +1,11 @@
 use super::*;
 use chrono::TimeZone;
 
-fn member(id: &str, name: &str, location: Option<&str>, zone: Option<&str>) -> Member {
+fn member(id: &str, name: &str) -> Member {
     Member {
         account_id: id.into(),
         name: name.into(),
         public_handle: None,
-        location: location.map(Into::into),
-        time_zone: zone.map(Into::into),
-        ai_allowed: true,
         suffix: format!("{id}1234"),
     }
 }
@@ -21,7 +18,7 @@ fn agent(id: &str, owner: &str) -> Agent {
     }
 }
 
-fn snapshot(members: Vec<Member>, owner_zone: Option<&str>) -> Snapshot {
+fn snapshot(members: Vec<Member>) -> Snapshot {
     Snapshot {
         conversation_id: uuid::Uuid::nil(),
         conversation: Conversation {
@@ -34,7 +31,6 @@ fn snapshot(members: Vec<Member>, owner_zone: Option<&str>) -> Snapshot {
             agent("cloud-agent:req", "req"),
         ],
         ids: ("own".into(), "req".into(), "cloud-agent:own".into()),
-        owner_zone: owner_zone.map(Into::into),
     }
 }
 
@@ -43,26 +39,17 @@ fn friday() -> DateTime<Utc> {
 }
 
 #[test]
-fn members_agents_and_profile_fields_appear_only_when_set() {
-    let mut requester = member("req", "Sam Lee", Some(" Shenzhen "), Some("Asia/Shanghai"));
+fn shared_views_show_members_and_agents_without_personal_profile_fields() {
+    let mut requester = member("req", "Sam Lee");
     requester.public_handle = Some("sam".into());
-    let mut private = member(
-        "quiet",
-        "Quiet Person",
-        Some("Somewhere"),
-        Some("Europe/Paris"),
-    );
-    private.ai_allowed = false;
+    let private = member("quiet", "Quiet Person");
     let value = view(
-        &snapshot(
-            vec![
-                member("own", "Jamie Lin", None, None),
-                requester,
-                member("other", "Maya", None, Some("Not/A Zone")),
-                private,
-            ],
-            None,
-        ),
+        &snapshot(vec![
+            member("own", "Jamie Lin"),
+            requester,
+            member("other", "Maya"),
+            private,
+        ]),
         friday(),
     );
     assert_eq!(value["conversation"]["kind"], "group");
@@ -78,8 +65,8 @@ fn members_agents_and_profile_fields_appear_only_when_set() {
     assert_eq!(people[1]["handle"], "@SamLee");
     assert_eq!(people[1]["username"], "@sam");
     assert_eq!(people[1]["isRequester"], true);
-    assert_eq!(people[1]["location"], "Shenzhen");
-    assert_eq!(people[1]["timeZone"], "Asia/Shanghai");
+    assert!(people[1].get("location").is_none());
+    assert!(people[1].get("timeZone").is_none());
     assert!(
         people[2].get("timeZone").is_none(),
         "unknown zones are dropped"
@@ -97,16 +84,8 @@ fn members_agents_and_profile_fields_appear_only_when_set() {
 }
 
 #[test]
-fn the_current_time_is_in_the_owner_time_zone() {
-    let value = view(
-        &snapshot(
-            vec![member("own", "Owner", None, None)],
-            Some("America/Los_Angeles"),
-        ),
-        friday(),
-    );
-    assert_eq!(value["now"], "Thursday 2026-11-12 19:00 -08:00");
-    assert_eq!(value["nowTimeZone"], "America/Los_Angeles");
+fn shared_turns_use_utc() {
+    assert_eq!(view(&snapshot(vec![]), friday())["nowTimeZone"], "UTC");
 }
 
 fn note_data(text: &str) -> Value {
@@ -117,20 +96,15 @@ fn note_data(text: &str) -> Value {
 
 #[test]
 fn the_note_carries_the_time_and_members_only_when_they_changed() {
-    let members = || {
-        vec![
-            member("own", "Jamie Lin", None, None),
-            member("req", "Sam", None, None),
-        ]
-    };
-    let (first, digest) = render_note(&snapshot(members(), None), friday(), None);
+    let members = || vec![member("own", "Jamie Lin"), member("req", "Sam")];
+    let (first, digest) = render_note(&snapshot(members()), friday(), None);
     let data = note_data(&first);
     assert_eq!(data["now"], "Friday 2026-11-13 03:00 UTC");
     assert_eq!(data["members"]["people"].as_array().unwrap().len(), 2);
 
     // Same members an hour later: only the time.
     let later = friday() + chrono::Duration::hours(1);
-    let (second, same) = render_note(&snapshot(members(), None), later, Some(&digest));
+    let (second, same) = render_note(&snapshot(members()), later, Some(&digest));
     assert_eq!(same, digest, "the digest ignores the time");
     let data = note_data(&second);
     assert_eq!(data["membersUnchanged"], true);
@@ -139,8 +113,8 @@ fn the_note_carries_the_time_and_members_only_when_they_changed() {
 
     // Someone joined: the members come back.
     let mut grown = members();
-    grown.push(member("new", "New Person", None, None));
-    let (third, changed) = render_note(&snapshot(grown, None), later, Some(&digest));
+    grown.push(member("new", "New Person"));
+    let (third, changed) = render_note(&snapshot(grown), later, Some(&digest));
     assert_ne!(changed, digest);
     assert_eq!(
         note_data(&third)["members"]["people"]
@@ -153,13 +127,7 @@ fn the_note_carries_the_time_and_members_only_when_they_changed() {
 
 #[test]
 fn people_and_agents_with_the_same_name_get_unique_handles_and_ids_decide() {
-    let mut snapshot = snapshot(
-        vec![
-            member("own", "Jamie Lin", None, None),
-            member("req", "jamie lin", None, None),
-        ],
-        None,
-    );
+    let mut snapshot = snapshot(vec![member("own", "Jamie Lin"), member("req", "jamie lin")]);
     snapshot.members[1].suffix = "5033".into();
     let value = view(&snapshot, friday());
     let handles: Vec<&str> = value["people"]

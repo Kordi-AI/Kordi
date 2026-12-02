@@ -323,6 +323,7 @@ export function ChatCompanionWorkspace({
         selection: {},
         viewport: {
           sessionKey: conversation.id,
+          contextSessionId: conversation.canonicalSessionId ?? conversation.id,
           messages: transcriptMessages,
           scrollRef: session.refs.transcriptScroll,
           onTranscriptScroll,

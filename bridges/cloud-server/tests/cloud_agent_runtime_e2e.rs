@@ -493,3 +493,5 @@ mod agent_exchanges;
 mod agent_plan_cards;
 #[path = "cloud_agent_runtime_e2e/agent_plan_cards_resume.rs"]
 mod agent_plan_cards_resume;
+#[path = "cloud_agent_runtime_e2e/private_scheduling.rs"]
+mod private_scheduling;

@@ -350,6 +350,9 @@ fn scope_artifacts(
             &project_scope_id,
         ),
     ];
+    if kordi_tools::memory_categories::shared_chat_session(session_id) {
+        artifacts.clear();
+    }
     if let Some(group_scope_id) = group_scope_id_for_session(session_id) {
         artifacts.push(scope_artifact(
             artifact_path(artifacts_dir, "group", &group_scope_id),
@@ -436,7 +439,7 @@ fn memory_prompt_section_from_files(
     }
 
     section.push_str("\nArtifacts:");
-    for artifact in &artifacts {
+    for artifact in artifacts.iter().filter(|entry| !entry.path_line.is_empty()) {
         section.push('\n');
         section.push_str(&artifact.path_line);
     }
