@@ -9,20 +9,20 @@ export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsN
   '0.0.2-beta.12': [
     {
       category: 'Privacy',
-      title: 'Review what your agent shares',
-      detail: 'See who is asking and why, then edit the wording before sharing personal information.',
+      title: 'Choose what your agent shares',
+      detail: 'When someone asks your agent for personal details, you see who will get the answer and why. Edit the reply before you approve it.',
       kind: 'collaboration',
     },
     {
       category: 'Grounding',
-      title: 'Start a second profile with a focus',
-      detail: 'Build from your saved focus alone, or delete an unbuilt profile from its build screen.',
+      title: 'Build a Grounding card from one sentence',
+      detail: 'Starting a second profile? Write what you want to work on, save it, and build your card. You can add sources later.',
       kind: 'general',
     },
     {
       category: 'Chats',
-      title: 'More channels fit in the sidebar',
-      detail: 'Each channel uses one row. The latest message and its time appear in the group header.',
+      title: 'See more channels at a glance',
+      detail: 'Expand a group to see one line per channel. The latest message and its time stay beside the group name.',
       kind: 'collaboration',
     },
   ],
