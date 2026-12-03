@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const releaseName = 'V0.0.2.beta11';
-const appVersion = '0.0.2-beta.11';
+const releaseName = 'V0.0.2.beta12';
+const appVersion = '0.0.2-beta.12';
 
 function readJson(path) {
   return JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
@@ -17,7 +17,7 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-test('desktop release metadata is set for V0.0.2.beta11 and iOS 0.0.2 build 13', () => {
+test('desktop release metadata is set for V0.0.2.beta12 and iOS 0.0.2 build 14', () => {
   const pkg = readJson('../package.json');
   const packageLock = readJson('../package-lock.json');
   const tauri = readJson('../src-tauri/tauri.conf.json');
@@ -34,7 +34,7 @@ test('desktop release metadata is set for V0.0.2.beta11 and iOS 0.0.2 build 13',
     'm',
   ));
 
-  assert.equal(releaseName, 'V0.0.2.beta11');
+  assert.equal(releaseName, 'V0.0.2.beta12');
   assert.equal(pkg.version, appVersion);
   assert.equal(readJson('../../web/package.json').version, appVersion);
   assert.equal(packageLock.version, appVersion);
@@ -44,13 +44,13 @@ test('desktop release metadata is set for V0.0.2.beta11 and iOS 0.0.2 build 13',
   assert.equal(tauri.bundle.macOS.minimumSystemVersion, '13.0');
   assert.match(readText('../../../scripts/build-macos-desktop.sh'), /export MACOSX_DEPLOYMENT_TARGET=13\.0/);
   assert.equal(cloudTauri.productName, 'Kordi');
-  assert.match(cargoToml, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.11"/);
-  assert.match(cargoLock, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.11"/);
-  assert.match(workspaceCargoLock, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.11"/);
+  assert.match(cargoToml, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.12"/);
+  assert.match(cargoLock, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.12"/);
+  assert.match(workspaceCargoLock, /name = "kordi-desktop"\nversion = "0\.0\.2-beta\.12"/);
   assert.match(iosProject, /deploymentTarget:\n    iOS: "17\.0"/);
   assert.match(iosProject, /IPHONEOS_DEPLOYMENT_TARGET: 17\.0/);
   assert.match(iosProject, /MARKETING_VERSION: 0\.0\.2/);
-  assert.match(iosProject, /CURRENT_PROJECT_VERSION: 13\n/);
+  assert.match(iosProject, /CURRENT_PROJECT_VERSION: 14\n/);
   assert.ok(releaseEntryMatch, `CHANGELOG.md must contain a dated ${appVersion} entry`);
   assert.match(
     releaseEntryMatch[1],

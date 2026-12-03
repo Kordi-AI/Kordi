@@ -6,6 +6,26 @@ export type WhatsNewHighlight = {
 };
 
 export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.12': [
+    {
+      category: 'Privacy',
+      title: 'Choose what your agent shares',
+      detail: 'When someone asks your agent for personal details, you see who will get the answer and why. Edit the reply before you approve it.',
+      kind: 'collaboration',
+    },
+    {
+      category: 'Grounding',
+      title: 'Build a Grounding card from one sentence',
+      detail: 'Starting a second profile? Write what you want to work on, save it, and build your card. You can add sources later.',
+      kind: 'general',
+    },
+    {
+      category: 'Chats',
+      title: 'See more channels at a glance',
+      detail: 'Expand a group to see one line per channel. The latest message and its time stay beside the group name.',
+      kind: 'collaboration',
+    },
+  ],
   '0.0.2-beta.11': [
     {
       category: 'Models',

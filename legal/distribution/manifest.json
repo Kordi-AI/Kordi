@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "catalogSha256": "aad0b02b91418c8a38b31f5338c970d80f4ae897701acc558f9e2fae823bb8cd",
+  "catalogSha256": "baf03710a06164340d2824fb5d83eb6220a1ff9ad7bc19ea8241c80af87711ca",
   "inputs": {
-    "Cargo.lock": "dbf5487dcfc52527aeb755b860d2ce2bf442f8044f8e78cdb0c525ce622c89c7",
+    "Cargo.lock": "37e742b29640d4da06bb018c7df30a52670923d262f1f5ca6bddfa6fb437d515",
     "pnpm-lock.yaml": "d08955de4da55ae39816528da37e980de8b4ed3c2d137a25c5eb2ee8bedee347",
     "shared/omp-runtime/bun.lock": "18d0f81ae4a3e33ac9affa34e5647e4b44bdc13e1cceae66931ad3d1049c57e6",
     "bridges/cloud-temporal-bridge/go.mod": "c09969e162406833ad4a1c85524a1fbe4196fd84aea2ded9ef4c8b251da72c51",
@@ -12,8 +12,8 @@
     "legal/runtime-sources.json": "6f9994f7f4f18f26a419f625ec561af8e992db7d61de397569e625e5c5b28d9a",
     "legal/native/archive-evidence.json": "90f8c673a36c1557adda2b118c3b2b5c29200c252c35d01a7b3ce4610ce99598",
     "legal/public-contact-hashes.json": "43ac003e44fc933f66b8c2b55301ed8dbf737e65aeb10930127a1c6d3f3e6e71",
-    "app/desktop/package.json": "7e98cb34130ffe488dace9b435f16ff58ad5295df5a0fc4af307a1be85a6ae73",
-    "app/web/package.json": "3fd4a5318a687084c2ed9d884375436876b2c97edc3664f996b307cef8ce98dd",
+    "app/desktop/package.json": "756e28eadb20ecc27437c8fdd9758cbe591f58158dd777fc4e022296d0fd7d67",
+    "app/web/package.json": "00728d5ec21ddb525de9cd534c4932b8398518a8d44a6c0b048bb77e8746497d",
     "legal/runtime-relink-verification.json": "6939e1c898e464fb694d164021bd17f1acdd4e7bd41ee7fdd2259dd8be389ae3",
     "legal/runtime-bundle-review.json": "20537e8185726714bbbe87cea28bd56d17909432a56c2d19b86fb149ce247c12",
     "deploy/minio/Dockerfile.server": "fe4e8d79b1bcd1663bddc367d48870f924c4a26f9784068ed99deb28153a5b00",
@@ -33,9 +33,9 @@
   "files": {
     "LICENSE": "0d699f2763ad95c6b648b27536bf176e2b517e06bf204643629ada1623ac1196",
     "NOTICE": "8fc419687eab6772d2f483c7008369bc87feb896c215b8e4b0cfa6da6eca60eb",
-    "SOURCES.md": "0e0e0c8fc81fd4743e7dcc526e069a67fae14f5d2279aa82a8aa4eb2fdd01194",
-    "THIRD-PARTY-NOTICES.txt": "f4964a8f46205e063e1dd3b22e86ab117943045537e542daaf9aadb56bf9892a",
-    "index.html": "5a1a3b846fbbc0cd97193d44481e958577666326a6449ab45cb7462ad580ac55",
+    "SOURCES.md": "38b96177d1ec04734d6fecea36eeb8f264be4061553d3e61df6dd8444d9c1f2b",
+    "THIRD-PARTY-NOTICES.txt": "bdb2f393c59c65d9c09e5030585d38168c60c89c25f7ba9be816fa6d80fa172e",
+    "index.html": "54b8e25d80b6fa13324c53da87cb9c16233b989daf6f4508609fd08ad572e35c",
     "inventory.json": "b595491c9e82cb39f640e5db3d74c1bc63de6612016cdda8cb26bbfc30e74fe2"
   }
 }
