@@ -4,6 +4,30 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.12] - 2026-12-03
+
+### Added
+
+- When an agent asks to use personal information for a shared task, review
+  who will receive it and why. Edit the exact wording before sharing it with
+  a person, a group, or another agent ([#2646]).
+
+### Changed
+
+- Group channels take up one row each in the chat sidebar. The group header
+  still shows the latest message and its time ([#2645]).
+- Provider settings and sign-in on Mac and iPhone show a short explanation
+  when sign-in is unavailable ([#2103]).
+
+### Fixed
+
+- Build a second Grounding profile from its saved focus alone, or delete an
+  unbuilt profile from its build screen ([#2642]).
+- Long chat drafts wrap without a horizontal scrollbar and still scroll
+  vertically ([#2643]).
+- On iPhone, the confirmation for deleting a closed chat appears beside the
+  row you selected ([#2641]).
+
 ## [0.0.2-beta.11] - 2026-11-28
 
 ### Added
@@ -1076,7 +1100,8 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...HEAD
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...HEAD
+[0.0.2-beta.12]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...V0.0.2.beta12
 [0.0.2-beta.11]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta10...V0.0.2.beta11
 [0.0.2-beta.10]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta9...V0.0.2.beta10
 [0.0.2-beta.9]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta8...V0.0.2.beta9
@@ -1418,6 +1443,7 @@ This release is the comparison baseline for beta.8. See the
 [#2086]: https://github.com/Kordi-AI/Kordi/pull/2086
 [#2090]: https://github.com/Kordi-AI/Kordi/pull/2090
 [#2092]: https://github.com/Kordi-AI/Kordi/pull/2092
+[#2103]: https://github.com/Kordi-AI/Kordi/pull/2103
 [#2105]: https://github.com/Kordi-AI/Kordi/pull/2105
 [#2106]: https://github.com/Kordi-AI/Kordi/pull/2106
 [#2108]: https://github.com/Kordi-AI/Kordi/pull/2108
@@ -1574,3 +1600,8 @@ This release is the comparison baseline for beta.8. See the
 [#2634]: https://github.com/Kordi-AI/Kordi/pull/2634
 [#2635]: https://github.com/Kordi-AI/Kordi/pull/2635
 [#2637]: https://github.com/Kordi-AI/Kordi/pull/2637
+[#2641]: https://github.com/Kordi-AI/Kordi/pull/2641
+[#2642]: https://github.com/Kordi-AI/Kordi/pull/2642
+[#2643]: https://github.com/Kordi-AI/Kordi/pull/2643
+[#2645]: https://github.com/Kordi-AI/Kordi/pull/2645
+[#2646]: https://github.com/Kordi-AI/Kordi/pull/2646
