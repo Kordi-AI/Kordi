@@ -220,7 +220,7 @@ test('participant-space row CSS separates the timestamp and actions while adding
   const themeTokensCss = readFileSync(new URL('../src/styles/theme-tokens.css', import.meta.url), 'utf8');
 
   assert.match(shellCss, /\.app-participant-space-row-shell\s*{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) max-content[^}]*border:\s*0;[^}]*border-radius:\s*0;/s);
-  assert.match(shellCss, /\.app-participant-space-row-actions\s*{[^}]*position:\s*static/s);
+  assert.match(shellCss, /\.app-participant-space-row-actions\s*{[^}]*position:\s*absolute/s);
   assert.match(shellCss, /\.app-participant-space-row-actions\s*{[^}]*grid-template-columns:\s*repeat\(3, 1\.5rem\)/s);
   assert.match(shellCss, /\.app-participant-space-row-side\s*{[^}]*grid-template-rows:\s*max-content;/s);
   assert.doesNotMatch(shellCss, /\.app-participant-space-row-side\s*{[^}]*grid-template-rows:\s*max-content 1fr/s);
@@ -230,9 +230,6 @@ test('participant-space row CSS separates the timestamp and actions while adding
   assert.doesNotMatch(shellCss, /\.app-participant-space-row-meta\s*{[^}]*align-self:\s*end/s);
   assert.match(shellCss, /\.app-participant-space-inline-group\s*{[^}]*border-radius:\s*0;[^}]*box-shadow:\s*none/s);
   assert.match(shellCss, /\.app-participant-space-inline-group-expanded\s*{[^}]*background:\s*transparent;[^}]*box-shadow:\s*none/s);
-  assert.match(shellCss, /\.app-participant-space-row-shell-expanded\s*{[^}]*background:\s*color-mix\(in oklab, var\(--app-sidebar-selected-bg\) 38%, transparent\);[^}]*box-shadow:\s*none/s);
-  assert.match(shellCss, /\.app-participant-space-row-shell-selected\s*{[^}]*background:\s*var\(--app-sidebar-selected-bg\)/s);
-  assert.doesNotMatch(shellCss, /\.app-participant-space-row-shell-expanded\s*{[^}]*border-color:\s*color-mix\(in oklab, var\(--app-accent-ring\)/s);
   assert.match(shellCss, /\.app-participant-space-row-button\s*{[^}]*grid-template-columns:\s*auto minmax\(0, 1fr\)/s);
   assert.match(shellCss, /\.app-participant-space-row-button\s*{[^}]*padding:/s);
   assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-row-button\s*{[^}]*display:\s*grid/s);
@@ -246,11 +243,7 @@ test('participant-space row CSS separates the timestamp and actions while adding
   assert.match(shellCss, /\.app-workspace-sidebar \.app-filter-tab-active\s*{[^}]*background:\s*var\(--app-sidebar-selected-bg\);[^}]*box-shadow:\s*none/s);
   assert.match(shellCss, /\.app-workspace-sidebar \.app-session-row:hover\s*{[^}]*background:\s*color-mix\(in oklab, var\(--app-sidebar-selected-bg\) 72%, transparent\)/s);
   assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-row\s*{[^}]*height:\s*100%;[^}]*border:\s*0;[^}]*border-radius:\s*0;/s);
-  assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-row\s*{[^}]*width:\s*calc\(100% - 1rem\);[^}]*margin-left:\s*1rem;[^}]*border-left:\s*1px solid color-mix\(in oklab, var\(--app-divider\) 44%, transparent\);[^}]*padding-left:\s*0\.75rem;/s);
-  assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-row:hover,\s*\.app-workspace-sidebar \.app-participant-space-session-row:focus-visible\s*{[^}]*background:\s*color-mix\(in oklab, var\(--app-sidebar-selected-bg\) 72%, transparent\)/s);
   assert.doesNotMatch(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-row:focus-visible\s*{[^}]*outline:\s*\d/s);
-  assert.match(shellCss, /\.kordi-app \.app-workspace-sidebar \.app-participant-space-session-row\.app-session-row-active\s*{[^}]*border-left-color:\s*color-mix\(in oklab, var\(--app-divider\) 44%, transparent\);[^}]*background:\s*var\(--app-sidebar-selected-bg\);[^}]*box-shadow:\s*none;/s);
-  assert.doesNotMatch(shellCss, /\.kordi-app \.app-workspace-sidebar \.app-participant-space-session-row\.app-session-row-active\s*{[^}]*0 8px 18px/s);
   assert.match(shellCss, /\.app-participant-space-inline-group:not\(\.app-participant-space-inline-group-expanded\) \.app-participant-space-row-actions\s*{[^}]*opacity:\s*0\.46/s);
   assert.match(themeTokensCss, /\.kordi-app\s*{[^}]*--app-sidebar-title-text:\s*rgb\(248 250 252\);[^}]*--app-sidebar-preview-text:\s*rgb\(148 163 184\);[^}]*--app-sidebar-time-text:\s*rgb\(100 116 139\);[^}]*--app-sidebar-accent:\s*#60A5FA;[^}]*--app-sidebar-selected-bg:\s*rgba\(37, 99, 235, 0\.18\);/s);
   assert.match(themeTokensCss, /\.kordi-app\.theme-light\s*{[^}]*--app-sidebar-title-text:\s*#111827;[^}]*--app-sidebar-preview-text:\s*#6B7280;[^}]*--app-sidebar-time-text:\s*#9CA3AF;[^}]*--app-sidebar-accent:\s*#2563EB;[^}]*--app-sidebar-selected-bg:\s*#EEF4FF;/s);

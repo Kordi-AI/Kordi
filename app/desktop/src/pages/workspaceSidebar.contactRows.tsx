@@ -65,6 +65,7 @@ function ParticipantSpaceSessionRow({
     <button
       type="button"
       data-testid="participant-space-session-row"
+      aria-current={isActive ? true : undefined}
       data-help-target="chat-export"
       data-agent-session-row={session.id}
       data-session-id-label={sessionIdLabel}
@@ -208,6 +209,7 @@ function ParticipantSpaceRow({
         <button
           type="button"
           data-testid="participant-space-row"
+          aria-current={isDirectHuman && isPrimarySessionActive ? true : undefined}
           data-help-target={isDirectHuman ? 'chat-export' : undefined}
           data-participant-space-toggle={isDirectHuman ? undefined : 'true'}
           aria-expanded={isDirectHuman ? undefined : isExpanded}
@@ -262,7 +264,7 @@ function ParticipantSpaceRow({
         >
           <ParticipantSpaceAvatarStack space={space} />
           <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="app-participant-space-title-line flex min-w-0 items-center gap-1.5">
               <div
                 className="app-participant-space-row-title min-w-0 truncate text-[12px] font-semibold tracking-[-0.01em] text-slate-100"
                 title={space.title}

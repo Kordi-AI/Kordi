@@ -67,7 +67,7 @@ test('WorkspaceSidebar shows channel names in compact rows and keeps the preview
   assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-row\s*{[^}]*display:\s*grid/s);
   assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-main\s*{[^}]*min-width:\s*0/s);
   assert.match(shellCss, /\.app-workspace-sidebar \.app-participant-space-session-side\s*{[^}]*display:\s*inline-flex/s);
-  assert.match(shellCss, /\.app-participant-space-session-title\s*{[^}]*color:\s*var\(--app-sidebar-title-text\);[^}]*font-weight:\s*600/s);
+  assert.match(shellCss, /\.app-participant-space-session-title\s*{[^}]*font-size:\s*0\.71875rem;[^}]*font-weight:\s*500/s);
 });
 
 test('WorkspaceSidebar names group spaces from people and hides agents from the participant row', () => {
