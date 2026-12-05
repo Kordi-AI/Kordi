@@ -1,5 +1,5 @@
 import { ChatProjectPicker } from '@/features/projects/ChatProjectPicker';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Archive, ArchiveRestore, Bell, BellOff, CheckCircle2, CircleOff, Download, LoaderCircle, Mail, Pencil, Pin, PinOff, Trash2 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -231,91 +231,55 @@ export function GroupContextMenu({
   /** Offered for a closed group only. */
   onDelete?: (target: SessionActionTarget) => void;
 }) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+    const place = () => {
+      menu.style.left = Math.max(12, Math.min(target.x, window.innerWidth - menu.offsetWidth - 12)) + 'px';
+      menu.style.top = Math.max(12, Math.min(target.y, window.innerHeight - menu.offsetHeight - 12)) + 'px';
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [target]);
   const deleteSessionId = target.closed ? target.deleteSessionId?.trim() : '';
-  const run = (action: () => void) => {
-    onClose();
-    action();
-  };
+  const { groupSpaceId, sessionIds, archived, pinned, muted, closed } = target;
+  function row(action: string, label: string, Icon: typeof Pin, select: () => void) {
+    return (
+      <button type="button" data-group-context-action={action}
+        className={action === 'delete' ? 'app-dense-menu-row app-dense-menu-danger' : 'app-dense-menu-row'}
+        onClick={() => { onClose(); select(); }}>
+        <Icon aria-hidden="true" />
+        {label}
+      </button>
+    );
+  }
   return (
     <div className="fixed inset-0 z-50" onMouseDown={onClose}>
       <div
-        className="app-transient-surface app-dense-menu app-context-menu absolute"
-        style={{
-          left: Math.max(12, Math.min(target.x, window.innerWidth - 232)),
-          top: Math.max(12, Math.min(target.y, window.innerHeight - 260)),
-        }}
+        className="app-transient-surface app-dense-menu app-context-menu app-group-context-menu absolute"
+        ref={menuRef}
         onMouseDown={(event) => event.stopPropagation()}
         aria-label={`Actions for ${target.groupName}`}
       >
-        {!target.archived ? (
-          <button
-            type="button"
-            data-group-context-action="pin"
-            className="app-dense-menu-row"
-            onClick={() => run(() => onSetPinned(target.groupSpaceId, !target.pinned))}
-          >
-            {target.pinned
-              ? <PinOff aria-hidden="true" />
-              : <Pin aria-hidden="true" />}
-            {target.pinned ? 'Unpin group' : 'Pin group'}
-          </button>
-        ) : null}
-        {target.closed ? null : <button
-          type="button"
-          data-group-context-action="read"
-          className="app-dense-menu-row"
-          onClick={() => run(() => onMarkRead(target.sessionIds))}
-        >
-          <CheckCircle2 aria-hidden="true" />
-          Mark group as read
-        </button>}
-        {target.closed ? null : <button
-          type="button"
-          data-group-context-action="mute"
-          className="app-dense-menu-row"
-          onClick={() => run(() => onSetMuted(
-            target.groupSpaceId,
-            target.sessionIds,
-            !target.muted,
-          ))}
-        >
-          {target.muted
-            ? <Bell aria-hidden="true" />
-            : <BellOff aria-hidden="true" />}
-          {target.muted ? 'Unmute group' : 'Mute group'}
-        </button>}
-        <button
-          type="button"
-          data-group-context-action={target.archived ? 'restore' : 'archive'}
-          className="app-dense-menu-row"
-          onClick={() => run(() => (
-            target.archived
-              ? onRestore(target.groupSpaceId, target.sessionIds)
-              : onArchive(target.groupSpaceId, target.sessionIds)
-          ))}
-        >
-          {target.archived
-            ? <ArchiveRestore aria-hidden="true" />
-            : <Archive aria-hidden="true" />}
-          {target.archived ? 'Restore group' : 'Archive group'}
-        </button>
+        {!archived && row('pin', pinned ? 'Unpin group' : 'Pin group', pinned ? PinOff : Pin,
+          () => onSetPinned(groupSpaceId, !pinned))}
+        {!closed && row('read', 'Mark group as read', CheckCircle2, () => onMarkRead(sessionIds))}
+        {!closed && row('mute', muted ? 'Unmute group' : 'Mute group', muted ? Bell : BellOff,
+          () => onSetMuted(groupSpaceId, sessionIds, !muted))}
+        {archived
+          ? row('restore', 'Restore group', ArchiveRestore, () => onRestore(groupSpaceId, sessionIds))
+          : row('archive', 'Archive group', Archive, () => onArchive(groupSpaceId, sessionIds))}
         {deleteSessionId && onDelete ? (
           <>
             <div className="app-dense-menu-divider" />
-            <button
-              type="button"
-              data-group-context-action="delete"
-              className="app-dense-menu-row app-dense-menu-danger"
-              onClick={() => run(() => onDelete({
-                sessionId: deleteSessionId,
-                sessionName: target.groupName,
-                anchorRect: { left: target.x, top: target.y, width: 1, height: 1 },
-                closedGroup: true,
-              }))}
-            >
-              <Trash2 aria-hidden="true" />
-              Delete chat
-            </button>
+            {row('delete', 'Delete chat', Trash2, () => onDelete({
+              sessionId: deleteSessionId,
+              sessionName: target.groupName,
+              anchorRect: { left: target.x, top: target.y, width: 1, height: 1 },
+              closedGroup: true,
+            }))}
           </>
         ) : null}
       </div>

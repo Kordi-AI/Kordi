@@ -8,9 +8,7 @@ export const GROUP_MANAGEMENT_FOCUSABLE_SELECTOR = [
   'a[href]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
-export const GROUP_MEMBER_GRID_COLUMNS = 4;
-const COLLAPSED_MEMBER_GRID_ROWS = 5;
-export const COLLAPSED_MEMBER_GRID_ITEMS = GROUP_MEMBER_GRID_COLUMNS * COLLAPSED_MEMBER_GRID_ROWS;
+export const COLLAPSED_MEMBER_GRID_ITEMS = 20;
 
 export type GroupManagementPopoverAnchor = {
   left: number;
@@ -89,14 +87,6 @@ export function groupManagementGeometry(
   };
 }
 
-function gridColumnCount(grid: HTMLElement) {
-  if (typeof window === 'undefined') return GROUP_MEMBER_GRID_COLUMNS;
-  const columns = window.getComputedStyle(grid).gridTemplateColumns
-    .split(' ')
-    .filter(Boolean).length;
-  return Math.max(1, columns || GROUP_MEMBER_GRID_COLUMNS);
-}
-
 export function handleGridArrowNavigation(event: ReactKeyboardEvent<HTMLButtonElement>) {
   if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
   const grid = event.currentTarget.closest<HTMLElement>('[data-group-member-grid]');
@@ -104,12 +94,9 @@ export function handleGridArrowNavigation(event: ReactKeyboardEvent<HTMLButtonEl
   const items = Array.from(grid.querySelectorAll<HTMLButtonElement>('[data-group-member-grid-item]'));
   const currentIndex = items.indexOf(event.currentTarget);
   if (currentIndex < 0 || items.length === 0) return;
-  const columns = gridColumnCount(grid);
   let nextIndex = currentIndex;
-  if (event.key === 'ArrowLeft') nextIndex -= 1;
-  if (event.key === 'ArrowRight') nextIndex += 1;
-  if (event.key === 'ArrowUp') nextIndex -= columns;
-  if (event.key === 'ArrowDown') nextIndex += columns;
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') nextIndex -= 1;
+  if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex += 1;
   if (event.key === 'Home') nextIndex = 0;
   if (event.key === 'End') nextIndex = items.length - 1;
   nextIndex = clamp(nextIndex, 0, items.length - 1);

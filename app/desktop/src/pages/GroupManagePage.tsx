@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronLeft, CircleOff } from 'lucide-react';
 
+import { navigateGroupMenu } from './groupMenuTransition';
 import { DissolveDialog } from '@/pages/DissolveDialog';
 
 export function GroupMenuHeading({ title, disabled, onBack }: {
@@ -16,7 +17,7 @@ export function GroupMenuHeading({ title, disabled, onBack }: {
         className="app-button-quiet app-transient-flat-action -ml-0.5 grid h-6 w-6 place-items-center rounded-[6px]"
         aria-label="Back"
         disabled={disabled}
-        onClick={onBack}
+        onClick={(event) => navigateGroupMenu(event, onBack)}
       >
         <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
       </button>

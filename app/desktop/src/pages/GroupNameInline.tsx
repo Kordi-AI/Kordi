@@ -3,11 +3,11 @@ import { Check, LoaderCircle, Pencil } from 'lucide-react';
 
 import { groupNameIsValid } from '@/features/chat/groupCreateCopy';
 
-const TITLE_CLASS = 'block truncate text-[16px] font-semibold leading-5';
+const TITLE_CLASS = 'block wrap-anywhere text-[13px] font-semibold leading-[17px]';
 
 /**
  * The group Info title. Admins click it (or press Enter or Space on it) to
- * rename the group in place: the title becomes a centred input of the same
+ * rename the group in place: the title becomes an input of the same
  * height with a small check button. Enter or leaving the field saves; the
  * owning panel handles Escape, which cancels.
  */

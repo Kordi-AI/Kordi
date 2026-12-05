@@ -103,3 +103,18 @@ for (const theme of ['light', 'dark'] as const) {
     await info.screenshot({ path: testInfo.outputPath(`group-info-member-leave-${theme}.png`) });
   });
 }
+
+test('submenu navigation returns focus with motion enabled or reduced', async ({ page }) => {
+  await page.goto('/tests/visual/groupInvitationGallery.html?mode=admin');
+  const info = panel(page);
+  const add = info.locator('[data-group-profile-action="add-people"]');
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await add.click();
+    await info.getByRole('tab', { name: 'Invite link' }).click();
+    await expect(info.getByRole('tab', { name: 'Invite link' })).toHaveAttribute('aria-selected', 'true');
+    await info.getByRole('button', { name: 'Back' }).click();
+    await expect(add).toBeFocused();
+    await expect(page.locator('html')).not.toHaveClass(/group-menu-transition/);
+  }
+});

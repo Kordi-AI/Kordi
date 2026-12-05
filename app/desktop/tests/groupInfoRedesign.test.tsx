@@ -78,7 +78,6 @@ async function renderGroupInfo({ admin }: { admin: boolean }) {
       await act(async () => { doc.querySelector<HTMLInputElement>('input[type="search"]')!.focus(); });
       await flushReactUpdates();
     },
-    layout: () => doc.querySelector<HTMLElement>('.app-group-management-level'),
     click: async (element: HTMLElement | undefined | null) => {
       assert.ok(element);
       await act(async () => { element.click(); });
@@ -213,7 +212,6 @@ test('Manage opens a second level with Close group; Escape and Back step back', 
   const view = await renderGroupInfo({ admin: true });
   try {
     await view.click(view.button('Manage'));
-    assert.equal(view.layout()?.dataset.direction, 'forward');
     assert.ok(view.doc.querySelector('[data-group-manage-page]'));
     assert.equal(view.doc.activeElement, view.button('Back'));
     const manage = view.doc.querySelector('[role="group"][aria-label="Manage"]');
@@ -225,7 +223,6 @@ test('Manage opens a second level with Close group; Escape and Back step back', 
 
     await view.escape();
     assert.equal(view.calls.closes, 0);
-    assert.equal(view.layout()?.dataset.direction, 'back');
     assert.equal(view.doc.querySelector('[data-group-manage-page]'), null);
     assert.equal(view.doc.activeElement, view.button('Manage'), 'focus returns to Manage');
 
@@ -277,17 +274,15 @@ test('members can add people and create channels, and leave from their own tile'
   }
 });
 
-test('group Info rename and Manage styles keep the title line and reuse the menu slide', () => {
+test('group Info rename and Manage styles keep the title line and scope transitions to the menu', () => {
   const css = readFileSync(new URL('../src/styles/shell-group-info.css', import.meta.url), 'utf8');
   const index = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
   assert.match(index, /@import '\.\/styles\/shell-group-info\.css';/);
-  assert.match(css, /\.app-group-name-form \{[^}]*margin: -3px auto;/);
+  assert.match(css, /\.app-group-name-form \{[^}]*margin: -4\.5px auto;/);
   assert.match(css, /\.app-group-name-input \{[^}]*height: 26px;/);
   assert.match(css, /\.app-group-name-pencil \{[^}]*opacity: 0;/, 'the pencil only shows on hover or keyboard focus');
   assert.match(css, /\.app-group-name-button:hover \.app-group-name-pencil,\s*\.app-group-name-button:focus-visible \.app-group-name-pencil \{\s*opacity: 1;/);
-  assert.match(css, /\[data-direction='forward'\] \{\s*animation: app-group-management-level-forward 180ms/);
-  assert.match(css, /from \{ opacity: 0; transform: translate3d\(10px, 0, 0\); \}/);
-  assert.match(css, /prefers-reduced-motion: reduce/);
+  assert.match(css, /::view-transition-group\(group-menu\) \{\s*animation-duration: 180ms/);
 });
 
 test('a channel can be created inside the menu or dismissed back to its trigger', async () => {
