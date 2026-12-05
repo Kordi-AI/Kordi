@@ -72,7 +72,7 @@ test('GroupDetailsDialog renders a searchable member gallery with progressive co
   assert.doesNotMatch(markup, /Remove from group/);
 });
 
-test('GroupDetailsDialog keeps the member gallery to five compact columns and four rows until Show all is used', () => {
+test('GroupDetailsDialog keeps the member gallery to four compact columns and five rows until Show all is used', () => {
   const canonicalParticipants = [
     { id: 'human:me', name: 'Me', kind: 'human' as const, role: 'self' as const, source: 'local' as const, avatarKey: 'me' },
     ...Array.from({ length: 19 }, (_, index) => ({
@@ -118,7 +118,7 @@ test('GroupDetailsDialog keeps the member gallery to five compact columns and fo
   );
   assert.match(
     readDesktopShellCss(),
-    /\.app-group-management-member-grid\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/s,
+    /\.app-group-management-member-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s,
   );
   assert.match(
     readDesktopShellCss(),
@@ -178,23 +178,23 @@ test('GroupDetailsDialog geometry stays tall, narrow, and inside small and large
     { left: 120, top: 90, width: 28, height: 28 },
     { width: 1280, height: 800 },
   );
-  assert.equal(desktop.style.width, 304);
-  assert.equal(desktop.style.maxHeight, 760);
+  assert.equal(desktop.style.width, 248);
+  assert.equal(desktop.style.maxHeight, 750);
   assert.equal(desktop.style.height, undefined);
   assert.ok(Number(desktop.style.left) >= 12);
   assert.ok(Number(desktop.style.top) >= 12);
   assert.ok(Number(desktop.style.left) + Number(desktop.style.width) <= 1268);
-  assert.ok(Number(desktop.style.top) + Number(desktop.style.maxHeight) <= 788);
+  assert.ok(Number(desktop.style.top) + 300 <= 788);
 
   const compact = groupManagementGeometry(
     { left: 8, top: 8, width: 24, height: 24 },
     { width: 320, height: 420 },
   );
-  assert.equal(compact.style.width, 296);
-  assert.equal(compact.style.maxHeight, 396);
+  assert.equal(compact.style.width, 248);
+  assert.equal(compact.style.maxHeight, 370);
   assert.equal(compact.style.height, undefined);
-  assert.equal(compact.style.left, 12);
-  assert.equal(compact.style.top, 12);
+  assert.equal(compact.style.left, 42);
+  assert.equal(compact.style.top, 38);
 
   const constrained = groupManagementGeometry(
     { left: 320, top: 180, width: 32, height: 32 },
@@ -202,7 +202,7 @@ test('GroupDetailsDialog geometry stays tall, narrow, and inside small and large
   );
   assert.equal(constrained.placement, 'right');
   assert.equal(constrained.style.left, 362);
-  assert.equal(constrained.style.top, 12);
+  assert.equal(constrained.style.top, 162);
 });
 
 test('GroupDetailsDialog member filtering stays bounded and useful with 50 people', () => {

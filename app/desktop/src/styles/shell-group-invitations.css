@@ -1,39 +1,53 @@
 .app-group-management-add-tabs {
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--app-transient-raised-bg);
+  margin: 9px 0 3px;
 }
 
-.app-group-management-add-tabs .app-filter-tab {
-  position: relative;
-  flex: 1 1 0;
+.app-group-management-add-tabs button {
   border-radius: 6px;
-  padding-block: 7px;
   background: transparent;
-  box-shadow: none;
+  min-height: 24px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--app-transient-muted-text);
 }
 
-.app-group-management-add-tabs .app-filter-tab:hover,
-.app-group-management-add-tabs .app-filter-tab:focus-visible {
+.app-group-management-add-tabs button:hover,
+.app-group-management-add-tabs button:focus-visible {
   background: var(--app-transient-hover-bg);
 }
 
-.app-group-management-add-tabs .app-filter-tab-active {
-  background: transparent;
+.app-group-management-add-tabs [aria-selected="true"] {
+  background: var(--app-main-bg);
   color: var(--app-transient-text);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .08);
 }
 
-.app-group-management-add-tabs .app-filter-tab-active::after {
-  position: absolute;
-  right: 18%;
-  bottom: 0;
-  left: 18%;
-  height: 2px;
-  border-radius: 999px;
-  background: currentColor;
-  content: '';
+.app-invite-action {
+  border: 1px solid var(--app-transient-border);
+  border-radius: 6px;
+  background: transparent;
+  padding: 4px 9px;
+  color: var(--app-transient-text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.app-invite-action:hover {
+  background: var(--app-transient-hover-bg);
+}
+
+.app-invite-action:disabled {
+  opacity: .55;
 }

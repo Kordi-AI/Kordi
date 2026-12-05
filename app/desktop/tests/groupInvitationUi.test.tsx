@@ -56,6 +56,7 @@ test('a group admin sees the group link, copies it, and resets it behind a confi
   const firstUrl = 'https://kordi.ai/g/kordi_gi_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO12';
   const resetUrl = 'https://kordi.ai/g/kordi_gi_resetresetresetresetresetresetresetrese';
   let activeInvitation: { invitationId: string; inviteUrl: string; expiresAt: string } | null = null;
+  let failLookup = true;
   let step = 'render';
   try {
     await act(async () => {
@@ -75,7 +76,13 @@ test('a group admin sees the group link, copies it, and resets it behind a confi
             : activeInvitation ?? { invitationId: 'groupinv_ui', inviteUrl: firstUrl, expiresAt: '2026-08-15T00:00:00Z' };
           return activeInvitation;
         },
-        onListGroupInvitations: async () => activeInvitation ? [activeInvitation] : [],
+        onListGroupInvitations: async () => {
+          if (failLookup) {
+            failLookup = false;
+            throw new Error('Invitation lookup failed');
+          }
+          return activeInvitation ? [activeInvitation] : [];
+        },
       }));
     });
 
@@ -85,9 +92,14 @@ test('a group admin sees the group link, copies it, and resets it behind a confi
     assert.ok(button('Add'));
     await act(async () => { button('Add')?.click(); });
     step = 'open share link';
-    assert.ok(button('Invite with a link'));
-    await act(async () => { button('Invite with a link')?.click(); });
+    assert.ok(button('Invite link'));
+    await act(async () => { button('Invite link')?.click(); });
 
+    assert.match(host.textContent ?? '', /Link unavailable/);
+    assert.ok(button('Retry'));
+    await act(async () => { button('Retry')?.click(); });
+    assert.match(host.textContent ?? '', /No active link/);
+    assert.equal(createInputs.length, 0);
     step = 'check compact share panel';
     assert.doesNotMatch(host.textContent ?? '', /preview the group and choose whether to join/i);
     assert.doesNotMatch(host.textContent ?? '', /No contact requests are created automatically/);
@@ -125,10 +137,10 @@ test('a group admin sees the group link, copies it, and resets it behind a confi
     assert.equal(dom.window.document.querySelector('.app-copy-toast[role="status"]')?.textContent, 'Link copied');
     step = 'reopen shows the same link';
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('button[aria-label="Back to group members"]')?.click();
+      host.querySelector<HTMLButtonElement>('button[aria-label="Back"]')?.click();
     });
     await act(async () => { button('Add')?.click(); });
-    await act(async () => { button('Invite with a link')?.click(); });
+    await act(async () => { button('Invite link')?.click(); });
     await act(async () => { await Promise.resolve(); });
     assert.equal(button('Create link'), undefined, 'an existing link opens straight away');
     assert.equal(
@@ -228,8 +240,8 @@ test('a regular member can find invitation links and sees who can grant access',
     const button = (label: string) => [...host.querySelectorAll('button')]
       .find((candidate) => candidate.textContent?.trim() === label) as HTMLButtonElement | undefined;
     await act(async () => { button('Add')?.click(); });
-    assert.ok(button('Invite with a link'), 'Share link should remain discoverable to regular members');
-    await act(async () => { button('Invite with a link')?.click(); });
+    assert.ok(button('Invite link'), 'Share link should remain discoverable to regular members');
+    await act(async () => { button('Invite link')?.click(); });
 
     assert.match(host.textContent ?? '', /Only group admins can share a link/);
     assert.match(host.textContent ?? '', /Ask Maya Chen to share a link or make you an admin/);

@@ -158,7 +158,7 @@ test('closed group rows stay listed, dimmed, with Closed and no unread or new-ch
     initialSelectedParticipantSpaceId: openSpaces[0]?.id,
   }) as never));
   assert.match(openMarkup, /data-unread-count/, 'the same group while open shows its unread badge');
-  assert.match(openMarkup, /data-participant-space-context-create/);
+  assert.match(openMarkup, /aria-label="Open group management"/);
   assert.doesNotMatch(openMarkup, /data-closed=/);
   assert.match(readDesktopShellCss(), /\.app-session-row-closed \.app-participant-space-row-title,[\s\S]*?opacity:\s*0\.55/);
 });

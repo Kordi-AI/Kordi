@@ -341,7 +341,7 @@ function ParticipantSpaceRow({
                   aria-hidden="true"
                 />
               )}
-              {closed ? null : <button
+              {closed || space.kind === 'group' ? null : <button
                 type="button"
                 data-participant-space-context-create="true"
                 data-disabled-reason={hasBlankSession ? 'blank-session' : undefined}

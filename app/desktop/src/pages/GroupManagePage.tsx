@@ -3,6 +3,28 @@ import { ChevronLeft, CircleOff } from 'lucide-react';
 
 import { DissolveDialog } from '@/pages/DissolveDialog';
 
+export function GroupMenuHeading({ title, disabled, onBack }: {
+  title: string;
+  disabled: boolean;
+  onBack: () => void;
+}) {
+  return (
+    <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 px-2 pb-1">
+      <button
+        type="button"
+        data-group-manage-back
+        className="app-button-quiet app-transient-flat-action -ml-0.5 grid h-6 w-6 place-items-center rounded-[6px]"
+        aria-label="Back"
+        disabled={disabled}
+        onClick={onBack}
+      >
+        <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+      </button>
+      <span className="app-group-manage-title truncate">{title}</span>
+    </div>
+  );
+}
+
 /**
  * Group Info's second level for admins, built like the account menu's
  * organization list: a back button, a title, a divider, then the rows.
@@ -26,18 +48,7 @@ export function GroupManagePage({
   const groupSpaceId = spaceId.trim().replace(/^group:/, '');
   return (
     <div className="app-group-manage-page" data-group-manage-page>
-      <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 px-2 pb-1">
-        <button
-          type="button"
-          data-group-manage-back
-          className="app-button-quiet app-transient-flat-action -ml-0.5 grid h-6 w-6 place-items-center rounded-[6px]"
-          aria-label="Back"
-          onClick={onBack}
-        >
-          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        </button>
-        <span className="app-group-manage-title truncate">Manage</span>
-      </div>
+      <GroupMenuHeading title="Manage" disabled={disabled} onBack={onBack} />
       <div className="app-transient-divider grid gap-px border-t pt-1" role="group" aria-label="Manage">
         <button
           type="button"

@@ -8,8 +8,8 @@ export const GROUP_MANAGEMENT_FOCUSABLE_SELECTOR = [
   'a[href]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
-export const GROUP_MEMBER_GRID_COLUMNS = 5;
-const COLLAPSED_MEMBER_GRID_ROWS = 4;
+export const GROUP_MEMBER_GRID_COLUMNS = 4;
+const COLLAPSED_MEMBER_GRID_ROWS = 5;
 export const COLLAPSED_MEMBER_GRID_ITEMS = GROUP_MEMBER_GRID_COLUMNS * COLLAPSED_MEMBER_GRID_ROWS;
 
 export type GroupManagementPopoverAnchor = {
@@ -43,6 +43,8 @@ function clamp(value: number, min: number, max: number) {
 export function groupManagementGeometry(
   anchorRect?: GroupManagementPopoverAnchor | null,
   viewport?: ViewportSize,
+  measuredHeight = 300,
+  titlebarBottom = 32,
 ): GroupPopoverGeometry {
   const margin = 12;
   const gap = 10;
@@ -50,45 +52,39 @@ export function groupManagementGeometry(
     ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const viewportHeight = viewport?.height
     ?? (typeof window === 'undefined' ? 800 : window.innerHeight);
-  const width = Math.min(304, Math.max(0, viewportWidth - margin * 2));
-  const height = Math.min(760, Math.max(0, viewportHeight - margin * 2));
-  const floatingGeometry = (): GroupPopoverGeometry => ({
-    placement: 'floating',
-    arrowStyle: { top: 22 },
-    style: {
-      left: clamp((viewportWidth - width) / 2, margin, viewportWidth - width - margin),
-      top: clamp((viewportHeight - height) / 2, margin, viewportHeight - height - margin),
-      width,
-      maxHeight: height,
-      '--app-group-management-enter-x': '0px',
-      '--app-group-management-origin': 'center',
-    },
-  });
-
-  if (!anchorRect) return floatingGeometry();
-
-  const rightLeft = anchorRect.left + anchorRect.width + gap;
-  const leftLeft = anchorRect.left - width - gap;
-  const canFitRight = rightLeft + width <= viewportWidth - margin;
-  const canFitLeft = leftLeft >= margin;
-  if (!canFitRight && !canFitLeft) return floatingGeometry();
-  const placement: PopoverPlacement = canFitRight || !canFitLeft ? 'right' : 'left';
-  const unclampedLeft = placement === 'right' ? rightLeft : leftLeft;
-  const left = clamp(unclampedLeft, margin, viewportWidth - width - margin);
-  const top = clamp(anchorRect.top - 18, margin, viewportHeight - height - margin);
-  const anchorCenterY = anchorRect.top + anchorRect.height / 2;
-  const arrowTop = clamp(anchorCenterY - top - 6, 22, height - 34);
-
+  const width = Math.min(248, Math.max(0, viewportWidth - margin * 2));
+  const minTop = Math.max(margin, titlebarBottom + 6);
+  const maxHeight = Math.min(760, Math.max(0, viewportHeight - minTop - margin));
+  const height = Math.min(maxHeight, measuredHeight);
+  let placement: PopoverPlacement = 'floating';
+  let left = (viewportWidth - width) / 2;
+  let top = (viewportHeight - height) / 2;
+  if (anchorRect) {
+    const right = anchorRect.left + anchorRect.width + gap;
+    const leftOfAnchor = anchorRect.left - width - gap;
+    if (right + width <= viewportWidth - margin) {
+      placement = 'right';
+      left = right;
+    } else if (leftOfAnchor >= margin) {
+      placement = 'left';
+      left = leftOfAnchor;
+    }
+    top = placement === 'floating' ? anchorRect.top + anchorRect.height + gap : anchorRect.top - 18;
+  }
+  top = clamp(top, minTop, viewportHeight - height - margin);
+  const arrowTop = anchorRect && placement !== 'floating'
+    ? clamp(anchorRect.top + anchorRect.height / 2 - top - 6, 22, height - 34)
+    : 22;
   return {
     placement,
     arrowStyle: { top: arrowTop },
     style: {
-      left,
+      left: clamp(left, margin, viewportWidth - width - margin),
       top,
       width,
-      maxHeight: height,
-      '--app-group-management-enter-x': placement === 'right' ? '-8px' : '8px',
-      '--app-group-management-origin': placement === 'right' ? 'left 26px' : 'right 26px',
+      maxHeight,
+      '--app-group-management-enter-x': { right: '-8px', left: '8px', floating: '0px' }[placement],
+      '--app-group-management-origin': { right: 'left 26px', left: 'right 26px', floating: 'center' }[placement],
     },
   };
 }
