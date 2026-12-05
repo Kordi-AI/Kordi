@@ -72,7 +72,7 @@ test('GroupDetailsDialog renders a searchable member gallery with progressive co
   assert.doesNotMatch(markup, /Remove from group/);
 });
 
-test('GroupDetailsDialog keeps the member gallery to four compact columns and five rows until Show all is used', () => {
+test('GroupDetailsDialog shows the first 20 member list entries until Show all is used', () => {
   const canonicalParticipants = [
     { id: 'human:me', name: 'Me', kind: 'human' as const, role: 'self' as const, source: 'local' as const, avatarKey: 'me' },
     ...Array.from({ length: 19 }, (_, index) => ({
@@ -110,7 +110,7 @@ test('GroupDetailsDialog keeps the member gallery to four compact columns and fi
   assert.equal(markup.match(/data-group-member-grid-item/g)?.length, 20);
   assert.match(markup, /Show all/);
   assert.match(markup, /aria-expanded="false"/);
-  assert.match(markup, /h-9 w-9/);
+  assert.match(markup, /size-\[22px\]/);
   assert.doesNotMatch(markup, /Member 19/);
   assert.ok(
     markup.indexOf('aria-label="Member 18, member"') < markup.indexOf('aria-label="Add people"'),
@@ -118,7 +118,7 @@ test('GroupDetailsDialog keeps the member gallery to four compact columns and fi
   );
   assert.match(
     readDesktopShellCss(),
-    /\.app-group-management-member-grid\s*\{[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/s,
+    /\.app-group-management-member-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s,
   );
   assert.match(
     readDesktopShellCss(),

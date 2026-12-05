@@ -276,13 +276,9 @@
   max-height: inherit;
 }
 
-.app-group-management-header {
-  background: color-mix(in oklab, var(--app-transient-raised-bg) 52%, transparent);
-}
-
 .app-group-management-popover-enter {
   transform-origin: var(--app-group-management-origin, left 26px);
-  animation: app-group-management-popover-enter 180ms var(--app-motion-ease) both;
+  animation: app-chat-create-popover-enter 180ms var(--app-motion-ease) both;
 }
 
 .app-group-management-popover-arrow {
@@ -303,16 +299,20 @@
 
 .app-group-management-member-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .app-group-management-member-tile {
-  min-height: 68px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  min-height: 33px;
+  padding: 4px 3px;
   background: transparent;
   color: var(--app-transient-text);
   content-visibility: auto;
-  contain-intrinsic-size: 68px 64px;
+  contain-intrinsic-block-size: auto 33px;
 }
 
 .app-group-management-show-all {
@@ -409,7 +409,7 @@
   }
 
   .app-group-management-member-tile {
-    min-height: 88px;
+    min-height: 44px;
   }
 
   .app-group-management-action-row,
@@ -421,19 +421,7 @@
 @keyframes app-chat-create-popover-enter {
   from {
     opacity: 0;
-    transform: translate3d(var(--app-create-enter-x, -6px), -2px, 0) scale(0.975);
-  }
-
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes app-group-management-popover-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(var(--app-group-management-enter-x, -6px), -2px, 0) scale(0.975);
+    transform: translate3d(var(--app-group-management-enter-x, var(--app-create-enter-x, -6px)), -2px, 0) scale(0.975);
   }
 
   to {

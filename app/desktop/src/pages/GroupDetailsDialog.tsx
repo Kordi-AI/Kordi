@@ -22,6 +22,7 @@ import {
 import type { Contact, ConversationParticipant, ParticipantSpaceViewModel } from '@/kordi-app/types';
 import { cn } from '@/lib/utils';
 import { groupNameIsValid } from '@/features/chat/groupCreateCopy';
+import { navigateGroupMenu } from './groupMenuTransition';
 import { useGroupMenuGeometry } from './useGroupMenuGeometry';
 import { GroupManagePage, GroupMenuHeading } from '@/pages/GroupManagePage';
 import { GroupNameInline } from '@/pages/GroupNameInline';
@@ -118,11 +119,11 @@ export function GroupDetailsDialog({
   const [gridFocusId, setGridFocusId] = useState<string | null>(null);
   const [showAllMembers, setShowAllMembers] = useState(false);
   // Manage is a second level inside the panel, like the account menu's organization list.
-  const [level, setLevel] = useState<{ page: 'main' | 'manage' | 'create-channel' | 'add-people'; direction: 'forward' | 'back' | null }>({ page: 'main', direction: null });
+  const [page, setPage] = useState<'main' | 'manage' | 'create-channel' | 'add-people'>('main');
   const [channelDraft, setChannelDraft] = useState('');
   const returnAction = useRef('');
   const { style, arrowStyle, placement } = useGroupMenuGeometry(
-    dialogRef, isOpen, space?.id, level.page, level.direction, anchorRect,
+    dialogRef, isOpen, space?.id, page, anchorRect,
   );
   const stepBackRef = useRef<() => boolean>(() => false);
   const grounding = useGroupGroundingPeople(onListGroundingPeople);
@@ -175,12 +176,8 @@ export function GroupDetailsDialog({
     () => filterGroupManagementMembers(members, memberQuery),
     [memberQuery, members],
   );
-  // Keep Add people after the last visible member. When the gallery is
-  // collapsed, reserve its final (20th) slot for that action.
-  const collapsedVisibleMemberLimit = Math.max(
-    1,
-    COLLAPSED_MEMBER_GRID_ITEMS - (canInvitePeople ? 1 : 0),
-  );
+  // Reserve the last visible row for Add people.
+  const collapsedVisibleMemberLimit = COLLAPSED_MEMBER_GRID_ITEMS - (canInvitePeople ? 1 : 0);
   const memberListCanCollapse = filteredMembers.length > collapsedVisibleMemberLimit;
   const visibleMembers = showAllMembers || !memberListCanCollapse
     ? filteredMembers
@@ -231,7 +228,8 @@ export function GroupDetailsDialog({
     setActionError(null);
     setGridFocusId(null);
     setShowAllMembers(false);
-    setLevel({ page: 'main', direction: null });
+    returnAction.current = '';
+    setPage('main');
   }, [isOpen, space?.id, space?.title]);
 
   // Escape cancels a rename, then steps back from Manage, before it closes the panel.
@@ -241,30 +239,30 @@ export function GroupDetailsDialog({
         if (pendingAction !== 'rename') { setIsEditingName(false); setActionError(null); }
         return true;
       }
-      if (level.page === 'main') return false;
+      if (page === 'main') return false;
       if (pendingAction) return true;
-      if (level.page === 'add-people') {
+      if (page === 'add-people') {
         setSelectedContactIds([]);
         grounding.reset();
       }
       setActionError(null);
-      setLevel({ page: 'main', direction: 'back' });
+      setPage('main');
       return true;
     };
   });
 
   // The focused control unmounts when the level changes; keep keyboard focus in the panel.
   useEffect(() => {
-    if (level.direction === null) return;
+    if (!isOpen || !returnAction.current) return;
     dialogRef.current?.querySelector<HTMLElement>(
       {
         'add-people': '[data-group-manage-back]',
         manage: '[data-group-manage-back]',
         'create-channel': '[data-channel-name]',
         main: returnAction.current,
-      }[level.page],
+      }[page],
     )?.focus({ preventScroll: true });
-  }, [level]);
+  }, [page, isOpen]);
 
   useEffect(() => {
     if (!isOpen || !space || typeof document === 'undefined' || typeof window === 'undefined') return undefined;
@@ -359,7 +357,7 @@ export function GroupDetailsDialog({
     returnAction.current = trigger;
     setIsEditingName(false);
     setActionError(null);
-    setLevel({ page, direction: 'forward' });
+    setPage(page);
   };
 
   const openAddPeople = (trigger?: string) => {
@@ -384,14 +382,14 @@ export function GroupDetailsDialog({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label={level.page === 'create-channel' ? 'Create channel' : level.page === 'add-people' ? 'Add people' : 'Group management'}
+        aria-label={page === 'create-channel' ? 'Create channel' : page === 'add-people' ? 'Add people' : 'Group management'}
         aria-busy={pendingAction ? 'true' : undefined}
         tabIndex={-1}
         data-group-management-surface="popover"
         data-popover-placement={placement}
         data-member-count={members.length}
         data-filtered-member-count={filteredMembers.length}
-        className="app-transient-surface app-frosted-popover app-group-management-popover app-group-management-popover-enter fixed z-[60] overflow-hidden rounded-[16px]"
+        className="app-transient-surface app-frosted-popover app-group-management-popover app-group-management-popover-enter fixed z-[60] overflow-hidden rounded-[13px]"
         style={style}
         onMouseDown={(event) => event.stopPropagation()}
       >
@@ -406,8 +404,8 @@ export function GroupDetailsDialog({
           />
         ) : null}
 
-        {level.page === 'create-channel' && onCreateChannel ? (
-          <form key="create-channel" className="app-group-management-layout app-group-management-level app-group-manage-page" data-direction={level.direction ?? undefined}
+        {page === 'create-channel' && onCreateChannel ? (
+          <form key="create-channel" className="app-group-management-layout app-group-manage-page"
             onSubmit={(event) => {
               event.preventDefault();
               const name = channelDraft.trim();
@@ -421,8 +419,8 @@ export function GroupDetailsDialog({
             </div>
             {actionError ? <ErrorLine className="mt-2">{actionError}</ErrorLine> : null}
           </form>
-        ) : level.page === 'add-people' ? (
-          <div key="add-people" className="app-group-management-layout app-group-management-level app-group-manage-page app-transient-scroll overflow-y-auto" data-direction={level.direction ?? undefined}>
+        ) : page === 'add-people' ? (
+          <div key="add-people" className="app-group-management-layout app-group-manage-page app-transient-scroll overflow-y-auto">
             <GroupMenuHeading title="Add people" disabled={Boolean(pendingAction)} onBack={() => stepBackRef.current()} />
             <div className="app-transient-divider border-t">
               <div className="app-group-management-add-tabs" role="tablist" aria-label="Ways to add people">
@@ -432,7 +430,9 @@ export function GroupDetailsDialog({
                     type="button"
                     role="tab"
                     aria-selected={addPeopleMode === mode}
-                    onClick={() => { setAddPeopleMode(mode); setActionError(null); }}
+                    onClick={(event) => {
+                      if (mode !== addPeopleMode) navigateGroupMenu(event, () => { setAddPeopleMode(mode); setActionError(null); });
+                    }}
                   >
                     {mode === 'contacts' ? 'People' : 'Invite link'}
                   </button>
@@ -463,7 +463,7 @@ export function GroupDetailsDialog({
                       () => {
                         setSelectedContactIds([]);
                         grounding.reset();
-                        setLevel({ page: 'main', direction: 'back' });
+                        setPage('main');
                       },
                     );
                   }}
@@ -485,13 +485,13 @@ export function GroupDetailsDialog({
               {actionError ? <ErrorLine className="mt-2">{actionError}</ErrorLine> : null}
             </div>
           </div>
-        ) : level.page === 'manage' && onDissolveGroup ? (
-          <div key="manage" className="app-group-management-layout app-group-management-level flex min-h-0 w-full flex-col" data-direction={level.direction ?? undefined}>
+        ) : page === 'manage' && onDissolveGroup ? (
+          <div key="manage" className="app-group-management-layout flex min-h-0 w-full flex-col">
             <GroupManagePage spaceId={space.id} title={space.title} sessionIds={groupMembershipSessionIds} disabled={Boolean(pendingAction)}
-              onBack={() => setLevel({ page: 'main', direction: 'back' })} onDissolveGroup={onDissolveGroup} />
+              onBack={() => setPage('main')} onDissolveGroup={onDissolveGroup} />
           </div>
         ) : (
-        <div key="main" className="app-group-management-layout app-group-management-level flex min-h-0 w-full flex-col" data-direction={level.direction ?? undefined}>
+        <div key="main" className="app-group-management-layout flex min-h-0 w-full flex-col">
           <GroupProfileHeader
             space={space}
             memberCount={members.length}
@@ -508,7 +508,7 @@ export function GroupDetailsDialog({
                 avatars={space.avatarStack}
                 name={space.title}
                 imageUrl={space.groupAvatar?.imageUrl}
-                avatarClassName="h-11 w-11"
+                avatarClassName="h-8 w-8"
                 disabled={Boolean(pendingAction)}
                 onUpload={(dataUrl) => onUpdateAvatar(groupMembershipSessionIds, dataUrl)}
                 onRemove={() => onUpdateAvatar(groupMembershipSessionIds, null)}
@@ -524,7 +524,7 @@ export function GroupDetailsDialog({
           />
 
           <div
-            className="app-transient-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-3"
+            className="app-transient-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-[9px]"
             onClick={(event) => {
               const target = event.target;
               if (!(target instanceof Element)) return;
@@ -540,8 +540,8 @@ export function GroupDetailsDialog({
             <>
               <section aria-label="Group members">
                 <label htmlFor={memberSearchId} className="sr-only">Search group members</label>
-                <div className="app-group-management-search relative mb-3">
-                  <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--utility-muted-text)]" />
+                <div className="app-group-management-search relative mb-[5px]">
+                  <Search aria-hidden="true" className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[color:var(--utility-muted-text)]" />
                   <input
                     ref={memberSearchRef}
                     id={memberSearchId}
@@ -559,7 +559,7 @@ export function GroupDetailsDialog({
                       firstItem.focus();
                     }}
                     placeholder="Search members"
-                    className="app-input-shell h-9 w-full rounded-[11px] py-2 pl-8 pr-3 text-[12px] outline-none"
+                    className="app-input-shell h-[30px] w-full rounded-[7px] pl-8 pr-3 text-[11.5px] outline-none"
                   />
                 </div>
                 <span className="sr-only" aria-live="polite">
@@ -594,7 +594,7 @@ export function GroupDetailsDialog({
                         aria-expanded={selected}
                         aria-controls={selected ? `${memberSearchId}-member-actions` : undefined}
                         tabIndex={resolvedGridFocusId === member.id ? 0 : -1}
-                        className={cn('app-group-management-member-tile min-w-0 rounded-[12px] px-1 py-2 text-center transition', selected && 'app-group-management-member-tile-selected')}
+                        className={cn('app-group-management-member-tile min-w-0 rounded-md text-left transition', selected && 'app-group-management-member-tile-selected')}
                         onFocus={() => setGridFocusId(member.id)}
                         onKeyDown={handleGridArrowNavigation}
                         onClick={() => {
@@ -603,27 +603,27 @@ export function GroupDetailsDialog({
                           setSelectedMemberId((current) => (current === member.id ? null : member.id));
                         }}
                       >
-                        <span className="relative mx-auto block h-9 w-9">
+                        <span className="relative block size-[22px] justify-self-center">
                           <IdentityAvatar
                             kind="human"
                             seed={member.avatarKey ?? memberStableId(member)} isSelf={isSelfMember(member)}
                             name={member.name}
                             imageUrl={member.profileImageUrl}
-                            className="h-9 w-9 border border-white/10"
+                            className="size-[22px] border border-white/10"
                             presenceStatus={memberPresence(member)}
                             presenceLabel={`${member.name} is ${memberPresence(member) === 'online' ? 'online' : 'offline'}`}
                           />
                           {admin ? (
-                            <span className="app-group-management-admin-mark absolute -right-0.5 -top-0.5 grid h-4 w-4 place-items-center rounded-full" aria-hidden="true">
-                              <Star className="h-3 w-3 fill-current" strokeWidth={1.75} />
+                            <span className="app-group-management-admin-mark absolute -right-0.5 -top-0.5 grid size-[11px] place-items-center rounded-full" aria-hidden="true">
+                              <Star className="size-2 fill-current" strokeWidth={1.75} />
                             </span>
                           ) : null}
                         </span>
-                        <span className={cn('mt-1.5 block truncate text-[10.5px] font-medium leading-4', showsOnline && 'app-contacts-presence-online')} title={member.name}>
+                        <span className={cn('block truncate text-[11.5px] font-medium leading-4', showsOnline && 'app-contacts-presence-online')} title={member.name}>
                           {member.name}
                         </span>
                         {showIdentityLabel ? (
-                          <span className="block truncate text-[9.5px] leading-3 text-[color:var(--utility-muted-text)]">
+                          <span className="col-start-2 block truncate text-[9.5px] leading-3 text-[color:var(--utility-muted-text)]">
                             {identityLabel}
                           </span>
                         ) : null}
@@ -637,15 +637,15 @@ export function GroupDetailsDialog({
                       data-group-member-grid-item
                       aria-label="Add people"
                       tabIndex={resolvedGridFocusId === '__add_people__' ? 0 : -1}
-                      className="app-group-management-member-tile app-group-management-add-tile min-w-0 rounded-[12px] px-1 py-2 text-center transition"
+                      className="app-group-management-member-tile app-group-management-add-tile min-w-0 rounded-md text-left transition"
                       onFocus={() => setGridFocusId('__add_people__')}
                       onKeyDown={handleGridArrowNavigation}
-                      onClick={() => openAddPeople('.app-group-management-add-tile')}
+                      onClick={(event) => navigateGroupMenu(event, () => openAddPeople('.app-group-management-add-tile'))}
                     >
-                      <span className="app-group-management-add-avatar mx-auto grid h-9 w-9 place-items-center rounded-[12px] border border-dashed">
+                      <span className="app-group-management-add-avatar grid size-[22px] place-items-center justify-self-center rounded-[5px] border border-dashed">
                         <Plus className="h-4 w-4" />
                       </span>
-                      <span className="mt-1.5 block truncate text-[10.5px] font-medium leading-4">Add</span>
+                      <span className="block truncate text-[11.5px] font-medium leading-4">Add</span>
                     </button>
                   ) : null}
                 </div>

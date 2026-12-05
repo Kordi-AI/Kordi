@@ -2,19 +2,15 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-/* Group actions share one row however many apply (Add people, Create channel, Video chat, Manage). */
+/* Group management commands share an icon column and a trailing submenu indicator. */
 .app-group-profile-actions {
-  display: flex;
-  gap: 3px;
+  border-color: var(--app-transient-divider);
 }
 
-.app-group-profile-actions > .app-group-profile-action {
-  flex: 1 1 auto;
-  min-height: 42px;
-  padding-inline: 2px;
+.app-group-profile-action {
+  min-height: 31px;
 }
 
-.app-group-profile-action,
 .app-contact-profile-action {
   min-height: 50px;
   background: var(--app-transient-raised-bg);
@@ -118,9 +114,4 @@
     min-height: 50px;
     padding-inline: 4px;
   }
-}
-
-.app-group-profile-action[data-group-profile-action='create-channel'] > span {
-  white-space: normal;
-  line-height: 1.2;
 }

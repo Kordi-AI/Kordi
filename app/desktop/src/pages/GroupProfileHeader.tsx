@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
+import { navigateGroupMenu } from './groupMenuTransition';
 import {
+  ChevronRight,
   Plus,
   Settings2,
   UserPlus,
@@ -21,7 +23,7 @@ function groupCreatedLabel(space: ParticipantSpaceViewModel) {
 }
 
 function GroupProfileAvatar({ space }: { space: ParticipantSpaceViewModel }) {
-  return <GroupAvatar avatars={space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} className="h-11 w-11" />;
+  return <GroupAvatar avatars={space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} className="h-8 w-8" />;
 }
 
 function GroupProfileAction({
@@ -42,14 +44,15 @@ function GroupProfileAction({
   return (
     <button
       type="button"
-      className="app-transient-flat-action app-group-profile-action flex min-w-0 flex-col items-center gap-1.5 rounded-[12px] px-2 py-2"
-      onClick={onClick}
+      className="app-transient-flat-action app-group-profile-action grid min-w-0 grid-cols-[16px_minmax(0,1fr)_12px] items-center gap-[9px] rounded-md px-[7px] text-left"
+      onClick={actionKey ? (event) => navigateGroupMenu(event, onClick) : onClick}
       disabled={disabled}
       title={title ?? label}
       data-group-profile-action={actionKey}
     >
       {icon}
-      <span className="max-w-full truncate text-[10px] font-medium">{label}</span>
+      <span className="truncate text-xs font-[450]">{label}</span>
+      {actionKey ? <ChevronRight className="h-3 w-3 text-[color:var(--app-transient-subtle-text)]" aria-hidden="true" /> : null}
     </button>
   );
 }
@@ -103,33 +106,33 @@ export function GroupProfileHeader({
   };
 
   return (
-    <header className="app-group-management-header relative shrink-0 px-3 pb-2 pt-3 text-center">
+    <header className="app-group-management-header relative grid shrink-0 grid-cols-[34px_minmax(0,1fr)_18px] items-center gap-x-[9px] px-3 pt-[13px] text-left">
       <h2 className="sr-only">Group management</h2>
       <button
         type="button"
         onClick={onClose}
-        className="app-button-quiet app-group-management-close absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-[10px] p-0"
+        className="app-button-quiet app-group-management-close absolute right-2 top-2.5 grid h-6 w-6 place-items-center rounded-[10px] p-0"
         aria-label="Close group management"
       >
         <X className="h-4 w-4" />
       </button>
-      <div className="mx-auto flex items-center justify-center">
+      <div className="flex items-center justify-center">
         {avatarEditor ?? <GroupProfileAvatar space={space} />}
       </div>
-      <div className="mx-auto mt-2 min-w-0 max-w-[15rem]">
+      <div className="min-w-0">
         {titleSlot ?? (
-          <div className="truncate text-[16px] font-semibold leading-5" title={space.title}>
+          <div className="text-[13px] font-semibold leading-[17px] wrap-anywhere" title={space.title}>
             {space.title}
           </div>
         )}
-        <p className="mt-1 text-[10.5px] leading-4 text-[color:var(--utility-muted-text)]">
+        <p className="mt-[3px] text-[9px] leading-[13px] text-[color:var(--utility-muted-text)]">
           {memberCount} member{memberCount === 1 ? '' : 's'} · {groupCreatedLabel(space)}
           <span className="sr-only">
             {' · '}{memberCount} people · {adminCount} admin{adminCount === 1 ? '' : 's'}
           </span>
         </p>
       </div>
-      <div className="app-group-profile-actions mt-3 grid gap-1.5">
+      <div className="app-group-profile-actions col-span-full mt-3 grid border-y py-1">
         {canInvitePeople ? (
           <GroupProfileAction
             icon={<UserPlus className="h-4 w-4" aria-hidden="true" />}

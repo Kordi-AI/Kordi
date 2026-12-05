@@ -51,6 +51,9 @@
 
 /* Context menus of the chat list share the Start a chat width. */
 .app-context-menu.app-dense-menu { width: min(196px, calc(100vw - 24px)); }
+.app-context-menu.app-group-context-menu { width: max-content; max-width: calc(100vw - 24px); }
+.app-group-context-menu > .app-dense-menu-row { padding-inline: 7px; }
+
 
 /* Message and image actions keep their own widths. */
 .app-message-context-menu-list.app-dense-menu { width: 13.5rem; max-width: calc(100vw - 1rem); }
