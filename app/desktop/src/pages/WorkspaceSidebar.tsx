@@ -286,7 +286,7 @@ export function WorkspaceSidebar({
             >
               <div className="h-full overflow-hidden">
                 {isChatNavigation(activeNav) ? (
-                  <div className="app-sidebar-list-content flex h-full flex-col p-2.5">
+                  <div className="app-sidebar-list-content flex h-full flex-col p-2.5" data-chat-channel={chatChannel}>
                     {chatSidebarChrome}
 
                     {chatModel.showArchived || chatModel.archivedSessionCount > 0 ? (

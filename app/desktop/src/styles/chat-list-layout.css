@@ -1,0 +1,75 @@
+/* The search text, conversation titles, previews and inline channel labels share one edge. */
+.kordi-app .app-workspace-sidebar [data-chat-channel='contact'] {
+  --chat-avatar-size: 2.25rem;
+  --chat-avatar-gap: 0.625rem;
+  --chat-text-inset: calc(var(--chat-avatar-size) + var(--chat-avatar-gap));
+  --chat-list-hover: color-mix(in srgb, var(--app-sidebar-title-text) 4%, transparent);
+  --chat-list-divider: color-mix(in srgb, var(--app-sidebar-title-text) 5%, transparent);
+  --chat-selected-title: var(--app-sidebar-accent);
+
+  .app-workspace-search {
+    display: grid;
+    grid-template-columns: calc(var(--chat-avatar-size) - 1px) minmax(0, 1fr);
+    column-gap: var(--chat-avatar-gap);
+    padding-inline-start: 0;
+  }
+
+  .app-workspace-search > svg {
+    justify-self: center;
+  }
+
+  /* Reserve the three action buttons only on the title line. */
+  .app-participant-space-row-shell:has(.app-participant-space-row-actions) .app-participant-space-title-line {
+    max-inline-size: max(0px, calc(100cqi - var(--chat-text-inset) - 5.125rem));
+  }
+
+  .app-participant-space-row-meta .app-session-meta-inline {
+    min-inline-size: 0;
+  }
+
+  .app-participant-space-session-title {
+    font-size: 0.71875rem;
+    font-weight: 500;
+  }
+
+  .app-participant-space-row-shell,
+  button.app-participant-space-row-button,
+  button.app-participant-space-session-row {
+    background: transparent;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .app-participant-space-row-shell:hover,
+  button.app-participant-space-session-row:hover {
+    background: var(--chat-list-hover);
+  }
+
+  button[aria-current='true'] :is(.app-participant-space-row-title, .app-participant-space-session-title) {
+    --app-sidebar-title-text: var(--chat-selected-title);
+    color: var(--chat-selected-title);
+  }
+
+  button[aria-current='true'] .app-participant-space-row-title {
+    font-weight: 650;
+  }
+
+  /* Paint dividers without adding to the virtualizer's measured row height. */
+  .app-participant-space-row-shell::after,
+  [data-participant-space-block]:has(.app-participant-channel-reveal[aria-hidden='false'])::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 1px solid var(--chat-list-divider);
+    pointer-events: none;
+  }
+}
+
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel [data-chat-channel='contact'] {
+  padding-inline: 7px;
+}
+
+body[data-kordi-chat-theme='classic'] .kordi-app.theme-light [data-chat-channel='contact'] {
+  --chat-selected-title: #305c89;
+  --chat-list-hover: rgb(70 90 110 / 3%);
+}
