@@ -42,13 +42,14 @@ async function renderGroupInfo({ admin }: { admin: boolean }) {
   const root = createRoot(host);
   const space = groupSpace(admin);
   assert.equal(space.title, 'Launch crew');
-  const calls = { closes: 0, renames: [] as Array<[string[], string]>, dissolves: [] as Array<[string, string[]]>, removals: [] as string[] };
+  const calls = { closes: 0, channels: [] as string[], renames: [] as Array<[string[], string]>, dissolves: [] as Array<[string, string[]]>, removals: [] as string[] };
   await act(async () => {
     root.render(createElement(GroupDetailsDialog, {
       isOpen: true,
       space,
       contacts: [],
       onClose: () => { calls.closes += 1; },
+      onCreateChannel: async (name) => { calls.channels.push(name); },
       onRename: (sessionIds, name) => { calls.renames.push([sessionIds, name]); },
       onAddMembers: () => {},
       onRemoveMember: (_sessionIds, identityId) => { calls.removals.push(identityId); },
@@ -82,8 +83,8 @@ async function renderGroupInfo({ admin }: { admin: boolean }) {
       assert.ok(element);
       await act(async () => { element.click(); });
     },
-    type: async (value: string) => {
-      const input = doc.querySelector<HTMLInputElement>('input[aria-label="Group name"]')!;
+    type: async (value: string, label = 'Group name') => {
+      const input = doc.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
       await act(async () => {
         Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(input, value);
         input.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -254,14 +255,14 @@ test('Close group opens the existing confirmation and closes the group', async (
   }
 });
 
-test('members see Members and Add people only, and leave from their own tile', async () => {
+test('members can add people and create channels, and leave from their own tile', async () => {
   const view = await renderGroupInfo({ admin: false });
   try {
     assert.equal(view.button('Rename Launch crew'), undefined);
     assert.equal(view.button('Manage'), undefined);
     assert.equal(view.doc.querySelector('.app-group-name-pencil, [data-group-avatar-menu]'), null);
     const actions = [...view.doc.querySelectorAll('.app-group-profile-actions button')].map((item) => item.textContent?.trim());
-    assert.deepEqual(actions, ['Members', 'Add people']);
+    assert.deepEqual(actions, ['Add people', 'Create channel']);
 
     await view.click(view.doc.querySelector<HTMLButtonElement>('[aria-label="Me, member"]'));
     await view.click(view.button('Leave group'));
@@ -287,4 +288,22 @@ test('group Info rename and Manage styles keep the title line and reuse the menu
   assert.match(css, /\[data-direction='forward'\] \{\s*animation: app-group-management-level-forward 180ms/);
   assert.match(css, /from \{ opacity: 0; transform: translate3d\(10px, 0, 0\); \}/);
   assert.match(css, /prefers-reduced-motion: reduce/);
+});
+
+test('a channel can be created inside the menu or dismissed back to its trigger', async () => {
+  const view = await renderGroupInfo({ admin: false });
+  try {
+    await view.click(view.button('Create channel'));
+    assert.equal(view.doc.activeElement?.getAttribute('aria-label'), 'Channel name');
+    await view.escape();
+    assert.equal(view.doc.activeElement, view.button('Create channel'));
+    await view.click(view.button('Create channel'));
+    assert.equal(view.button('Create')?.disabled, true);
+    await view.type('  Weekly review  ', 'Channel name');
+    await view.click(view.button('Create'));
+    assert.deepEqual(view.calls.channels, ['Weekly review']);
+    assert.equal(view.calls.closes, 1);
+  } finally {
+    await view.cleanup();
+  }
 });

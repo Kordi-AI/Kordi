@@ -346,7 +346,7 @@ test('the group dialog no longer has a Memory action', async () => {
     <GroupDetailsDialog isOpen space={space} contacts={[]} onClose={noop} onRename={noop} onAddMembers={noop} onRemoveMember={noop} onSetAdmin={noop} />,
     async (host) => {
       const labels = Array.from(host.querySelectorAll('.app-group-profile-actions button')).map((button) => button.textContent?.trim());
-      assert.ok(labels.includes('Members'));
+      assert.ok(labels.includes('Add people'));
       assert.equal(labels.includes('Memory'), false);
       assert.ok(host.querySelector('[data-group-member-grid]'));
     },

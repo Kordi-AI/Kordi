@@ -33,6 +33,7 @@ for (const theme of ['light', 'dark'] as const) {
     const addRows = info.getByLabel('Contacts available to add');
     await expect(addRows.getByRole('button', { name: /Hana Mori/ }).getByText('online', { exact: true })).toBeVisible();
     await expect(addRows.getByRole('button', { name: /Jonah Weiss/ }).getByText('last seen 25 minutes ago')).toBeVisible();
+    await info.getByRole('button', { name: 'Back' }).click();
     await settle(page);
     await info.screenshot({ path: testInfo.outputPath(`group-info-main-admin-${theme}.png`) });
 

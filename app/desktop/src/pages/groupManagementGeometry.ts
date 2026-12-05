@@ -8,8 +8,8 @@ export const GROUP_MANAGEMENT_FOCUSABLE_SELECTOR = [
   'a[href]',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',');
-export const GROUP_MEMBER_GRID_COLUMNS = 5;
-const COLLAPSED_MEMBER_GRID_ROWS = 4;
+export const GROUP_MEMBER_GRID_COLUMNS = 4;
+const COLLAPSED_MEMBER_GRID_ROWS = 5;
 export const COLLAPSED_MEMBER_GRID_ITEMS = GROUP_MEMBER_GRID_COLUMNS * COLLAPSED_MEMBER_GRID_ROWS;
 
 export type GroupManagementPopoverAnchor = {
@@ -43,6 +43,8 @@ function clamp(value: number, min: number, max: number) {
 export function groupManagementGeometry(
   anchorRect?: GroupManagementPopoverAnchor | null,
   viewport?: ViewportSize,
+  measuredHeight = 300,
+  titlebarBottom = 32,
 ): GroupPopoverGeometry {
   const margin = 12;
   const gap = 10;
@@ -50,16 +52,18 @@ export function groupManagementGeometry(
     ?? (typeof window === 'undefined' ? 1280 : window.innerWidth);
   const viewportHeight = viewport?.height
     ?? (typeof window === 'undefined' ? 800 : window.innerHeight);
-  const width = Math.min(304, Math.max(0, viewportWidth - margin * 2));
-  const height = Math.min(760, Math.max(0, viewportHeight - margin * 2));
+  const width = Math.min(248, Math.max(0, viewportWidth - margin * 2));
+  const minTop = Math.max(margin, titlebarBottom + 6);
+  const maxHeight = Math.min(760, Math.max(0, viewportHeight - minTop - margin));
+  const height = Math.min(maxHeight, measuredHeight);
   const floatingGeometry = (): GroupPopoverGeometry => ({
     placement: 'floating',
     arrowStyle: { top: 22 },
     style: {
       left: clamp((viewportWidth - width) / 2, margin, viewportWidth - width - margin),
-      top: clamp((viewportHeight - height) / 2, margin, viewportHeight - height - margin),
+      top: clamp(anchorRect ? anchorRect.top + anchorRect.height + gap : (viewportHeight - height) / 2, minTop, viewportHeight - height - margin),
       width,
-      maxHeight: height,
+      maxHeight,
       '--app-group-management-enter-x': '0px',
       '--app-group-management-origin': 'center',
     },
@@ -75,7 +79,7 @@ export function groupManagementGeometry(
   const placement: PopoverPlacement = canFitRight || !canFitLeft ? 'right' : 'left';
   const unclampedLeft = placement === 'right' ? rightLeft : leftLeft;
   const left = clamp(unclampedLeft, margin, viewportWidth - width - margin);
-  const top = clamp(anchorRect.top - 18, margin, viewportHeight - height - margin);
+  const top = clamp(anchorRect.top - 18, minTop, viewportHeight - height - margin);
   const anchorCenterY = anchorRect.top + anchorRect.height / 2;
   const arrowTop = clamp(anchorCenterY - top - 6, 22, height - 34);
 
@@ -86,7 +90,7 @@ export function groupManagementGeometry(
       left,
       top,
       width,
-      maxHeight: height,
+      maxHeight,
       '--app-group-management-enter-x': placement === 'right' ? '-8px' : '8px',
       '--app-group-management-origin': placement === 'right' ? 'left 26px' : 'right 26px',
     },

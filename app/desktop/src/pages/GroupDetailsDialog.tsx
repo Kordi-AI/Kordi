@@ -1,7 +1,7 @@
 import { filterGroupManagementMembers, normalizedSearch } from './groupManagementMembers';
 export { filterGroupManagementMembers } from './groupManagementMembers';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Plus, Search, Star, UserMinus, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Plus, Search, Star, UserMinus, X } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { ErrorLine } from '@/components/ui/ErrorLine';
@@ -22,7 +22,7 @@ import {
 import type { Contact, ConversationParticipant, ParticipantSpaceViewModel } from '@/kordi-app/types';
 import { cn } from '@/lib/utils';
 import { groupNameIsValid } from '@/features/chat/groupCreateCopy';
-import { GroupManagePage } from '@/pages/GroupManagePage';
+import { GroupManagePage, GroupMenuHeading } from '@/pages/GroupManagePage';
 import { GroupNameInline } from '@/pages/GroupNameInline';
 import { GroupProfileHeader } from '@/pages/GroupProfileHeader';
 import { GroupInvitationSharePanel } from '@/pages/GroupInvitationSharePanel';
@@ -59,6 +59,7 @@ export type GroupDetailsDialogProps = {
   contacts: Contact[];
   currentAccountId?: string | null;
   onClose: () => void;
+  onCreateChannel?: (name: string) => Promise<void>;
   onRename: (sessionIds: string[], name: string) => Promise<void> | void;
   onUpdateAvatar?: (sessionIds: string[], dataUrl: string | null) => Promise<void> | void;
   onAddMembers: (sessionIds: string[], contactIds: string[]) => Promise<void> | void;
@@ -83,6 +84,7 @@ export function GroupDetailsDialog({
   contacts,
   currentAccountId,
   onClose,
+  onCreateChannel,
   onRename,
   onUpdateAvatar,
   onAddMembers,
@@ -110,7 +112,6 @@ export function GroupDetailsDialog({
   const [addQuery, setAddQuery] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
-  const [isAddPeopleOpen, setIsAddPeopleOpen] = useState(false);
   const [addPeopleMode, setAddPeopleMode] = useState<'contacts' | 'link'>('contacts');
   const [isEditingName, setIsEditingName] = useState(false);
   const [confirmingRemovalId, setConfirmingRemovalId] = useState<string | null>(null);
@@ -119,7 +120,41 @@ export function GroupDetailsDialog({
   const [gridFocusId, setGridFocusId] = useState<string | null>(null);
   const [showAllMembers, setShowAllMembers] = useState(false);
   // Manage is a second level inside the panel, like the account menu's organization list.
-  const [level, setLevel] = useState<{ page: 'main' | 'manage'; direction: 'forward' | 'back' | null }>({ page: 'main', direction: null });
+  const [level, setLevel] = useState<{ page: 'main' | 'manage' | 'create-channel' | 'add-people'; direction: 'forward' | 'back' | null }>({ page: 'main', direction: null });
+  const [channelDraft, setChannelDraft] = useState('');
+  const returnAction = useRef('[data-group-profile-action="manage"]');
+  const lastNaturalHeight = useRef(0);
+  const [popoverHeight, setPopoverHeight] = useState(300);
+  const [titlebarBottom, setTitlebarBottom] = useState(32);
+  useLayoutEffect(() => {
+    const el = dialogRef.current;
+    if (!isOpen || !el) {
+      lastNaturalHeight.current = 0;
+      return;
+    }
+    const previous = lastNaturalHeight.current;
+    const target = el.offsetHeight;
+    let motion: Animation | undefined;
+    const update = () => {
+      if (motion?.playState === 'running' || motion?.pending) return;
+      lastNaturalHeight.current = el.offsetHeight;
+      setPopoverHeight(el.offsetHeight);
+      setTitlebarBottom(document.querySelector('.app-native-titlebar')?.getBoundingClientRect().bottom ?? 0);
+    };
+    update();
+    if (previous && level.direction && Math.abs(previous - target) > 1 && el.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      motion = el.animate([{ height: previous + 'px' }, { height: target + 'px' }], {
+        duration: 160, easing: 'cubic-bezier(.22,1,.36,1)',
+      });
+      motion.onfinish = update;
+    }
+    const observer = window.ResizeObserver && new window.ResizeObserver(update);
+    observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      motion?.cancel();
+    };
+  }, [isOpen, level.page, level.direction, space?.id]);
   const stepBackRef = useRef<() => boolean>(() => false);
   const grounding = useGroupGroundingPeople(onListGroundingPeople);
 
@@ -220,7 +255,6 @@ export function GroupDetailsDialog({
     setAddQuery('');
     setSelectedMemberId(null);
     setSelectedContactIds([]);
-    setIsAddPeopleOpen(false);
     setAddPeopleMode('contacts');
     setIsEditingName(false);
     setConfirmingRemovalId(null);
@@ -238,7 +272,13 @@ export function GroupDetailsDialog({
         if (pendingAction !== 'rename') { setIsEditingName(false); setActionError(null); }
         return true;
       }
-      if (level.page !== 'manage') return false;
+      if (level.page === 'main') return false;
+      if (pendingAction) return true;
+      if (level.page === 'add-people') {
+        setSelectedContactIds([]);
+        grounding.reset();
+      }
+      setActionError(null);
       setLevel({ page: 'main', direction: 'back' });
       return true;
     };
@@ -248,7 +288,12 @@ export function GroupDetailsDialog({
   useEffect(() => {
     if (level.direction === null) return;
     dialogRef.current?.querySelector<HTMLElement>(
-      level.page === 'manage' ? '[data-group-manage-back]' : '[data-group-profile-action="manage"]',
+      {
+        'add-people': '[data-group-manage-back]',
+        manage: '[data-group-manage-back]',
+        'create-channel': '[data-channel-name]',
+        main: returnAction.current,
+      }[level.page],
     )?.focus({ preventScroll: true });
   }, [level]);
 
@@ -306,7 +351,7 @@ export function GroupDetailsDialog({
   if (!isOpen || !space || groupSessionIds.length === 0) return null;
   const groupSpaceId = space.id.trim().replace(/^group:/, '');
 
-  const { style, arrowStyle, placement } = groupManagementGeometry(anchorRect, viewport);
+  const { style, arrowStyle, placement } = groupManagementGeometry(anchorRect, viewport, popoverHeight, titlebarBottom);
   const resolvedGridFocusId = gridFocusId && gridItemIds.includes(gridFocusId)
     ? gridFocusId
     : gridItemIds[0] ?? null;
@@ -350,12 +395,14 @@ export function GroupDetailsDialog({
     ));
   };
 
-  const openAddPeople = () => {
+  const openAddPeople = (trigger: string) => {
     if (!canInvitePeople) return;
     setSelectedMemberId(null);
     setConfirmingRemovalId(null);
     setActionError(null);
-    setIsAddPeopleOpen(true);
+    setIsEditingName(false);
+    returnAction.current = trigger;
+    setLevel({ page: 'add-people', direction: 'forward' });
     setAddPeopleMode('contacts');
     grounding.load(currentMemberIsAdmin ? groupSpaceId : null);
     setAddQuery('');
@@ -367,13 +414,13 @@ export function GroupDetailsDialog({
         type="button"
         className="fixed inset-0 z-50 cursor-default bg-transparent"
         aria-label="Close group management"
-        onClick={onClose}
+        onClick={pendingAction ? undefined : onClose}
       />
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Group management"
+        aria-label={level.page === 'create-channel' ? 'Create channel' : level.page === 'add-people' ? 'Add people' : 'Group management'}
         aria-busy={pendingAction ? 'true' : undefined}
         tabIndex={-1}
         data-group-management-surface="popover"
@@ -395,7 +442,99 @@ export function GroupDetailsDialog({
           />
         ) : null}
 
-        {level.page === 'manage' && onDissolveGroup ? (
+        {level.page === 'create-channel' && onCreateChannel ? (
+          <form key="create-channel" className="app-group-management-layout app-group-management-level app-group-manage-page" data-direction={level.direction ?? undefined}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const name = channelDraft.trim();
+              if (name) void runAction('create-channel', () => onCreateChannel(name), onClose);
+            }}>
+            <GroupMenuHeading title="Create channel" disabled={Boolean(pendingAction)} onBack={() => stepBackRef.current()} />
+            <div className="app-transient-divider flex items-center gap-2 border-t pt-2">
+              <input data-channel-name aria-label="Channel name" placeholder="Channel name" maxLength={200} required
+                className="app-input h-8 min-w-0 flex-1 rounded-md border px-2 text-[12px]" value={channelDraft} disabled={Boolean(pendingAction)} onChange={(event) => setChannelDraft(event.target.value)} />
+              <button type="submit" className="app-button-primary h-8 rounded-md px-3 text-[12px] font-medium" disabled={!channelDraft.trim() || Boolean(pendingAction)}>{pendingAction ? 'Creating…' : 'Create'}</button>
+            </div>
+            {actionError ? <ErrorLine className="mt-2">{actionError}</ErrorLine> : null}
+          </form>
+        ) : level.page === 'add-people' ? (
+          <div key="add-people" className="app-group-management-layout app-group-management-level app-group-manage-page app-transient-scroll overflow-y-auto" data-direction={level.direction ?? undefined}>
+            <GroupMenuHeading title="Add people" disabled={Boolean(pendingAction)} onBack={() => stepBackRef.current()} />
+            <div className="app-transient-divider border-t">
+              <div className="app-filter-tabs app-group-management-add-tabs my-2 w-full" role="tablist" aria-label="Ways to add people">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={addPeopleMode === 'contacts'}
+                  className={addPeopleMode === 'contacts' ? 'app-filter-tab app-filter-tab-active' : 'app-filter-tab'}
+                  onClick={() => {
+                    setAddPeopleMode('contacts');
+                    setActionError(null);
+                  }}
+                >
+                  People
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={addPeopleMode === 'link'}
+                  className={addPeopleMode === 'link' ? 'app-filter-tab app-filter-tab-active' : 'app-filter-tab'}
+                  onClick={() => {
+                    setAddPeopleMode('link');
+                    setActionError(null);
+                  }}
+                >
+                  Invite link
+                </button>
+              </div>
+
+              {addPeopleMode === 'contacts' ? (
+                <GroupAddPeopleList
+                  searchId={addSearchId}
+                  query={addQuery}
+                  onQueryChange={setAddQuery}
+                  addOptions={addOptions}
+                  filteredAddOptions={filteredAddOptions}
+                  selectedContactIds={selectedContactIds}
+                  selectedAddContactIds={selectedAddContactIds}
+                  onToggleContact={toggleAddContact}
+                  duplicateNames={duplicateNames}
+                  grounding={grounding}
+                  disabled={!canInvitePeople}
+                  pendingAction={pendingAction}
+                  onSubmit={() => {
+                    void runAction(
+                      'add-members',
+                      async () => {
+                        if (selectedAddContactIds.length) await onAddMembers(groupMembershipSessionIds, selectedAddContactIds);
+                        if (grounding.selected.length && onInviteGroundingPeople) await onInviteGroundingPeople(groupSpaceId, grounding.selected);
+                      },
+                      () => {
+                        setSelectedContactIds([]);
+                        grounding.reset();
+                        setLevel({ page: 'main', direction: 'back' });
+                      },
+                    );
+                  }}
+                />
+              ) : (
+                <GroupInvitationSharePanel
+                  key={groupSpaceId}
+                  hidden={false}
+                  space={space}
+                  canShareInvitation={canShareInvitation}
+                  permissionHint={invitationPermissionHint}
+                  pendingAction={pendingAction}
+                  onCreateGroupInvitation={onCreateGroupInvitation}
+                  onListGroupInvitations={onListGroupInvitations}
+                  runAction={runAction}
+                  onError={setActionError}
+                />
+              )}
+              {actionError ? <ErrorLine className="mt-2">{actionError}</ErrorLine> : null}
+            </div>
+          </div>
+        ) : level.page === 'manage' && onDissolveGroup ? (
           <div key="manage" className="app-group-management-layout app-group-management-level flex min-h-0 w-full flex-col" data-direction={level.direction ?? undefined}>
             <GroupManagePage spaceId={space.id} title={space.title} sessionIds={groupMembershipSessionIds} disabled={Boolean(pendingAction)}
               onBack={() => setLevel({ page: 'main', direction: 'back' })} onDissolveGroup={onDissolveGroup} />
@@ -418,18 +557,24 @@ export function GroupDetailsDialog({
                 avatars={space.avatarStack}
                 name={space.title}
                 imageUrl={space.groupAvatar?.imageUrl}
-                avatarClassName="h-16 w-16"
+                avatarClassName="h-11 w-11"
                 disabled={Boolean(pendingAction)}
                 onUpload={(dataUrl) => onUpdateAvatar(groupMembershipSessionIds, dataUrl)}
                 onRemove={() => onUpdateAvatar(groupMembershipSessionIds, null)}
               />
             ) : undefined}
             onClose={onClose}
-            onShowMembers={() => memberSearchRef.current?.focus()}
-            onAddPeople={openAddPeople}
+            onCreateChannel={onCreateChannel ? () => {
+              returnAction.current = '[data-group-profile-action="create-channel"]';
+              setChannelDraft('');
+              setActionError(null);
+              setLevel({ page: 'create-channel', direction: 'forward' });
+            } : undefined}
+            onAddPeople={() => openAddPeople('[data-group-profile-action="add-people"]')}
             onManage={canManageGroup && onDissolveGroup ? () => {
               setIsEditingName(false);
               setActionError(null);
+              returnAction.current = '[data-group-profile-action="manage"]';
               setLevel({ page: 'manage', direction: 'forward' });
             } : undefined}
           />
@@ -509,7 +654,6 @@ export function GroupDetailsDialog({
                         onFocus={() => setGridFocusId(member.id)}
                         onKeyDown={handleGridArrowNavigation}
                         onClick={() => {
-                          setIsAddPeopleOpen(false);
                           setConfirmingRemovalId(null);
                           setActionError(null);
                           setSelectedMemberId((current) => (current === member.id ? null : member.id));
@@ -548,12 +692,11 @@ export function GroupDetailsDialog({
                       type="button"
                       data-group-member-grid-item
                       aria-label="Add people"
-                      aria-expanded={isAddPeopleOpen}
                       tabIndex={resolvedGridFocusId === '__add_people__' ? 0 : -1}
-                      className={cn('app-group-management-member-tile app-group-management-add-tile min-w-0 rounded-[12px] px-1 py-2 text-center transition', isAddPeopleOpen && 'app-group-management-member-tile-selected')}
+                      className="app-group-management-member-tile app-group-management-add-tile min-w-0 rounded-[12px] px-1 py-2 text-center transition"
                       onFocus={() => setGridFocusId('__add_people__')}
                       onKeyDown={handleGridArrowNavigation}
-                      onClick={openAddPeople}
+                      onClick={() => openAddPeople('.app-group-management-add-tile')}
                     >
                       <span className="app-group-management-add-avatar mx-auto grid h-9 w-9 place-items-center rounded-[12px] border border-dashed">
                         <Plus className="h-4 w-4" />
@@ -690,103 +833,6 @@ export function GroupDetailsDialog({
                   </section>
                 );
               })() : null}
-
-              {isAddPeopleOpen ? (
-                <section aria-labelledby={`${addSearchId}-heading`} className="app-group-management-add-panel mt-3 border-t pt-2">
-                  <div className="flex items-center gap-2 px-1 py-1">
-                    <button
-                      type="button"
-                      className="app-button-quiet app-group-management-close grid h-7 w-7 place-items-center rounded-[9px] p-0"
-                      aria-label="Back to group members"
-                      onClick={() => {
-                        setIsAddPeopleOpen(false);
-                        setSelectedContactIds([]);
-                        grounding.reset();
-                      }}
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <div className="min-w-0 flex-1">
-                      <h3 id={`${addSearchId}-heading`} className="text-[12px] font-semibold">Add people</h3>
-                    </div>
-                    {addPeopleMode === 'contacts' && selectedAddContactIds.length + grounding.selected.length > 0 ? (
-                      <span className="text-[10px] tabular-nums text-[color:var(--utility-muted-text)]">
-                        {selectedAddContactIds.length + grounding.selected.length} selected
-                      </span>
-                    ) : null}
-                  </div>
-
-                  <div className="app-filter-tabs app-group-management-add-tabs my-2 w-full" role="tablist" aria-label="Ways to add people">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={addPeopleMode === 'contacts'}
-                      className={addPeopleMode === 'contacts' ? 'app-filter-tab app-filter-tab-active' : 'app-filter-tab'}
-                      onClick={() => {
-                        setAddPeopleMode('contacts');
-                        setActionError(null);
-                      }}
-                    >
-                      People
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={addPeopleMode === 'link'}
-                      className={addPeopleMode === 'link' ? 'app-filter-tab app-filter-tab-active' : 'app-filter-tab'}
-                      onClick={() => {
-                        setAddPeopleMode('link');
-                        setActionError(null);
-                      }}
-                    >
-                      Invite with a link
-                    </button>
-                  </div>
-
-                  {addPeopleMode === 'contacts' ? (
-                    <GroupAddPeopleList
-                      searchId={addSearchId}
-                      query={addQuery}
-                      onQueryChange={setAddQuery}
-                      addOptions={addOptions}
-                      filteredAddOptions={filteredAddOptions}
-                      selectedContactIds={selectedContactIds}
-                      selectedAddContactIds={selectedAddContactIds}
-                      onToggleContact={toggleAddContact}
-                      duplicateNames={duplicateNames}
-                      grounding={grounding}
-                      disabled={!canInvitePeople}
-                      pendingAction={pendingAction}
-                      onSubmit={() => {
-                        void runAction(
-                          'add-members',
-                          async () => {
-                            if (selectedAddContactIds.length) await onAddMembers(groupMembershipSessionIds, selectedAddContactIds);
-                            if (grounding.selected.length && onInviteGroundingPeople) await onInviteGroundingPeople(groupSpaceId, grounding.selected);
-                          },
-                          () => {
-                            setSelectedContactIds([]);
-                            grounding.reset();
-                            setIsAddPeopleOpen(false);
-                          },
-                        );
-                      }}
-                    />
-                  ) : (
-                    <GroupInvitationSharePanel
-                      hidden={false}
-                      space={space}
-                      canShareInvitation={canShareInvitation}
-                      permissionHint={invitationPermissionHint}
-                      pendingAction={pendingAction}
-                      onCreateGroupInvitation={onCreateGroupInvitation}
-                      onListGroupInvitations={onListGroupInvitations}
-                      runAction={runAction}
-                      onError={setActionError}
-                    />
-                  )}
-                </section>
-              ) : null}
 
           </>
           </div>

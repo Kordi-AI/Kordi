@@ -1,19 +1,28 @@
 .app-group-management-add-tabs {
-  gap: 4px;
-  padding: 0;
   border: 0;
-  border-radius: 0;
-  background: transparent;
   box-shadow: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  width: 100%;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--app-transient-raised-bg);
+  margin: 9px 0 3px;
 }
 
 .app-group-management-add-tabs .app-filter-tab {
-  position: relative;
-  flex: 1 1 0;
   border-radius: 6px;
-  padding-block: 7px;
-  background: transparent;
   box-shadow: none;
+  background: transparent;
+  margin: 0;
+  min-height: 24px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--app-transient-muted-text);
 }
 
 .app-group-management-add-tabs .app-filter-tab:hover,
@@ -22,18 +31,48 @@
 }
 
 .app-group-management-add-tabs .app-filter-tab-active {
-  background: transparent;
+  background: var(--app-main-bg);
   color: var(--app-transient-text);
   font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / .08);
 }
 
-.app-group-management-add-tabs .app-filter-tab-active::after {
-  position: absolute;
-  right: 18%;
-  bottom: 0;
-  left: 18%;
-  height: 2px;
-  border-radius: 999px;
-  background: currentColor;
-  content: '';
+
+.app-invite-pane {
+  padding: 2px 0 0;
+}
+
+.app-invite-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 1px 0;
+}
+
+.app-invite-state {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--app-transient-muted-text);
+}
+
+.app-invite-action {
+  border: 1px solid var(--app-transient-border);
+  border-radius: 6px;
+  background: transparent;
+  padding: 4px 9px;
+  color: var(--app-transient-text);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.app-invite-action:hover {
+  background: var(--app-transient-hover-bg);
+}
+
+.app-invite-action:disabled {
+  opacity: .55;
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, LoaderCircle, LockKeyhole, Share } from 'lucide-react';
+import { Check, Copy, Link2, LockKeyhole, Share } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { CopyToast } from '@/components/ui/copyFeedback';
@@ -54,9 +54,10 @@ export function GroupInvitationSharePanel({
   // A failed link shows under the link button, not at the top of the dialog.
   // `reset` remembers which request failed, so Try again repeats it.
   const [linkError, setLinkError] = useState<{ message: string; reset: boolean } | null>(null);
-  const [isLoading, setIsLoading] = useState(
-    canShareInvitation && Boolean(onListGroupInvitations),
-  );
+  const [lookup, setLookup] = useState<{ attempt: number; failed: boolean } | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const isLoading = canShareInvitation && Boolean(onListGroupInvitations) && lookup?.attempt !== loadAttempt;
+  const loadFailed = !isLoading && lookup?.failed === true;
   const [confirmingReset, setConfirmingReset] = useState(false);
   const { copied, copy, reset: resetCopied } = useCopyFeedback();
 
@@ -66,19 +67,18 @@ export function GroupInvitationSharePanel({
     let active = true;
     void onListGroupInvitations(groupSpaceId)
       .then((invitations) => {
+        if (!active) return;
+        setLookup({ attempt: loadAttempt, failed: false });
         const current = invitations.find((item) => item.inviteUrl);
-        if (active && current?.inviteUrl) {
+        if (current?.inviteUrl) {
           setInvitation({ invitationId: current.invitationId, inviteUrl: current.inviteUrl, expiresAt: current.expiresAt });
         }
       })
-      .catch((error: unknown) => {
-        if (active) onError(groupInvitationLinkErrorMessage(error));
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
+      .catch(() => {
+        if (active) setLookup({ attempt: loadAttempt, failed: true });
       });
     return () => { active = false; };
-  }, [canShareInvitation, groupSpaceId, hidden, onError, onListGroupInvitations]);
+  }, [canShareInvitation, groupSpaceId, hidden, loadAttempt, onListGroupInvitations]);
 
   const requestLink = (reset: boolean) => {
     if (!onCreateGroupInvitation || !canShareInvitation) return;
@@ -131,12 +131,11 @@ export function GroupInvitationSharePanel({
       {linkRetryable ? withoutTryAgain(linkMessage) : linkMessage}
     </ErrorLine>
   ) : null;
-  const spinner = <LoaderCircle className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden="true" />;
   const quietButton = 'h-7 rounded-[8px] px-2.5 text-[10.5px] font-medium';
   const iconButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-[10px] p-0';
   const footer = 'mt-2 flex items-center gap-1 text-[9.5px] text-[color:var(--utility-muted-text)]';
   return (
-    <div role="tabpanel" aria-label="Invite with a link" className="px-1 pb-2">
+    <div role="tabpanel" aria-label="Invite link" className="app-invite-pane">
       {!canShareInvitation ? (
         <div className="mt-3 flex items-start gap-2.5 py-1">
           <LockKeyhole
@@ -164,7 +163,7 @@ export function GroupInvitationSharePanel({
             />
             <button
               type="button"
-              className={`app-button-primary ${iconButton}`}
+              className={`app-input-shell ${iconButton}`}
               aria-label={copied ? 'Link copied' : 'Copy link'}
               title={copied ? 'Copied' : 'Copy link'}
               onClick={() => { void copyInvitation(); }}
@@ -206,16 +205,16 @@ export function GroupInvitationSharePanel({
         </>
       ) : (
         <>
-          <Button
-            type="button"
-            className="mt-3 h-9 w-full rounded-[11px] text-[11px]"
-            disabled={isLoading || busy}
-            onClick={() => requestLink(false)}
-          >
-            {isLoading ? <>{spinner} Checking…</>
-              : pendingAction === 'create-group-invitation' ? <>{spinner} Creating…</>
-                : 'Create link'}
-          </Button>
+          <div className="app-invite-empty">
+            <span className="app-invite-state" role={loadFailed ? 'status' : undefined}>
+              <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              {isLoading ? 'Checking…' : loadFailed ? 'Link unavailable' : 'No active link'}
+            </span>
+            <button type="button" className="app-invite-action" disabled={isLoading || busy}
+              onClick={() => loadFailed ? setLoadAttempt(n => n + 1) : requestLink(false)}>
+              {loadFailed ? 'Retry' : pendingAction === 'create-group-invitation' ? 'Creating…' : 'Create link'}
+            </button>
+          </div>
           {linkErrorLine}
         </>
       )}

@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import {
+  Plus,
   Settings2,
   UserPlus,
-  Users,
   Video,
   X,
 } from 'lucide-react';
@@ -21,7 +21,7 @@ function groupCreatedLabel(space: ParticipantSpaceViewModel) {
 }
 
 function GroupProfileAvatar({ space }: { space: ParticipantSpaceViewModel }) {
-  return <GroupAvatar avatars={space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} className="h-16 w-16" />;
+  return <GroupAvatar avatars={space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} className="h-11 w-11" />;
 }
 
 function GroupProfileAction({
@@ -62,7 +62,7 @@ export function GroupProfileHeader({
   avatarEditor,
   titleSlot,
   onClose,
-  onShowMembers,
+  onCreateChannel,
   onAddPeople,
   onManage,
 }: {
@@ -74,7 +74,7 @@ export function GroupProfileHeader({
   /** Replaces the plain title, for example with the admin's inline rename. */
   titleSlot?: ReactNode;
   onClose: () => void;
-  onShowMembers: () => void;
+  onCreateChannel?: () => void;
   onAddPeople: () => void;
   /** Opens the admin-only Manage level; without it the action is hidden. */
   onManage?: () => void;
@@ -103,7 +103,7 @@ export function GroupProfileHeader({
   };
 
   return (
-    <header className="app-group-management-header relative shrink-0 px-3 pb-3 pt-4 text-center">
+    <header className="app-group-management-header relative shrink-0 px-3 pb-2 pt-3 text-center">
       <h2 className="sr-only">Group management</h2>
       <button
         type="button"
@@ -130,16 +130,20 @@ export function GroupProfileHeader({
         </p>
       </div>
       <div className="app-group-profile-actions mt-3 grid gap-1.5">
-        <GroupProfileAction
-          icon={<Users className="h-4 w-4" aria-hidden="true" />}
-          label="Members"
-          onClick={onShowMembers}
-        />
         {canInvitePeople ? (
           <GroupProfileAction
             icon={<UserPlus className="h-4 w-4" aria-hidden="true" />}
             label="Add people"
+            actionKey="add-people"
             onClick={onAddPeople}
+          />
+        ) : null}
+        {onCreateChannel ? (
+          <GroupProfileAction
+            icon={<Plus className="h-4 w-4" aria-hidden="true" />}
+            label="Create channel"
+            onClick={onCreateChannel}
+            actionKey="create-channel"
           />
         ) : null}
         {calls && callTarget?.kind === 'group' ? (

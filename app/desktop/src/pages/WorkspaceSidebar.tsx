@@ -1,3 +1,4 @@
+import { isClosedParticipantSpace } from '@/features/chat/closedGroup';
 import { isChatNavigation } from '@/features/chat/chatNavigation';
 import { useRoomInvitations } from '@/features/commonGround/roomInvitations';
 import { inviteGroundingPeople, listGroupGroundingPeople } from '@/features/commonGround/groupPeople';
@@ -9,7 +10,6 @@ import { ErrorLine } from '@/components/ui/ErrorLine';
 import { cn } from '@/lib/utils';
 import { setSessionPanelSlot } from '@/app/sessionPanelSlot';
 import { ChatCreateDialog } from '@/pages/ChatCreateDialog';
-import { ChannelCreateDialog } from '@/pages/ChannelCreateDialog';
 import type {
   ChatCreateMode,
   ChatCreatePopoverAnchor,
@@ -161,7 +161,6 @@ export function WorkspaceSidebar({
 
   const [sessionContextMenu, setSessionContextMenu] =
     useState<SessionContextMenuTarget | null>(null);
-  const [channelCreateSpace, setChannelCreateSpace] = useState<Parameters<typeof onCreateChatSessionInParticipantSpace>[0] | null>(null);
   const [groupContextMenu, setGroupContextMenu] =
     useState<GroupContextMenuTarget | null>(null);
   const [removeSessionTarget, setRemoveSessionTarget] =
@@ -234,6 +233,8 @@ export function WorkspaceSidebar({
     openChatCreateDialog,
     setChatSearch,
   ]);
+
+  const groupSpace = chatModel.selectedParticipantSpace;
 
   return (
     <>
@@ -325,10 +326,7 @@ export function WorkspaceSidebar({
                           setGroupDetailsAnchor(anchor);
                           setIsGroupDetailsDialogOpen(true);
                         },
-                        onCreateChatSessionInParticipantSpace: (space) => {
-                          if (space.kind === 'group') setChannelCreateSpace(space);
-                          else void onCreateChatSessionInParticipantSpace(space);
-                        },
+                        onCreateChatSessionInParticipantSpace,
                       }}
                       onOpenAgentCreate={openAgentCreate}
                     />
@@ -393,16 +391,6 @@ export function WorkspaceSidebar({
           onDelete={setRemoveSessionTarget}
         />
       ) : null}
-      {channelCreateSpace ? (
-        <ChannelCreateDialog
-          groupName={channelCreateSpace.title}
-          onCancel={() => setChannelCreateSpace(null)}
-          onCreate={async (name) => {
-            await onCreateChatSessionInParticipantSpace(channelCreateSpace, name);
-            setChannelCreateSpace(null);
-          }}
-        />
-      ) : null}
       {renameSessionTarget ? (
         <RenameSessionDialog
           target={renameSessionTarget}
@@ -455,6 +443,9 @@ export function WorkspaceSidebar({
           setIsGroupDetailsDialogOpen(false);
           setGroupDetailsAnchor(null);
         }}
+        onCreateChannel={groupSpace?.kind === 'group' && !isClosedParticipantSpace(groupSpace)
+          ? async (name) => { await onCreateChatSessionInParticipantSpace(groupSpace, name); }
+          : undefined}
         onRename={onRenameChatGroup}
         onUpdateAvatar={onUpdateChatGroupAvatar}
         onAddMembers={onAddChatGroupMembers}

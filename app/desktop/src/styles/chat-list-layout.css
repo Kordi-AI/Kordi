@@ -18,9 +18,9 @@
     justify-self: center;
   }
 
-  /* Reserve the three action buttons only on the title line. */
+  /* Reserve space for row actions only on the title line. */
   .app-participant-space-row-shell:has(.app-participant-space-row-actions) .app-participant-space-title-line {
-    max-inline-size: max(0px, calc(100cqi - var(--chat-text-inset) - 5.125rem));
+    max-inline-size: max(0px, calc(100cqi - var(--chat-text-inset) - var(--chat-group-action-width, 5.125rem)));
   }
 
   .app-participant-space-row-meta .app-session-meta-inline {
@@ -72,4 +72,11 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel
 body[data-kordi-chat-theme='classic'] .kordi-app.theme-light [data-chat-channel='contact'] {
   --chat-selected-title: #305c89;
   --chat-list-hover: rgb(70 90 110 / 3%);
+}
+
+.app-participant-space-row-actions:has(.app-participant-space-menu-action) {
+  grid-template-columns: repeat(2, 1.5rem);
+}
+.app-participant-space-row-shell:has(.app-participant-space-menu-action) {
+  --chat-group-action-width: 3.5rem;
 }
