@@ -11,7 +11,6 @@ import type {
   CloudGroupInvitationCreateInput,
   CloudGroupInvitationSummary,
 } from '@/features/cloud/authClient';
-import type { ParticipantSpaceViewModel } from '@/kordi-app/types';
 
 type RunGroupAction = (
   actionId: string,
@@ -20,8 +19,8 @@ type RunGroupAction = (
 ) => Promise<void>;
 
 type GroupInvitationSharePanelProps = {
-  hidden: boolean;
-  space: ParticipantSpaceViewModel;
+  groupSpaceId: string;
+  groupTitle: string;
   canShareInvitation: boolean;
   permissionHint: string;
   pendingAction: string | null;
@@ -33,15 +32,10 @@ type GroupInvitationSharePanelProps = {
   onError: (message: string | null) => void;
 };
 
-function groupSpaceIdFromViewModel(space: ParticipantSpaceViewModel) {
-  const id = space.id.trim();
-  return id.startsWith('group:') ? id.slice('group:'.length) : id;
-}
-
 /** A group has one link that every admin sees and shares. */
 export function GroupInvitationSharePanel({
-  hidden,
-  space,
+  groupSpaceId,
+  groupTitle,
   canShareInvitation,
   permissionHint,
   pendingAction,
@@ -61,9 +55,8 @@ export function GroupInvitationSharePanel({
   const [confirmingReset, setConfirmingReset] = useState(false);
   const { copied, copy, reset: resetCopied } = useCopyFeedback();
 
-  const groupSpaceId = groupSpaceIdFromViewModel(space);
   useEffect(() => {
-    if (hidden || !canShareInvitation || !groupSpaceId || !onListGroupInvitations) return undefined;
+    if (!canShareInvitation || !groupSpaceId || !onListGroupInvitations) return undefined;
     let active = true;
     void onListGroupInvitations(groupSpaceId)
       .then((invitations) => {
@@ -78,7 +71,7 @@ export function GroupInvitationSharePanel({
         if (active) setLookup({ attempt: loadAttempt, failed: true });
       });
     return () => { active = false; };
-  }, [canShareInvitation, groupSpaceId, hidden, loadAttempt, onListGroupInvitations]);
+  }, [canShareInvitation, groupSpaceId, loadAttempt, onListGroupInvitations]);
 
   const requestLink = (reset: boolean) => {
     if (!onCreateGroupInvitation || !canShareInvitation) return;
@@ -94,7 +87,7 @@ export function GroupInvitationSharePanel({
         nextInvitation = await onCreateGroupInvitation({
           groupId: groupSpaceId,
           groupSpaceId,
-          groupTitle: space.title,
+          groupTitle,
           ...(reset ? { reset: true } : {}),
         });
       } catch (error) {
@@ -117,7 +110,6 @@ export function GroupInvitationSharePanel({
     }
   };
 
-  if (hidden) return null;
   const busy = Boolean(pendingAction);
   const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   // Offer "Try again" only for a plain retry message, not "Try again later" or a fix-it hint.
@@ -135,7 +127,7 @@ export function GroupInvitationSharePanel({
   const iconButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-[10px] p-0';
   const footer = 'mt-2 flex items-center gap-1 text-[9.5px] text-[color:var(--utility-muted-text)]';
   return (
-    <div role="tabpanel" aria-label="Invite link" className="app-invite-pane">
+    <div role="tabpanel" aria-label="Invite link" className="pt-0.5">
       {!canShareInvitation ? (
         <div className="mt-3 flex items-start gap-2.5 py-1">
           <LockKeyhole
@@ -205,8 +197,8 @@ export function GroupInvitationSharePanel({
         </>
       ) : (
         <>
-          <div className="app-invite-empty">
-            <span className="app-invite-state" role={loadFailed ? 'status' : undefined}>
+          <div className="flex items-center justify-between gap-1.5 px-px pt-[5px]">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-[color:var(--app-transient-muted-text)]" role={loadFailed ? 'status' : undefined}>
               <Link2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {isLoading ? 'Checking…' : loadFailed ? 'Link unavailable' : 'No active link'}
             </span>

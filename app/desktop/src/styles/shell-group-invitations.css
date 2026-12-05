@@ -1,61 +1,36 @@
 .app-group-management-add-tabs {
-  border: 0;
-  box-shadow: none;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  width: 100%;
   padding: 2px;
   border-radius: 7px;
   background: var(--app-transient-raised-bg);
   margin: 9px 0 3px;
 }
 
-.app-group-management-add-tabs .app-filter-tab {
+.app-group-management-add-tabs button {
   border-radius: 6px;
-  box-shadow: none;
   background: transparent;
-  margin: 0;
   min-height: 24px;
   padding: 2px 6px;
   white-space: nowrap;
-  font: inherit;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   font-size: 11px;
   line-height: 16px;
   color: var(--app-transient-muted-text);
 }
 
-.app-group-management-add-tabs .app-filter-tab:hover,
-.app-group-management-add-tabs .app-filter-tab:focus-visible {
+.app-group-management-add-tabs button:hover,
+.app-group-management-add-tabs button:focus-visible {
   background: var(--app-transient-hover-bg);
 }
 
-.app-group-management-add-tabs .app-filter-tab-active {
+.app-group-management-add-tabs [aria-selected="true"] {
   background: var(--app-main-bg);
   color: var(--app-transient-text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgb(0 0 0 / .08);
-}
-
-
-.app-invite-pane {
-  padding: 2px 0 0;
-}
-
-.app-invite-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 5px 1px 0;
-}
-
-.app-invite-state {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  font-size: 11px;
-  color: var(--app-transient-muted-text);
 }
 
 .app-invite-action {

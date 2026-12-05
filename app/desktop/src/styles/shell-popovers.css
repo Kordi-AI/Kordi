@@ -360,8 +360,7 @@
   color: var(--app-transient-muted-text);
 }
 
-.app-group-management-member-actions,
-.app-group-management-add-panel {
+.app-group-management-member-actions {
   border-color: var(--app-transient-divider);
 }
 
