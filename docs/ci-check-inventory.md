@@ -21,7 +21,7 @@ consume. The runner is [`scripts/ci/run-check.mjs`](../scripts/ci/run-check.mjs)
 | `server` | `ci-rust.yml` | `pnpm check:server` | `ubuntu-latest` | cargo | 60 min | rustfmt, clippy, session/provider/tools/cloud-agent-runner/CLI/desktop-runtime/cloud-server tests |
 | `migrations` | `ci-rust.yml` | `pnpm check:migrations` | `ubuntu-latest` | cargo, pinned PostgreSQL | 45 min | database upgrade matrix, cloud agent runtime e2e, chat sync e2e |
 | `desktop` | `ci-platforms.yml` | `pnpm check:desktop` | `macos-15` | cargo, Xcode | 45 min | Tauri dependency surface, Tauri clippy, Tauri crate tests |
-| `ios` | `ci-platforms.yml` | `pnpm check:ios` | `xcode-27` | Xcode 27.0 | 30 min | unsigned iOS simulator compilation |
+| `ios` | `ci-platforms.yml` | `pnpm check:ios:test` | `xcode-27` | Xcode 27.0 | 60 min | unsigned iOS simulator compilation, KordiUnit test plan on an iPhone simulator |
 | `hygiene` | `ci-hygiene.yml` | `pnpm check:hygiene` | `ubuntu-latest` | node, pnpm, git | 15 min | privacy baseline, whitespace, maintainability ratchet, ESLint suppression ratchet, script tests |
 
 Selection paths per group are listed in the inventory. Groups without a
@@ -49,9 +49,14 @@ path filter (`always: true`) run for every change.
   `scripts/test-cloud-migrations.sh`: a `postgres:16.14-alpine` container by
   default, or `KORDI_MIGRATION_PG_BIN` when `scripts/prepare-ci-postgres.sh`
   prepared native binaries.
-- `ios` compiles the shared `Kordi Beta` scheme unsigned for the iOS Simulator
-  with `CODE_SIGNING_ALLOWED=NO` and `CODE_SIGNING_REQUIRED=NO`. No signing or
-  distribution credentials are required.
+- `ios` builds the shared `Kordi Beta` scheme and its tests unsigned for one
+  iPhone 17 Pro simulator with `CODE_SIGNING_ALLOWED=NO` and
+  `CODE_SIGNING_REQUIRED=NO`, then runs the `KordiUnit` test plan on it. On CI
+  `scripts/ci/run-ios-tests.sh` creates that simulator and deletes it; locally it
+  takes a machine-wide lock and reuses one shared simulator that it shuts down
+  afterwards (see [iOS development](ios-development.md)). No signing or
+  distribution credentials are required. `pnpm check:ios` still compiles the app
+  alone.
 
 ## Selection policy
 
@@ -131,6 +136,7 @@ pnpm check:server
 pnpm check:migrations
 pnpm check:desktop
 pnpm check:ios
+pnpm check:ios:test
 pnpm check:hygiene
 node scripts/ci/run-check.mjs ios --dry-run
 ```

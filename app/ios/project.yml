@@ -461,6 +461,13 @@ schemes:
       targets:
         - KordiTests
         - KordiDeletionUITests
+      # KordiAll keeps every target. CI runs KordiUnit; KordiHostedUI holds the
+      # window-hosted tests whose results still depend on timing.
+      testPlans:
+        - path: KordiAll.xctestplan
+          defaultPlan: true
+        - path: KordiUnit.xctestplan
+        - path: KordiHostedUI.xctestplan
     profile:
       config: Beta
     analyze:

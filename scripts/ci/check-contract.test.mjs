@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -150,6 +151,90 @@ test('check:ios compiles the shared Kordi Beta scheme unsigned for the simulator
   assert.match(command, /generic\/platform=iOS Simulator/);
   assert.match(command, /CODE_SIGNING_ALLOWED=NO/);
   assert.match(command, /CODE_SIGNING_REQUIRED=NO/);
+});
+
+test('check:ios:test runs the KordiUnit plan of the Kordi Beta scheme unsigned on a simulator', () => {
+  const groups = new Map(loadInventory().groups.map((group) => [group.id, group]));
+  assert.equal(groups.get('ios').command, 'pnpm check:ios:test');
+  assert.equal(scripts['check:ios:test'], 'bash scripts/ci/run-ios-tests.sh --plan KordiUnit');
+  assert.equal(scripts['check:ios:hosted'], 'bash scripts/ci/run-ios-tests.sh --plan KordiHostedUI');
+  const scheme = readFileSync(path.join(repoRoot, 'app/ios/Kordi.xcodeproj/xcshareddata/xcschemes/Kordi Beta.xcscheme'), 'utf8');
+  for (const plan of ['KordiAll', 'KordiUnit', 'KordiHostedUI']) {
+    assert.ok(existsSync(path.join(repoRoot, `app/ios/${plan}.xctestplan`)), `${plan}.xctestplan must exist`);
+    assert.match(scheme, new RegExp(`reference = "container:${plan}\\.xctestplan"`));
+  }
+  // The merge gate skips exactly the non-gating hosted tests; moving a test between
+  // the plans needs the owner's approval.
+  const testTarget = (plan) =>
+    JSON.parse(readFileSync(path.join(repoRoot, `app/ios/${plan}.xctestplan`), 'utf8')).testTargets[0];
+  const hosted = [
+    'CachedAgentHistoryViewportTests/testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition()',
+    'ConversationAgentSendIntegrationTests/testAgentMentionDuringInitialLoadDoesNotNeedNavigationToReveal()',
+    'ConversationHistoryLayoutIntegrationTests/testLongMessageCannotDrawIntoHeaderWhileScrolling()',
+    'ConversationHistoryLayoutIntegrationTests/testVisibleNavigationDoesNotClipMessagesBelowHeader()',
+    'ConversationSendMotionIntegrationTests/testShortChatSendDoesNotReverseDirection()',
+  ];
+  assert.deepEqual(testTarget('KordiUnit').skippedTests, hosted);
+  assert.deepEqual(testTarget('KordiHostedUI').selectedTests, hosted);
+  assert.equal(testTarget('KordiAll').skippedTests, undefined);
+
+  const printPlan = (env) => {
+    const result = spawnSync('bash', [path.join(repoRoot, 'scripts/ci/run-ios-tests.sh'), '--print-plan'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim().split('\n');
+  };
+  const home = path.join(os.tmpdir(), 'kordi-ios-home');
+  const local = printPlan({ GITHUB_ACTIONS: '', HOME: home, KORDI_IOS_TEST_LOCK_DIR: '' });
+  assert.equal(local[0], `lock: ${home}/Library/Caches/kordi-ios-tests/run.lock`);
+  assert.match(local[1], /^simulator: shared "Kordi iOS Tests" \(.*iPhone-17-Pro\), shut down after the run$/);
+  const ci = printPlan({ GITHUB_ACTIONS: 'true' });
+  assert.match(ci[0], /^simulator: new .*iPhone-17-Pro, deleted after the run$/);
+  const [build, run] = ci.filter((line) => line.startsWith('xcodebuild '));
+  for (const command of [build, run]) {
+    assert.match(command, /-scheme Kordi\\ Beta/);
+    assert.match(command, /-configuration Beta/);
+    assert.match(command, /-testPlan KordiUnit/);
+    assert.match(command, /CODE_SIGNING_ALLOWED=NO/);
+    assert.match(command, /CODE_SIGNING_REQUIRED=NO/);
+  }
+  assert.match(build, /platform=iOS Simulator,id=<simulator>.* ONLY_ACTIVE_ARCH=YES build-for-testing$/);
+  assert.match(run, /test-without-building$/);
+});
+
+test('local iOS test runs take one machine-wide lock and release it on every exit', (t) => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'kordi-ios-lock-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  // A stub xcrun reports no simulator runtime, so a run fails right after taking the lock.
+  const bin = path.join(temp, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'xcrun'), '#!/bin/sh\necho \'{"runtimes":[]}\'\n', { mode: 0o755 });
+  const lockRoot = path.join(temp, 'locks');
+  const lock = path.join(lockRoot, 'run.lock');
+  const run = (timeout) => spawnSync('bash', [path.join(repoRoot, 'scripts/ci/run-ios-tests.sh')], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    timeout,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_ACTIONS: '', KORDI_IOS_TEST_LOCK_DIR: lockRoot },
+  });
+
+  const ended = spawnSync('true').pid;
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(path.join(lock, 'pid'), String(ended));
+  const failed = run(30_000);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stdout, new RegExp(`removing a lock left by an ended iOS test run \\(process ${ended}\\)`));
+  assert.match(failed.stderr, /no available iOS runtime/);
+  assert.ok(!existsSync(lock), 'a failed run releases the lock');
+
+  mkdirSync(lock, { recursive: true });
+  writeFileSync(path.join(lock, 'pid'), String(process.pid));
+  const waiting = run(2_000);
+  assert.match(waiting.stdout, new RegExp(`waiting for another iOS test run \\(process ${process.pid}\\) to finish`));
+  assert.equal(readFileSync(path.join(lock, 'pid'), 'utf8'), String(process.pid), 'a waiting run leaves the holder\'s lock');
 });
 
 test('hygiene wrapper keeps local defaults and honors the explicit CI comparison', () => {

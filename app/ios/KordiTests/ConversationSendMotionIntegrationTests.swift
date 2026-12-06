@@ -373,8 +373,16 @@ final class ConversationLatestIndicatorIntegrationTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(200))
             XCTAssertEqual(model.conversations.first { $0.id == conversation.id }?.unreadCount, initialUnreadCount)
-            let target = ConversationTailScrollAnimator.targetOffset(in: scroll) - 60
-            scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            // The jump measures the tall reply, which grows the content below
+            // a fixed offset. Stop 60 pt above the measured bottom, as a drag would.
+            var bottom = ConversationTailScrollAnimator.targetOffset(in: scroll)
+            for _ in 0..<20 {
+                scroll.setContentOffset(CGPoint(x: 0, y: bottom - 60), animated: false)
+                try await Task.sleep(for: .milliseconds(100))
+                let measured = ConversationTailScrollAnimator.targetOffset(in: scroll)
+                if abs(measured - bottom) < 0.5 { break }
+                bottom = measured
+            }
             for _ in 0..<100 {
                 if model.conversations.first(where: { $0.id == conversation.id })?.unreadCount == 0 { break }
                 try await Task.sleep(for: .milliseconds(20))
@@ -700,8 +708,17 @@ final class ConversationHistoryLayoutIntegrationTests: XCTestCase {
         }
         let scroll = try XCTUnwrap(timelineScroll(in: controller.view))
         for fraction in [0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75, 1.0] {
-            let target = max(0, ConversationTailScrollAnimator.targetOffset(in: scroll)) * fraction
-            scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            // Move at most half a viewport per step, as a drag or fling does, so
+            // rows are measured on the way. One far jump lands on lazy height
+            // estimates that no user scroll produces.
+            for _ in 0..<200 {
+                let target = max(0, ConversationTailScrollAnimator.targetOffset(in: scroll)) * fraction
+                let delta = target - scroll.contentOffset.y
+                if abs(delta) < 1 { break }
+                let step = min(scroll.bounds.height / 2, abs(delta))
+                scroll.setContentOffset(CGPoint(x: 0, y: scroll.contentOffset.y + (delta < 0 ? -step : step)), animated: false)
+                try await Task.sleep(for: .milliseconds(20))
+            }
             try await Task.sleep(for: .milliseconds(400))
             let viewport = scroll.convert(scroll.bounds, to: window).insetBy(dx: 0, dy: 20)
             let frames = messages.compactMap { message in

@@ -1,0 +1,40 @@
+{
+  "configurations" : [
+    {
+      "id" : "B6D84F1A-2C7E-4A39-9F05-6E3B1D8C2A57",
+      "name" : "Default",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : false,
+    "commandLineArgumentEntries" : [
+      {
+        "argument" : "--preview-data"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Kordi.xcodeproj",
+      "identifier" : "D5F4FA76E42E729EF0631448",
+      "name" : "Kordi"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "selectedTests" : [
+        "CachedAgentHistoryViewportTests\/testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition()",
+        "ConversationAgentSendIntegrationTests\/testAgentMentionDuringInitialLoadDoesNotNeedNavigationToReveal()",
+        "ConversationHistoryLayoutIntegrationTests\/testLongMessageCannotDrawIntoHeaderWhileScrolling()",
+        "ConversationHistoryLayoutIntegrationTests\/testVisibleNavigationDoesNotClipMessagesBelowHeader()",
+        "ConversationSendMotionIntegrationTests\/testShortChatSendDoesNotReverseDirection()"
+      ],
+      "target" : {
+        "containerPath" : "container:Kordi.xcodeproj",
+        "identifier" : "31BA3E20115AC90B477CB0A8",
+        "name" : "KordiTests"
+      }
+    }
+  ],
+  "version" : 1
+}

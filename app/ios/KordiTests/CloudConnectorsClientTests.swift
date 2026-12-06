@@ -468,7 +468,9 @@ final class CloudConnectorsClientTests: XCTestCase {
             XCTAssertEqual((error as? ConnectorsClientError)?.message, "Google Calendar did not grant act access.")
         }
 
-        let full = Self.summaryJSON(grantedScopeIds: Self.calendarIds)
+        // Calendar connects read only, so a complete act grant holds the read and act scopes.
+        let calendar = ConnectorsModel.definition(.googleCalendar)
+        let full = Self.summaryJSON(grantedScopeIds: (calendar.readScopes + calendar.actScopes).map(\.id))
         ConnectorsURLProtocol.stub("POST", "/v1/cloud/connectors/oauth/complete", #"{"connector":\#(full)}"#)
         ConnectorsURLProtocol.stub("GET", "/v1/cloud/connectors", Self.listBody([full]))
         let state = try await client.grantAct(.googleCalendar)

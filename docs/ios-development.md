@@ -103,6 +103,33 @@ xcodebuild \
 
 Replace the simulator name with one returned by `xcrun simctl list devices available`.
 
+The `Kordi Beta` scheme has three test plans:
+
+| Plan | Contents | Run with |
+| --- | --- | --- |
+| `KordiAll` (default) | `KordiTests` and `KordiDeletionUITests` | Xcode, or `xcodebuild test -scheme 'Kordi Beta'` |
+| `KordiUnit` | `KordiTests` except the hosted tests listed in `KordiHostedUI` | `pnpm check:ios:test` (the CI merge gate) |
+| `KordiHostedUI` | Window-hosted tests whose results still depend on timing | `pnpm check:ios:hosted` (reported in CI, not gating) |
+
+Both commands build unsigned into `.build/ios` for one iPhone 17 Pro simulator
+and keep the result bundle in `.build/ios-test-results/<plan>.xcresult`. A test
+moves between `KordiUnit` and `KordiHostedUI` only with the owner's approval;
+keep the two lists identical.
+
+On a workstation, `scripts/ci/run-ios-tests.sh` runs one iOS test run at a time
+across all checkouts. It takes the lock
+`~/Library/Caches/kordi-ios-tests/run.lock`, prints "waiting for another iOS
+test run" while another run holds it, and releases it on every exit, including
+failures and Ctrl-C. A lock whose process has ended is removed. The run reuses
+one shared simulator named "Kordi iOS Tests" on the newest runtime that supports
+the device, creating it only when it is missing, removes the previous run's app
+data, and shuts the simulator down when the run ends. Use these commands for
+local iOS test runs instead of starting `xcodebuild test` on your own simulator.
+On CI (`GITHUB_ACTIONS`) each run creates a simulator and deletes it.
+`KORDI_IOS_TEST_LOCK_DIR`, `KORDI_IOS_SIMULATOR_NAME`,
+`KORDI_IOS_SIMULATOR_RUNTIME` and `KORDI_IOS_DERIVED_DATA` override the
+defaults.
+
 ## Preview data and UI states
 
 Launch arguments keep visual work deterministic and prevent accidental production writes.
