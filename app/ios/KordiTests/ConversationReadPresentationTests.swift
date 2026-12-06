@@ -856,9 +856,11 @@ final class ConversationReadPresentationTests: XCTestCase {
         XCTAssertTrue(source.contains(".offset(x: displayedOffset)"))
         XCTAssertTrue(source.contains(".zIndex(1)"))
         XCTAssertTrue(source.contains("ChatRowSwipeMotion.settlingAnimation(reduceMotion: reduceMotion)"))
+        // Every row tap target closes an open swipe first, including the session
+        // timestamp column beside fork buttons.
         XCTAssertEqual(
             source.components(separatedBy: "guard !dismissActiveSwipeActions() else { return }").count - 1,
-            6
+            7
         )
         XCTAssertFalse(source.contains(".swipeActions(edge:"))
     }
@@ -1024,7 +1026,7 @@ final class ConversationReadPresentationTests: XCTestCase {
         XCTAssertTrue(rowSource.contains("value: isExpanded"))
     }
 
-    func testPinRebuildsOnlyTheActiveChatListLayouts() throws {
+    func testPinReordersTheChatListsWithoutRebuildingThem() throws {
         let source = try String(
             contentsOf: URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()
@@ -1033,11 +1035,28 @@ final class ConversationReadPresentationTests: XCTestCase {
             encoding: .utf8
         )
 
-        XCTAssertTrue(source.contains("private var pinLayoutIdentity: [String]"))
-        XCTAssertTrue(source.contains("model.pinnedSessionIds.map { \"session:"))
-        XCTAssertTrue(source.contains("model.pinnedGroupSpaceIds.map { \"group:"))
-        XCTAssertEqual(source.components(separatedBy: ".id(pinLayoutIdentity)").count - 1, 2)
+        // Pins reorder rows in place. A list identity keyed on pins rebuilt the
+        // whole list, which could invalidate it during a pull-to-refresh rebound.
+        XCTAssertFalse(source.contains("pinLayoutIdentity"))
         XCTAssertFalse(source.contains("listLayoutIdentity"))
+        // Chats: pinned people and groups sort first.
+        let flattened = source.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        XCTAssertTrue(flattened.contains(
+            "let leftPinned = $0.isPinned( sessionIds: model.pinnedSessionIds, groupSpaceIds: model.pinnedGroupSpaceIds )"
+        ))
+        XCTAssertTrue(flattened.contains("if leftPinned != rightPinned { return leftPinned }"))
+        // Agents: the list sections follow the pinned sessions.
+        XCTAssertTrue(flattened.contains("collapsedForks: collapsedAgentForkParentIds, pinned: model.pinnedSessionIds)"))
+        let pinned = AgentSessionFactory.makeDefault(ownAccountId: "owner", randomId: "pinned")
+        let other = AgentSessionFactory.makeDefault(ownAccountId: "owner", randomId: "other")
+        let pinnedSections = ChatProjectSections.build(conversations: [other, pinned], devices: [], search: "",
+            collapsedForks: [], pinned: [pinned.sessionId])
+        XCTAssertEqual(pinnedSections.map(\.id), ["pinned", "recents"])
+        XCTAssertEqual(pinnedSections.first?.sessions.map(\.id), [pinned.id])
+        let unpinnedSections = ChatProjectSections.build(conversations: [other, pinned], devices: [], search: "",
+            collapsedForks: [], pinned: [])
+        XCTAssertEqual(unpinnedSections.map(\.id), ["recents"])
+        XCTAssertEqual(Set(unpinnedSections.first?.sessions.map(\.id) ?? []), [pinned.id, other.id])
     }
 
     func testContactsRemainVisibleWithoutAChatAndProfileUsesDirectChatAction() throws {
@@ -1047,10 +1066,6 @@ final class ConversationReadPresentationTests: XCTestCase {
             .appendingPathComponent("Kordi/Features")
         let contacts = try String(
             contentsOf: root.appendingPathComponent("Contacts/ContactsView.swift"),
-            encoding: .utf8
-        )
-        let details = try String(
-            contentsOf: root.appendingPathComponent("Conversation/SessionDetailSheet.swift"),
             encoding: .utf8
         )
         let app = try String(
@@ -1065,8 +1080,13 @@ final class ConversationReadPresentationTests: XCTestCase {
         XCTAssertTrue(contacts.contains(".navigationDestination(for: ConversationSummary.self)"))
         XCTAssertFalse(contacts.contains("selectedConversation"))
         XCTAssertTrue(app.contains("ContactsView()"))
-        XCTAssertTrue(details.contains("case .person: [.call, .video, .mute, .chat]"))
-        XCTAssertFalse(details.contains("case .person: [.call, .video, .mute, .more]"))
+        let person = ConversationSummary(
+            id: "person:acct_peer", kind: .person, peerAccountId: "acct_peer", agentId: nil,
+            ownerDisplayName: "Peer", displayName: "Peer", lastMessage: "",
+            lastActivityAt: .distantPast, unreadCount: 0, avatarSource: nil, agentActivity: nil,
+            sessionId: "session:direct-person:acct_me:acct_peer"
+        )
+        XCTAssertEqual(SessionHeroAction.items(for: person), [.call, .video, .mute, .chat])
     }
 
     func testReactionChipOverlapsTheBubbleWithoutShrinkingItsTouchTarget() {

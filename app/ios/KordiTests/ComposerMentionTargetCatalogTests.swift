@@ -193,7 +193,10 @@ final class ComposerMentionTargetCatalogTests: XCTestCase {
             sharedAgents: sharedAgents
         )
 
-        XCTAssertEqual(targets.filter { $0.kind == .agent }.count, 8)
+        // Seven member agents and the viewer's default agent. The Facilitator, listed in every
+        // group, is covered by its own tests.
+        XCTAssertEqual(targets.filter { $0.kind == .agent && !$0.isFacilitator }.count, 8)
+        XCTAssertEqual(targets.filter(\.isFacilitator).map(\.id), [KordiSystemAgentIdentity.mentionTargetId])
         XCTAssertEqual(targets.filter { $0.kind == .person }.map(\.accountId), ["acct_group_only"])
         XCTAssertFalse(targets.contains { $0.accountId == "acct_outside" })
     }
@@ -604,7 +607,7 @@ final class ComposerMentionTargetCatalogTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            Set(targets.filter { $0.kind == .agent }.map(\.id)),
+            Set(targets.filter { $0.kind == .agent && !$0.isFacilitator }.map(\.id)),
             ["agent:cloud-agent:acct_me", "agent:cloud-agent:acct_contact"]
         )
         XCTAssertFalse(targets.contains { $0.agentId == "cloud-agent:acct_group_only" })
@@ -820,7 +823,8 @@ final class ComposerMentionTargetCatalogTests: XCTestCase {
             ownerAccountId: owner,
             ownerDisplayName: ownerName,
             name: "Kordi",
-            avatar: mentionTestAgentAvatar(entityId: "cloud-agent:\(owner)"),
+            // Avatar seeds hold only letters, digits, "-" and "_", as the server generates them.
+            avatar: mentionTestAgentAvatar(entityId: "cloud-agent:\(owner)", seed: "agent-\(owner)"),
             isDefaultAgent: true
         )
     }
@@ -999,13 +1003,13 @@ private func mentionTestAvatar(
     )
 }
 
-private func mentionTestAgentAvatar(entityId: String) -> CanonicalAvatarDescriptor {
+private func mentionTestAgentAvatar(entityId: String, seed: String? = nil) -> CanonicalAvatarDescriptor {
     CanonicalAvatarDescriptor(
         entityType: "agent",
         entityId: entityId,
         source: "generated",
         style: CanonicalAvatarSystem.agentStyle,
-        seed: entityId,
+        seed: seed ?? entityId,
         rendererVersion: CanonicalAvatarSystem.rendererVersion,
         uploadedAsset: nil,
         version: 1,

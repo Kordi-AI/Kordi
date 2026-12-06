@@ -70,7 +70,12 @@ struct AgentThreadBoundaryTests {
         default: .done
         }
         #expect(thread.agentState == expected)
-        if state != "processing" { #expect(thread.replies.first?.text == "THREAD_ONLY_RESULT") }
+        // The requester does not own the agent, so a failure reads as the neutral line.
+        if state == "failed" {
+            #expect(thread.replies.first?.text == "Owner's Kordi couldn't reply.")
+        } else if state != "processing" {
+            #expect(thread.replies.first?.text == "THREAD_ONLY_RESULT")
+        }
     }
 }
 

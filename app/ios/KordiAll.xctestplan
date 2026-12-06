@@ -1,0 +1,41 @@
+{
+  "configurations" : [
+    {
+      "id" : "9C3F2B64-5E0A-4C8D-9B1E-7A2D4F6C8E10",
+      "name" : "Default",
+      "options" : {}
+    }
+  ],
+  "defaultOptions" : {
+    "codeCoverage" : true,
+    "commandLineArgumentEntries" : [
+      {
+        "argument" : "--preview-data"
+      }
+    ],
+    "targetForVariableExpansion" : {
+      "containerPath" : "container:Kordi.xcodeproj",
+      "identifier" : "D5F4FA76E42E729EF0631448",
+      "name" : "Kordi"
+    }
+  },
+  "testTargets" : [
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Kordi.xcodeproj",
+        "identifier" : "31BA3E20115AC90B477CB0A8",
+        "name" : "KordiTests"
+      }
+    },
+    {
+      "parallelizable" : false,
+      "target" : {
+        "containerPath" : "container:Kordi.xcodeproj",
+        "identifier" : "61A350220BDFF31B94A7D428",
+        "name" : "KordiDeletionUITests"
+      }
+    }
+  ],
+  "version" : 1
+}

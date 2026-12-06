@@ -30,6 +30,18 @@
       shouldUseLaunchSchemeArgsEnv = "NO"
       codeCoverageEnabled = "YES"
       onlyGenerateCoverageForSpecifiedTargets = "NO">
+      <TestPlans>
+         <TestPlanReference
+            default = "YES"
+            reference = "container:KordiAll.xctestplan">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:KordiUnit.xctestplan">
+         </TestPlanReference>
+         <TestPlanReference
+            reference = "container:KordiHostedUI.xctestplan">
+         </TestPlanReference>
+      </TestPlans>
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
