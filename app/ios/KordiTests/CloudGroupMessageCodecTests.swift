@@ -401,7 +401,15 @@ final class CloudGroupMessageCodecTests: XCTestCase {
         )
         XCTAssertEqual(projected.first?.backgroundAgentSessions.first?.sessionId, "session-child")
         XCTAssertEqual(projected.first?.backgroundAgentSessions.first?.state, .running)
-        XCTAssertEqual(projected.first?.senderOwnerName, "Alex")
+        // The owner reads their own agent as "You"; other members read the owner's name.
+        XCTAssertEqual(projected.first?.senderOwnerName, "You")
+        let seenByPeer = AppModel.mapGroupMessages(
+            [groupWire(id: "wire-agent-response", body: body, to: "acct_peer")],
+            conversation: conversation,
+            ownAccountId: "acct_peer"
+        )
+        XCTAssertEqual(seenByPeer.first?.senderOwnerName, "Alex")
+        XCTAssertEqual(seenByPeer.first?.backgroundAgentSessions.first?.sessionId, "session-child")
     }
 
     func testGroupMemberJoinsRoundTripProjectAndDeduplicateReplay() throws {
