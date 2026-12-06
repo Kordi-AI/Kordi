@@ -189,9 +189,15 @@ struct MessageGestureRegistrationTests {
     let scrollEnd = try #require(source.range(of: ".modifier(ConversationScrollAnchorPolicy(", range: end.upperBound..<source.endIndex))
     let container = source[end.upperBound..<scrollEnd.lowerBound]
     #expect(container.contains("ConversationScrollCommandBridge("))
-    #expect(container.contains("alignment: timeline.isEmpty ? .top : .bottom"))
+    // Short chats sit at the bottom; empty, trajectory-pinned and thread timelines start at the top.
+    let flattenedContainer = container.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    #expect(flattenedContainer.contains(
+        "alignment: timeline.isEmpty || trajectoryViewport.isPinned || scopedThreadRootMessageID != nil ? .top : .bottom"
+    ))
     #expect(source.contains(".defaultScrollAnchor(.bottom, for: .alignment)"))
-    #expect(source.contains(".defaultScrollAnchor(.bottom, for: .sizeChanges)"))
+    // Keyboard and input resizing keep the bottom visible unless a trajectory row is pinned open.
+    #expect(source.contains(".defaultScrollAnchor(preservesTrajectoryPosition ? .top : .bottom, for: .sizeChanges)"))
+    #expect(source.contains(".modifier(ConversationScrollAnchorPolicy(preservesTrajectoryPosition: trajectoryViewport.isPinned))"))
     let rowsStart = try #require(content.range(of: "ForEach(visibleTimelineRows)"))
     let rowWrapper = try #require(content.range(of: "VStack(spacing: 0)", range: rowsStart.upperBound..<content.endIndex))
     let unreadDivider = try #require(content.range(of: "if scopedThreadRootMessageID != nil, showsThreadUnreadDivider", range: rowsStart.upperBound..<content.endIndex))

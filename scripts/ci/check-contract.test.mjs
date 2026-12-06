@@ -152,6 +152,34 @@ test('check:ios compiles the shared Kordi Beta scheme unsigned for the simulator
   assert.match(command, /CODE_SIGNING_REQUIRED=NO/);
 });
 
+test('check:ios:test runs the KordiUnit plan of the Kordi Beta scheme unsigned on a new simulator', () => {
+  const groups = new Map(loadInventory().groups.map((group) => [group.id, group]));
+  assert.equal(groups.get('ios').command, 'pnpm check:ios:test');
+  assert.equal(scripts['check:ios:test'], 'bash scripts/ci/run-ios-tests.sh --plan KordiUnit');
+  assert.equal(scripts['check:ios:hosted'], 'bash scripts/ci/run-ios-tests.sh --plan KordiHostedUI');
+  const scheme = readFileSync(path.join(repoRoot, 'app/ios/Kordi.xcodeproj/xcshareddata/xcschemes/Kordi Beta.xcscheme'), 'utf8');
+  for (const plan of ['KordiAll', 'KordiUnit', 'KordiHostedUI']) {
+    assert.ok(existsSync(path.join(repoRoot, `app/ios/${plan}.xctestplan`)), `${plan}.xctestplan must exist`);
+    assert.match(scheme, new RegExp(`reference = "container:${plan}\\.xctestplan"`));
+  }
+
+  const result = spawnSync('bash', [path.join(repoRoot, 'scripts/ci/run-ios-tests.sh'), '--print-plan'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const [build, run] = result.stdout.trim().split('\n');
+  for (const command of [build, run]) {
+    assert.match(command, /-scheme Kordi\\ Beta/);
+    assert.match(command, /-configuration Beta/);
+    assert.match(command, /-testPlan KordiUnit/);
+    assert.match(command, /CODE_SIGNING_ALLOWED=NO/);
+    assert.match(command, /CODE_SIGNING_REQUIRED=NO/);
+  }
+  assert.match(build, /generic\/platform=iOS Simulator.* build-for-testing$/);
+  assert.match(run, /test-without-building$/);
+});
+
 test('hygiene wrapper keeps local defaults and honors the explicit CI comparison', () => {
   const wrapper = path.join(repoRoot, 'scripts/ci/run-hygiene.sh');
   assert.match(scripts['check:hygiene'], /run-hygiene\.sh/);

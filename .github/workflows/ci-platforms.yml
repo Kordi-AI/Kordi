@@ -85,11 +85,11 @@ jobs:
         run: pnpm check:desktop
 
   ios:
-    name: iOS simulator compile
+    name: iOS simulator compile and unit tests
     needs: plan
     if: needs.plan.outputs.ios == 'true'
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -125,8 +125,24 @@ jobs:
           sudo xcode-select -s "$pinned"
           xcodebuild -version
 
-      - name: Run iOS checks
-        run: pnpm check:ios
+      - name: Run iOS unit tests
+        run: pnpm check:ios:test
+
+      # Window-hosted keyboard and scroll tests depend on test order and timing.
+      # They run in their own host process and report without gating the merge.
+      - name: Run hosted iOS UI tests (not gating)
+        id: hosted
+        continue-on-error: true
+        run: pnpm check:ios:hosted
+
+      - name: Upload iOS test results
+        if: failure() || steps.hosted.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ios-test-results
+          path: .build/ios-test-results
+          retention-days: 7
+          if-no-files-found: ignore
 
   completion:
     name: Complete platform results

@@ -329,7 +329,7 @@ final class CloudAPIClientAccountActivationTests: XCTestCase {
     }
 
     func testSessionPinPathEncodesTheSessionExactlyOnce() async throws {
-        SessionPinMutationURLProtocol.request = nil
+        SessionPinMutationURLProtocol.requests = []
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [SessionPinMutationURLProtocol.self]
         let client = CloudAPIClient(
@@ -344,15 +344,18 @@ final class CloudAPIClientAccountActivationTests: XCTestCase {
             scope: "private"
         )
 
-        let url = try XCTUnwrap(SessionPinMutationURLProtocol.request?.url)
-        let path = try XCTUnwrap(
-            URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
-        )
-        XCTAssertEqual(
-            path,
-            "/v1/cloud/sessions/session%3Adirect-person%3Aacct_a%3Aacct_b/pin"
-        )
-        XCTAssertFalse(path.contains("%253A"))
+        // The update is followed by a pin history read; both paths encode the session once.
+        let paths = try SessionPinMutationURLProtocol.requests.map { request in
+            let url = try XCTUnwrap(request.url)
+            return "\(request.httpMethod ?? "") " + (try XCTUnwrap(
+                URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath
+            ))
+        }
+        XCTAssertEqual(paths, [
+            "PUT /v1/cloud/sessions/session%3Adirect-person%3Aacct_a%3Aacct_b/pin",
+            "GET /v1/cloud/sessions/session%3Adirect-person%3Aacct_a%3Aacct_b/pin-history",
+        ])
+        XCTAssertFalse(paths.contains { $0.contains("%253A") })
     }
 }
 
@@ -693,13 +696,13 @@ private final class LegacySupportDeletionURLProtocol: URLProtocol {
 }
 
 private final class SessionPinMutationURLProtocol: URLProtocol {
-    static var request: URLRequest?
+    static var requests: [URLRequest] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        Self.request = request
+        Self.requests.append(request)
         let payload = Data(
             #"{"pin":{"sessionId":"session:direct-person:acct_a:acct_b","sharedMessageId":null,"privateMessageId":"message-1","effectiveMessageId":"message-1","updatedAt":"2026-08-24T12:00:00Z"}}"#.utf8
         )
@@ -719,6 +722,9 @@ private final class SessionPinMutationURLProtocol: URLProtocol {
 
 final class SignupAvatarPreviewTests: XCTestCase {
     func testSignupPreviewUsesThePinnedLoreleiRenderer() throws {
+        // Stored human descriptors keep the lorelei style; their preview images render
+        // as Boring Avatars Marble under a new path that avoids old immutable caches.
+        XCTAssertEqual(CanonicalAvatarSystem.humanStyle, "lorelei")
         let preview = try XCTUnwrap(CanonicalAvatarSystem.previewURL(
             style: CanonicalAvatarSystem.humanStyle,
             seed: "signup_seed",
@@ -726,7 +732,7 @@ final class SignupAvatarPreviewTests: XCTestCase {
         ))
         XCTAssertEqual(
             preview.absoluteString,
-            "http://127.0.0.1:17081/v1/avatars/preview/lorelei/signup_seed.png"
+            "http://127.0.0.1:17081/v1/avatars/preview/boring-marble-v1/signup_seed.png"
         )
     }
 

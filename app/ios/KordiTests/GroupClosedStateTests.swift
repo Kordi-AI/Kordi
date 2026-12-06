@@ -95,10 +95,28 @@ final class GroupClosedStateTests: XCTestCase {
     @MainActor
     func testCreatorKeepsTheGroupAfterClosingIt() async throws {
         let model = AppModel(previewMode: true, previewLaunchFlow: false)
-        let accountId = model.account?.accountId
-        let space = GroupSpaceCatalog.build(conversations: model.conversations, ownAccountId: accountId ?? "")
+        let accountId = try XCTUnwrap(model.account?.accountId)
+        // Preview data makes this account an ordinary member unless launched with
+        // --preview-group-admin, so the closing creator sees the same group as its admin.
+        let adminView = model.conversations.filter { $0.kind == .group }.map { group in
+            ConversationSummary(
+                id: group.id, kind: group.kind, peerAccountId: group.peerAccountId, agentId: group.agentId,
+                ownerDisplayName: group.ownerDisplayName, displayName: group.displayName,
+                lastMessage: group.lastMessage, lastActivityAt: group.lastActivityAt,
+                unreadCount: group.unreadCount, avatarSource: group.avatarSource,
+                agentActivity: group.agentActivity, sessionId: group.sessionId,
+                groupSpaceId: group.groupSpaceId,
+                groupParticipants: group.groupParticipants.map { member in
+                    member.accountId == accountId
+                        ? CloudGroupParticipant(accountId: member.accountId, displayName: member.displayName,
+                            avatarUrl: member.avatarUrl, role: "admin")
+                        : member
+                }
+            )
+        }
+        let space = GroupSpaceCatalog.build(conversations: adminView, ownAccountId: accountId)
             .first { $0.canManage(accountId: accountId) }
-        let manageable = try XCTUnwrap(space, "Preview data has no group this account can manage.")
+        let manageable = try XCTUnwrap(space, "Preview data has no group.")
 
         let closed = await model.dissolveGroupSpace(manageable)
 

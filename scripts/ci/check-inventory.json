@@ -183,9 +183,9 @@
     },
     {
       "id": "ios",
-      "title": "iOS simulator compilation",
+      "title": "iOS simulator compilation and unit tests",
       "workflow": "ci-platforms.yml",
-      "command": "pnpm check:ios",
+      "command": "pnpm check:ios:test",
       "runner": "xcode-27",
       "prerequisites": ["xcode"],
       "paths": [
@@ -198,8 +198,8 @@
       ],
       "always": false,
       "serial": false,
-      "timeoutMinutes": 45,
-      "outputs": ["unsigned iOS simulator compilation"]
+      "timeoutMinutes": 60,
+      "outputs": ["unsigned iOS simulator compilation", "KordiUnit test plan on an iPhone simulator"]
     },
     {
       "id": "hygiene",

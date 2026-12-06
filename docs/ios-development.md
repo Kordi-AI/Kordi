@@ -103,6 +103,19 @@ xcodebuild \
 
 Replace the simulator name with one returned by `xcrun simctl list devices available`.
 
+The `Kordi Beta` scheme has three test plans:
+
+| Plan | Contents | Run with |
+| --- | --- | --- |
+| `KordiAll` (default) | `KordiTests` and `KordiDeletionUITests` | Xcode, or `xcodebuild test -scheme 'Kordi Beta'` |
+| `KordiUnit` | `KordiTests` except the hosted tests listed in `KordiHostedUI` | `pnpm check:ios:test` (the CI merge gate) |
+| `KordiHostedUI` | Window-hosted keyboard and scroll tests that depend on test order and timing | `pnpm check:ios:hosted` (reported in CI, not gating) |
+
+Both commands build unsigned into `.build/ios`, create an iPhone 17 Pro
+simulator for the run, delete it afterwards, and keep the result bundle in
+`.build/ios-test-results/<plan>.xcresult`. A test moves between `KordiUnit` and
+`KordiHostedUI` only with the owner's approval; keep the two lists identical.
+
 ## Preview data and UI states
 
 Launch arguments keep visual work deterministic and prevent accidental production writes.

@@ -60,6 +60,8 @@
     "check:migrations": "bash scripts/test-cloud-migrations.sh",
     "check:desktop": "pnpm check:omp && bash scripts/prepare-tauri-sidecar-placeholders.sh && node scripts/check-desktop-dependency-surface.mjs && cargo clippy -p kordi-desktop --all-targets -- -D warnings && cargo test -p kordi-desktop --no-default-features && cargo test -p kordi-cli --no-default-features --features desktop-runtime omp_ --lib",
     "check:ios": "xcodebuild -project app/ios/Kordi.xcodeproj -scheme 'Kordi Beta' -configuration Beta -destination 'generic/platform=iOS Simulator' -derivedDataPath .build/ios CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build",
+    "check:ios:test": "bash scripts/ci/run-ios-tests.sh --plan KordiUnit",
+    "check:ios:hosted": "bash scripts/ci/run-ios-tests.sh --plan KordiHostedUI",
     "check:hygiene": "bash scripts/ci/run-hygiene.sh",
     "check:whitespace": "bash scripts/check-hygiene.sh",
     "check:english": "bash scripts/check-english-only-diff.sh",

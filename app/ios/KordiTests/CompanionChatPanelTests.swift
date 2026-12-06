@@ -135,7 +135,8 @@ struct ConversationBoundaryTests {
 @Test func threadViewsEnableOnlyActualReplyQuotes() throws {
     let source = try String(contentsOf: URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Kordi/Features/Conversation/ConversationView.swift"),encoding:.utf8)
-    #expect(source.contains("replySourceMessage: message.quotedReplyMessageId.flatMap"))
+    #expect(source.contains("let replySource = message.quotedReplyMessageId.flatMap { messageReferences.message(for: $0) }"))
+    #expect(source.contains("replySourceMessage: replySource,"))
     #expect(source.contains("allowsQuotedReplies: conversation.kind.supportsQuotedReplies"))
     #expect(!source.contains("allowsQuotedReplies: scopedThreadRootMessageID == nil"))
 }
@@ -260,9 +261,9 @@ struct ConversationBoundaryTests {
     let callbacks = try #require(source.range(of: ".modifier(MentionPresentationModifier(", range: row.upperBound..<source.endIndex))
     let display = source[row.lowerBound..<callbacks.lowerBound]
     let caller = source[body.lowerBound..<row.lowerBound]
-    #expect(caller.contains("let renderedMessages = allMessages"))
+    #expect(caller.contains("let renderedMessages = PlanCardTranscriptResolution.apply(to: allMessages)"))
     #expect(caller.contains("let projection = MessageThreadProjection(messages: renderedMessages)"))
-    #expect(caller.contains("Dictionary(uniqueKeysWithValues: renderedMessages.map"))
+    #expect(caller.contains("let messageReferences = projection.messageReferences"))
     #expect(caller.contains("let threadReadCursors = model.threadReadCursors[conversation.sessionId]"))
     #expect(!caller.contains("model.threadReadCursors[conversation.sessionId] ?? [:]"))
     #expect(caller.contains("let thread = projection.threadsByRootID[message.id]"))
@@ -354,7 +355,10 @@ struct ConversationBoundaryTests {
     #expect(!main.contains(".inspector(isPresented: $showsCompanionPanel)"))
     #expect(main.contains("if !showsCompanionPanel {"))
     #expect(main.contains("showsNavigationChrome ? .visible : .automatic"))
-    #expect(page.contains("Back to conversation"))
+    // The pushed page returns through the system back button in its navigation bar.
+    #expect(page.contains(".navigationTitle(\"Ask Agent\")"))
+    #expect(page.contains(".toolbar(.visible, for: .navigationBar)"))
+    #expect(!page.contains(".navigationBarBackButtonHidden(true)"))
     #expect(page.contains("Only you · Agent session"))
     #expect(!page.contains(".presentationDetents") && !page.contains(".inspectorColumnWidth"))
 }
@@ -531,7 +535,10 @@ final class CompanionChatPanelTests: XCTestCase {
         let field = source[start.lowerBound..<end.lowerBound]
 
         XCTAssertTrue(field.contains(".frame(height: messageFieldHeight, alignment: .bottom)"))
-        XCTAssertTrue(field.contains(".transaction { $0.disablesAnimations = true }"))
+        // One send button stays pinned to the bottom trailing corner and glides between
+        // the one-line and expanded layouts instead of cross-fading two copies.
+        let flattened = field.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        XCTAssertTrue(flattened.contains(".overlay(alignment: .bottomTrailing) { sendButton .padding(.trailing, 8)"))
     }
 
     func testComposerTextOnlyAvoidsTheVisibleControls() {

@@ -172,8 +172,9 @@ struct SessionActivityCancellationTests {
         let activityEnd = try #require(source.range(of: "func lookupContact(", range: activityStart.upperBound..<source.endIndex))
         let activity = source[activityStart.lowerBound..<activityEnd.lowerBound]
         #expect(activity.contains("guard !Task.isCancelled, let token, let accountId = account?.accountId"))
-        #expect(activity.contains("guard !Task.isCancelled, self.token == token, account?.accountId == accountId"))
-        #expect(activity.contains("guard self.token == token, account?.accountId == accountId,"))
+        // A rotated access token keeps the same sign-in, so results are checked against the session identity.
+        #expect(activity.contains("guard !Task.isCancelled, sessionIdentity.contains(token), account?.accountId == accountId"))
+        #expect(activity.contains("guard sessionIdentity.contains(token), account?.accountId == accountId,"))
         #expect(activity.contains("CloudTransportErrorPolicy.shouldSurface(error, taskIsCancelled: Task.isCancelled)"))
     }
 }
