@@ -149,7 +149,9 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // The Beta 11 provider catalog and release highlights bring desktop to 6066.64 kB.
 // The private scheduling card, its account-scoped reads, and review controls add about 8 kB.
 // General personal-context review and exact-text handoffs add up to 4 kB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_081_000;
+// The split pane header (one seam, the flat titlebar tab, the hover-only grip and the transcript top fade)
+// adds 1.1 kB (6081.8 kB measured in the CI browser build), so it moves to 6.083 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_083_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
@@ -226,7 +228,8 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // Removing the retired in-app sign-in form removes 16.5 kB there (6098.2 kB measured locally), so it moves to 6.101 MB.
 // The same catalog and highlights bring the web application to 6119.21 kB.
 // The browser uses the same private scheduling flow as the desktop transcript.
-const MAX_WEB_APP_DIST_BYTES = 6_134_000;
+// The same split pane header styles add 1.1 kB there (6133.9 kB with the CI build settings), so it moves to 6.136 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_136_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;
