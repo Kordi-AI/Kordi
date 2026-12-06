@@ -1556,7 +1556,9 @@ struct ConversationView: View {
         VStack(spacing: 0) {
             if messageLayout == .threads {
                 if presentation.showsDateDivider || row.offset == 0 { ThreadDateDivider(date: message.createdAt) }
-            } else if message.messageKind == "session_pin_activity" || presentation.showsTimestamp {
+                // Messages show their own time; an event that opens a period gets a clock time.
+                if message.isSystemNotice && presentation.showsTimestamp { ConversationTimestampDivider(date: message.createdAt, clockOnly: true) }
+            } else if presentation.showsTimestamp {
                 ConversationTimestampDivider(date: message.createdAt)
             }
 
@@ -3620,7 +3622,8 @@ enum ConversationTimestampFormatter {
         now: Date = Date(),
         calendar: Calendar = .current,
         locale: Locale = .current,
-        detailed: Bool = false
+        detailed: Bool = false,
+        clockOnly: Bool = false
     ) -> String {
         let timeFormatter = formatter(template: "jm", calendar: calendar, locale: locale)
         let time = timeFormatter.string(from: date)
@@ -3633,6 +3636,7 @@ enum ConversationTimestampFormatter {
             let weekday = formatter(template: "EEEE", calendar: calendar, locale: locale).string(from: date)
             return "\(yearPrefix)\(month)/\(day) \(weekday) \(time)"
         }
+        if clockOnly { return time }
 
         let dayDistance = calendar.dateComponents(
             [.day],
@@ -3681,6 +3685,7 @@ struct SystemNoticeRow: View {
 
 private struct ConversationTimestampDivider: View {
     let date: Date
+    var clockOnly = false
     @Environment(\.calendar) private var calendar
     @Environment(\.timeZone) private var timeZone
     @Environment(\.locale) private var locale
@@ -3690,7 +3695,7 @@ private struct ConversationTimestampDivider: View {
         var viewerCalendar = calendar
         viewerCalendar.timeZone = timeZone
         return ConversationTimestampFormatter.label(
-            for: date, calendar: viewerCalendar, locale: locale, detailed: detailed
+            for: date, calendar: viewerCalendar, locale: locale, detailed: detailed, clockOnly: clockOnly
         )
     }
 

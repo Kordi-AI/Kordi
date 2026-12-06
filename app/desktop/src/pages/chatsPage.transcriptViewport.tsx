@@ -25,8 +25,9 @@ import { QueuedMessageBubble } from '@/pages/chatsPage.queuedMessage';
 import { queuedBubbleSenderLabel } from '@/features/chat/queuedBubbleSender';
 import { advanceActivation, finishActivation, initialActivationState, type ActivationRow } from '@/features/chat/queuedActivationMotion';
 import { queuedTranscriptRequestIds } from '@/features/chat/queuedDesktopMessages';
-import { insertPinActivities, PIN_ACTIVITY_ESTIMATED_HEIGHT } from '@/pages/chatsPage.pinActivity';
+import { insertPinActivities } from '@/pages/chatsPage.pinActivity';
 import { PinActivityNotice } from '@/pages/chatsPage.pins';
+import { pinActivityEstimatedHeight, useTranscriptTimelineTimes } from '@/pages/chatsPage.timelineTimes';
 import { continuesAgentTranscriptRun } from '@/features/chat/agentTranscriptRun';
 import { isGroupedWithAdjacentHumanMessage } from '@/features/chat/humanTranscriptGrouping';
 
@@ -159,20 +160,17 @@ export function useChatTranscriptViewport({
     usePrivateScheduling(contextSessionId ?? sessionKey, densityMode === 'group-compact');
   const { timeZone, now } = useTranscriptTimeZone();
   const timeSeparatorCache = useMemo(() => createTranscriptTimeSeparatorCache(), []);
-  const dateSeparatorCache = useMemo(() => createTranscriptTimeSeparatorCache(), []);
+  // Message runs group by the message-only pass; displayed times also count events.
   const groupingSeparators = useMemo(
     () => timeSeparatorCache(transcriptMessages, { timeZone, now }),
     [timeSeparatorCache, transcriptMessages, timeZone, now],
-  );
-  const timeSeparators = useMemo(
-    () => threadLayout ? dateSeparatorCache(transcriptMessages, { timeZone, now, dateOnly: true }) : groupingSeparators,
-    [threadLayout, dateSeparatorCache, transcriptMessages, timeZone, now, groupingSeparators],
   );
   const imageGallery = useMemo(
     () => collectConversationImageAttachments(transcriptMessages),
     [transcriptMessages],
   );
   const timelineEntries = useMemo(() => insertPinActivities(transcriptEntries, pinActivities, hasOlderMessages), [transcriptEntries, pinActivities, hasOlderMessages]);
+  const timelineTimes = useTranscriptTimelineTimes(timelineEntries, { threadLayout, timeZone, now });
   const renderKeys = useMemo(() => transcriptMessageRenderKeys(transcriptEntries.map(({ message }) => message)), [transcriptEntries]);
   const pinBoundaries = useMemo(() => {
     const before = new Set<number>();
@@ -249,9 +247,9 @@ export function useChatTranscriptViewport({
       items={timelineEntries}
       passiveUpdateKey={passiveUpdateKey}
       messageContentKey={messageContentKey}
-      estimateSize={(entry) => 'pinActivity' in entry ? PIN_ACTIVITY_ESTIMATED_HEIGHT : estimateTranscriptMessageHeight(
+      estimateSize={(entry) => 'pinActivity' in entry ? pinActivityEstimatedHeight(timelineTimes.get(entry)) : estimateTranscriptMessageHeight(
         entry.message,
-        Boolean(timeSeparators[entry.originalIndex]),
+        Boolean(timelineTimes.get(entry)?.dateLabel || timelineTimes.get(entry)?.timeLabel),
         {
           contentColumns: transcriptColumns,
           isGroupedWithPrevious: isGroupedWithAdjacentHumanMessage(transcriptMessages, entry.originalIndex, -1, groupingSeparators),
@@ -282,7 +280,8 @@ export function useChatTranscriptViewport({
       animateTailResize={animateTailResize}
       getItemKey={(entry) => 'pinActivity' in entry ? entry.pinActivity.id : renderKeys.get(entry.message) ?? transcriptMessageRenderKey(entry.message, entry.originalIndex)}
       renderItem={(entry) => {
-        if ('pinActivity' in entry) return <PinActivityNotice activity={entry.pinActivity} />;
+        if ('pinActivity' in entry) return <PinActivityNotice activity={entry.pinActivity} times={timelineTimes.get(entry)} timeZone={timeZone} />;
+        const times = timelineTimes.get(entry);
         const { message, originalIndex: idx } = entry;
         const activationKey = renderKeys.get(message) ?? message.id ?? message.entryId ?? '';
         const attachedRequests = [message.id, message.clientMessageId, message.entryId, ...(message.replyAliasIds ?? [])]
@@ -296,8 +295,11 @@ export function useChatTranscriptViewport({
           : message;
         return (
         <div data-incoming-sequence={!msg.isOwnMessage && msg.role!=='user'?msg.conversationSequence:undefined}>
-          {timeSeparators[idx] && validTimestamp ? (
-            <TranscriptTimeSeparator timestampMs={timestampMs} label={timeSeparators[idx]} timeZone={timeZone} dateOnly={threadLayout} />
+          {times?.dateLabel && validTimestamp ? (
+            <TranscriptTimeSeparator timestampMs={timestampMs} label={times.dateLabel} timeZone={timeZone} dateOnly />
+          ) : null}
+          {times?.timeLabel && validTimestamp ? (
+            <TranscriptTimeSeparator timestampMs={timestampMs} label={times.timeLabel} timeZone={timeZone} />
           ) : null}
           {presentation.firstUnreadMessageId && transcriptWindowMessageMatchesId(msg,presentation.firstUnreadMessageId,idx)?<div className="my-3 flex items-center gap-3 text-[11px] font-medium text-[color:var(--app-sidebar-accent)]"><span className="h-px flex-1 bg-current opacity-25"/>New replies<span className="h-px flex-1 bg-current opacity-25"/></div>:null}
           <div
@@ -472,7 +474,7 @@ export function useChatTranscriptViewport({
     syncedQueuedIds,
     transcriptMessages,
     timeZone,
-    timeSeparators,
+    timelineTimes,
     groupingSeparators,
     threadLayout,
     transcriptTailKey,
