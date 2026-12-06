@@ -444,7 +444,7 @@ export function ChatCompanionSplitDivider({
   if (!layoutModel.isPresent) return null;
   return (
     <div
-      className="app-chat-split-divider group relative z-10 h-full cursor-col-resize touch-none"
+      className="app-chat-split-divider relative z-10 h-full cursor-col-resize touch-none"
       data-split-layout-divider="true"
       tabIndex={layoutModel.isVisible ? 0 : -1}
       inert={!layoutModel.isVisible}
@@ -464,7 +464,7 @@ export function ChatCompanionSplitDivider({
       aria-orientation="vertical"
     >
       <span
-        className="app-chat-split-grip pointer-events-none flex h-9 items-center justify-center text-[color:var(--utility-muted-text)] opacity-45 transition group-hover:opacity-80"
+        className="app-chat-split-grip pointer-events-none flex h-9 items-center justify-center text-[color:var(--utility-muted-text)]"
         data-split-layout-grip="true"
         aria-hidden="true"
       >

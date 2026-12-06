@@ -280,7 +280,8 @@ export function CompanionHeader({
             )}
           </div>
         ) : null}
-        <button
+        {/* With tabs, the titlebar's Hide panel button already folds the pane. */}
+        {tabbed ? null : <button
           type="button"
           onClick={actions.onClose}
           className="app-companion-header-control"
@@ -288,7 +289,7 @@ export function CompanionHeader({
           aria-label="Close side chat"
         >
           <X className="h-3.5 w-3.5" />
-        </button>
+        </button>}
       </div>
       {titlebarHosted || tabbed ? null : destinationTabs}
     </div>

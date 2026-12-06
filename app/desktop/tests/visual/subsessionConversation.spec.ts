@@ -163,7 +163,7 @@ test('Tasks shows authoritative Agent thread entries and frozen execution time, 
   const panel = page.locator('[data-chat-side-agent-panel="true"]');
   await expect(panel).toHaveAttribute('data-companion-session-id', 'fixture-child');
   await expect(panel.getByRole('textbox')).toBeVisible();
-  await panel.getByRole('button', { name: 'Close side chat', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide panel', exact: true }).click();
   await page.evaluate(() => {
     const task = (window as unknown as {fixtureAgentTasks: Record<string,unknown>[]}).fixtureAgentTasks[0];
     Object.assign(task,{status:'running',startedAtMs:Date.now()-2000,finishedAtMs:null,live:true});
@@ -185,7 +185,7 @@ test('private Ask Agent and shared Agent threads keep separate identities, avata
   await expectSessionIdentity(page, panel, 'Private workspace', 'Ask Agent · Only you · Agent session');
   const field = panel.getByRole('textbox');
   await field.fill('PRIVATE_DRAFT_CANARY');
-  await panel.getByRole('button', { name: 'Close side chat', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide panel', exact: true }).click();
   await page.getByRole('button', { name: 'Open background agent session: Planet research' }).click();
   await expect(field).toHaveText('');
   await expect(panel.getByText('PRIVATE_HISTORY_CANARY')).toHaveCount(0);
@@ -203,7 +203,7 @@ test('private Ask Agent and shared Agent threads keep separate identities, avata
   await field.fill('Shared member message');
   await panel.getByRole('button', { name: 'Send to Planet research', exact: true }).click();
   await expect(field).toHaveText('');
-  await panel.getByRole('button', { name: 'Close side chat', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide panel', exact: true }).click();
   await page.getByRole('button', { name: 'Chat', exact: true }).click();
   await expect(field).toHaveText('PRIVATE_DRAFT_CANARY');
   await panel.getByRole('button', { name: 'Send to Private workspace', exact: true }).click();
@@ -256,7 +256,7 @@ test('subsession has a bounded transcript, visible composer, and explicit identi
     for (const message of snapshot.messages) if (message.requestState) message.requestState = 'completed';
   });
   await expect(page.locator('[data-related-agent-session-status="done"]')).toBeVisible();
-  await panel.getByRole('button', { name: 'Close side chat', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide panel', exact: true }).click();
   await expect(panel).toBeHidden();
   await page.getByRole('button', { name: 'Open background agent session: Planet research' }).click();
   await expect(panel.getByText('Hello everyone', { exact: true })).toBeVisible();
