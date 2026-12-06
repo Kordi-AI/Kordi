@@ -149,7 +149,10 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // The Beta 11 provider catalog and release highlights bring desktop to 6066.64 kB.
 // The private scheduling card, its account-scoped reads, and review controls add about 8 kB.
 // General personal-context review and exact-text handoffs add up to 4 kB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_081_000;
+// One time per period for transcript events (a single time pass over messages and pin rows, and pin
+// notices that show only the labels they are given) adds about 1 kB (6081.74 kB measured in the CI
+// browser build), so it moves to 6.082 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_082_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
