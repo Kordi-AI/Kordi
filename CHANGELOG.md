@@ -4,6 +4,33 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.13] - 2026-12-07
+
+### Changed
+
+- The chat list on Mac and web lines up search, avatars and names. Each chat
+  shows its latest message with the time beside it, and the open chat is
+  highlighted ([#2651]).
+- Add people, create a channel and manage a group without leaving the group
+  menu in the chat list ([#2652], [#2653]).
+- Chats show one time for each stretch of conversation, at the start of a new
+  day or after 30 quiet minutes. Pin, unpin and join notices no longer show
+  their own time on Mac, web and iPhone ([#2655]).
+- On iPhone, messages from the same person within 30 minutes appear under one
+  name and avatar, as on Mac ([#2655]).
+- The chat header has plain tabs and a lighter pinned message banner. The side
+  panel's header matches the main chat; close the panel with Hide panel
+  ([#2654], [#2658]).
+
+### Fixed
+
+- In Threads, an event that starts a new day appears under that day's date
+  instead of the day before ([#2655]).
+- When a group's invite link cannot be loaded, the Invite link tab says the
+  link is unavailable and offers Retry ([#2652]).
+- The group menu stays inside the window, and messages scrolled under the
+  header fade out instead of being cut off ([#2653], [#2658]).
+
 ## [0.0.2-beta.12] - 2026-12-03
 
 ### Added
@@ -1100,7 +1127,8 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...HEAD
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta13...HEAD
+[0.0.2-beta.13]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...V0.0.2.beta13
 [0.0.2-beta.12]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...V0.0.2.beta12
 [0.0.2-beta.11]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta10...V0.0.2.beta11
 [0.0.2-beta.10]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta9...V0.0.2.beta10
@@ -1605,3 +1633,9 @@ This release is the comparison baseline for beta.8. See the
 [#2643]: https://github.com/Kordi-AI/Kordi/pull/2643
 [#2645]: https://github.com/Kordi-AI/Kordi/pull/2645
 [#2646]: https://github.com/Kordi-AI/Kordi/pull/2646
+[#2651]: https://github.com/Kordi-AI/Kordi/pull/2651
+[#2652]: https://github.com/Kordi-AI/Kordi/pull/2652
+[#2653]: https://github.com/Kordi-AI/Kordi/pull/2653
+[#2654]: https://github.com/Kordi-AI/Kordi/pull/2654
+[#2655]: https://github.com/Kordi-AI/Kordi/pull/2655
+[#2658]: https://github.com/Kordi-AI/Kordi/pull/2658

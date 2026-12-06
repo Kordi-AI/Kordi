@@ -6,6 +6,26 @@ export type WhatsNewHighlight = {
 };
 
 export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.13': [
+    {
+      category: 'Chats',
+      title: 'A tidier chat list',
+      detail: 'Each chat shows its latest message and time. Names, avatars and search line up.',
+      kind: 'general',
+    },
+    {
+      category: 'Groups',
+      title: 'Run a group from one menu',
+      detail: 'Add people, create a channel or copy the invite link without leaving the group menu.',
+      kind: 'collaboration',
+    },
+    {
+      category: 'Chats',
+      title: 'Fewer timestamps',
+      detail: 'A time appears when a new day starts or after 30 quiet minutes, on Mac and iPhone. Pins and joins no longer add their own.',
+      kind: 'general',
+    },
+  ],
   '0.0.2-beta.12': [
     {
       category: 'Privacy',
