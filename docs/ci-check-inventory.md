@@ -49,11 +49,14 @@ path filter (`always: true`) run for every change.
   `scripts/test-cloud-migrations.sh`: a `postgres:16.14-alpine` container by
   default, or `KORDI_MIGRATION_PG_BIN` when `scripts/prepare-ci-postgres.sh`
   prepared native binaries.
-- `ios` builds the shared `Kordi Beta` scheme and its tests unsigned for the iOS
-  Simulator with `CODE_SIGNING_ALLOWED=NO` and `CODE_SIGNING_REQUIRED=NO`, then
-  runs the `KordiUnit` test plan on an iPhone 17 Pro simulator that
-  `scripts/ci/run-ios-tests.sh` creates and deletes. No signing or distribution
-  credentials are required. `pnpm check:ios` still compiles the app alone.
+- `ios` builds the shared `Kordi Beta` scheme and its tests unsigned for one
+  iPhone 17 Pro simulator with `CODE_SIGNING_ALLOWED=NO` and
+  `CODE_SIGNING_REQUIRED=NO`, then runs the `KordiUnit` test plan on it. On CI
+  `scripts/ci/run-ios-tests.sh` creates that simulator and deletes it; locally it
+  takes a machine-wide lock and reuses one shared simulator that it shuts down
+  afterwards (see [iOS development](ios-development.md)). No signing or
+  distribution credentials are required. `pnpm check:ios` still compiles the app
+  alone.
 
 ## Selection policy
 

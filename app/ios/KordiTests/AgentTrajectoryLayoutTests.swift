@@ -148,14 +148,25 @@ final class AgentTrajectoryLayoutTests: XCTestCase {
                     try await Task.sleep(for: .milliseconds(60))
                 }
             }
+            // Let the pop finish before the next push or the window teardown.
+            // Hiding the window mid-transition leaves the scene's keyboard
+            // tracking offset by the pop and breaks later keyboard tests.
+            weak var conversationInput = textView(in: controller.view)
             navigation.path = []
-            try await Task.sleep(for: .milliseconds(350))
+            for _ in 0..<300 {
+                if conversationInput?.window == nil { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
         }
     }
 
     private func textView(in view: UIView) -> UITextView? {
         if let text = view as? UITextView { return text }
-        return view.subviews.lazy.compactMap { self.textView(in: $0) }.first
+        // A lazy compactMap(...).first evaluates the match twice per level.
+        for subview in view.subviews {
+            if let text = textView(in: subview) { return text }
+        }
+        return nil
     }
 
     private func snapshot(_ window: UIWindow, name: String) {

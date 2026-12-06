@@ -62,7 +62,11 @@ final class ConversationScrollNavigationTests: XCTestCase {
         navigation.path = [.message(KordiMessageNotificationRoute(conversation: conversation, messageID: target.id))]
         func editor(in view: UIView) -> UITextView? {
             if let textView = view as? UITextView { return textView }
-            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+            // Polled below: a lazy compactMap(...).first evaluates the match twice per level.
+            for subview in view.subviews {
+                if let textView = editor(in: subview) { return textView }
+            }
+            return nil
         }
         var transcript: UIScrollView?
         for _ in 0..<200 {

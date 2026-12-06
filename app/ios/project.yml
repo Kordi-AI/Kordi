@@ -462,7 +462,7 @@ schemes:
         - KordiTests
         - KordiDeletionUITests
       # KordiAll keeps every target. CI runs KordiUnit; KordiHostedUI holds the
-      # window-hosted keyboard and scroll tests that depend on test order and timing.
+      # window-hosted tests whose results still depend on timing.
       testPlans:
         - path: KordiAll.xctestplan
           defaultPlan: true

@@ -128,7 +128,7 @@ jobs:
       - name: Run iOS unit tests
         run: pnpm check:ios:test
 
-      # Window-hosted keyboard and scroll tests depend on test order and timing.
+      # Window-hosted tests whose results still depend on timing.
       # They run in their own host process and report without gating the merge.
       - name: Run hosted iOS UI tests (not gating)
         id: hosted
