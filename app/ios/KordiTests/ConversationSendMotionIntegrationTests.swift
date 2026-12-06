@@ -87,11 +87,16 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
         _ = try XCTUnwrap(ConversationMotionProbeRegistry.frame(for: lastSeedID, in: window), "Wait for the real history to finish its initial reveal")
         func editor(in view: UIView) -> UITextView? {
             if let text = view as? UITextView, text.isEditable { return text }
-            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+            // A lazy compactMap(...).first evaluates the match twice per level and
+            // blocked the main thread for one to two seconds here.
+            for subview in view.subviews {
+                if let text = editor(in: subview) { return text }
+            }
+            return nil
         }
         ConversationMotionProbeRegistry.setDraft?(draft)
         let composer = try XCTUnwrap(editor(in: controller.view))
-        composer.becomeFirstResponder()
+        XCTAssertTrue(composer.becomeFirstResponder())
         func presentedEditorFrame() -> CGRect? {
             guard let layer = composer.layer.presentation(), let root = window.layer.presentation(),
                   !layer.bounds.isEmpty else { return nil }
@@ -100,7 +105,9 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
         var previousEditorTop: CGFloat?
         var stableKeyboardFrames = 0
         if waitForKeyboard {
-            for _ in 0..<250 {
+            // The keyboard opens within a second here, but a busy CI simulator
+            // has taken longer than five. The bound only limits a failure.
+            for _ in 0..<750 {
                 try await Task.sleep(for: .milliseconds(20))
                 guard let frame = presentedEditorFrame() else { continue }
                 if frame.maxY < window.bounds.maxY - 120, let previousEditorTop,
@@ -112,7 +119,9 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
                 previousEditorTop = frame.minY
                 if stableKeyboardFrames >= 6 { break }
             }
-            XCTAssertGreaterThanOrEqual(stableKeyboardFrames, 6, "The software keyboard must finish opening before measuring send motion")
+            XCTAssertGreaterThanOrEqual(stableKeyboardFrames, 6, composer.isFirstResponder
+                ? "The software keyboard must finish opening before measuring send motion"
+                : "The composer must keep keyboard focus before measuring send motion")
         }
         XCTAssertNotNil(ConversationMotionProbeRegistry.send)
         if rapid {

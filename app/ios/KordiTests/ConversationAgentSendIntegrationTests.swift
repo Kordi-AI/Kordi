@@ -117,8 +117,10 @@ final class ConversationAgentSendIntegrationTests: XCTestCase {
         ConversationMotionProbeRegistry.setDraft = nil
         let store = try LocalMessageStore(inMemory: true)
         let queue = ConversationSendQueue()
+        // The history request outlasts the whole check, so a slow simulator cannot
+        // finish it before the request reveals. The test never waits for it.
         let model = AppModel(cache: store, sendQueue: queue, previewMode: true,
-            previewHistoryLoadDelay: duringInitialLoad ? .seconds(5) : .zero)
+            previewHistoryLoadDelay: duringInitialLoad ? .seconds(30) : .zero)
         let accountID = try XCTUnwrap(model.account?.accountId)
         let peer = try XCTUnwrap(model.contacts.first {
             $0.accountId != accountID && !KordiSupportIdentity.matches(name: $0.preferredName, seed: $0.accountId)
@@ -171,7 +173,12 @@ final class ConversationAgentSendIntegrationTests: XCTestCase {
         navigation.path = [.conversation(conversation)]
         func editor(in view: UIView) -> UITextView? {
             if let text = view as? UITextView, text.isEditable { return text }
-            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+            // A lazy compactMap(...).first evaluates the match twice per level and
+            // blocked the main thread for seconds while the history load ran.
+            for subview in view.subviews {
+                if let text = editor(in: subview) { return text }
+            }
+            return nil
         }
         for _ in 0..<200 {
             if ConversationMotionProbeRegistry.send != nil, editor(in: controller.view) != nil { break }
@@ -179,6 +186,13 @@ final class ConversationAgentSendIntegrationTests: XCTestCase {
         }
         let composer = try XCTUnwrap(editor(in: controller.view))
         composer.becomeFirstResponder()
+        if duringInitialLoad {
+            for _ in 0..<500 {
+                if model.loadingConversationIDs.contains(conversation.id) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertTrue(model.loadingConversationIDs.contains(conversation.id), "The send must start during the initial history load")
+        }
         try await Task.sleep(for: .milliseconds(duringInitialLoad ? 300 : 2300))
         let text = longAgentReply ? "Follow up after the long reply" : target.mentionText + " Check this synthetic request"
         let setDraft = try XCTUnwrap(ConversationMotionProbeRegistry.setDraft)
