@@ -116,7 +116,7 @@ async function expectContinuousDivider(page: Page, headerSelector: string, panel
   return seam;
 }
 
-/** Inactive tabs carry no pill unless hovered, and hover matches the main chat. */
+/** Tabs carry no fill at rest or on hover; hover only darkens the label, as in the main chat. */
 async function expectTabHoverParity(page: Page) {
   await page.mouse.move(0, 0);
   const resting = await page.evaluate(() => Array.from(
@@ -124,12 +124,13 @@ async function expectTabHoverParity(page: Page) {
     (tab) => getComputedStyle(tab).backgroundColor,
   ));
   expect(new Set(resting)).toEqual(new Set(['rgba(0, 0, 0, 0)']));
-  const hoverBackground = async (scope: string) => {
+  const restingColor = await page.locator(`${mainPane} [data-chat-destination-tab="tasks"]`).evaluate((tab) => getComputedStyle(tab).color);
+  const hoverLook = async (scope: string) => {
     await page.locator(`${scope} [data-chat-destination-tab="tasks"]`).hover();
     // Wait out the 140ms color transition: read until two samples agree.
     return page.evaluate(async (scope) => {
       const tab = document.querySelector(`${scope} [data-chat-destination-tab="tasks"]`)!;
-      const read = () => getComputedStyle(tab).backgroundColor;
+      const read = () => `${getComputedStyle(tab).backgroundColor} ${getComputedStyle(tab).color}`;
       const pause = () => new Promise((resolve) => setTimeout(resolve, 80));
       await new Promise((resolve) => setTimeout(resolve, 400));
       let previous = read();
@@ -142,10 +143,31 @@ async function expectTabHoverParity(page: Page) {
       return previous;
     }, scope);
   };
-  const mainHover = await hoverBackground(mainPane);
-  expect(mainHover).not.toMatch(/^(rgba\(0, 0, 0, 0\)|oklab\(0 0 0 \/ 0\))$/);
-  expect(await hoverBackground(panel)).toBe(mainHover);
+  const mainHover = await hoverLook(mainPane);
+  expect(mainHover.startsWith('rgba(0, 0, 0, 0) ')).toBe(true);
+  expect(mainHover).not.toBe(`rgba(0, 0, 0, 0) ${restingColor}`);
+  expect(await hoverLook(panel)).toBe(mainHover);
   await page.mouse.move(0, 0);
+}
+
+/** The open tab is marked in the text color, never the accent; closed tabs use the muted text color. */
+async function expectNeutralTabs(page: Page, look: Awaited<ReturnType<typeof headerStyle>>) {
+  const tokens = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    document.querySelector('.kordi-app')!.append(probe);
+    const read = (token: string) => {
+      probe.style.color = `var(${token})`;
+      return getComputedStyle(probe).color;
+    };
+    const values = { text: read('--utility-foreground'), muted: read('--utility-muted-text'), accent: read('--app-chat-accent') };
+    probe.remove();
+    return values;
+  });
+  expect(look.activeColor).toBe(tokens.text);
+  expect(look.activeUnderline).toBe(tokens.text);
+  expect(look.inactiveColor).toBe(tokens.muted);
+  expect(look.activeColor).not.toBe(tokens.accent);
+  expect(look.activeFont).toBe('12px 500');
 }
 
 for (const appearance of ['light', 'dark'] as const) {
@@ -159,7 +181,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await page.keyboard.press('Escape');
     await expect(header.getByRole('button', { name: 'Side chat options' })).toBeVisible();
     await expect(header.getByRole('button', { name: 'Close side chat' })).toBeVisible();
-    await expectMatchingHeaders(page, inPaneSelectors, true);
+    await expectNeutralTabs(page, await expectMatchingHeaders(page, inPaneSelectors, true));
     await expectContinuousDivider(page, '.app-chat-pane-header');
     await expectTabHoverParity(page);
     await page.screenshot({ path: testInfo.outputPath(`companion-header-parity-${appearance}.png`) });
@@ -210,6 +232,7 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(page.locator(`${panel} .app-chat-pane-title-row`)).toHaveCount(0);
     await expect(page.locator(panel).getByRole('button', { name: 'Side chat options' })).toBeVisible();
     const side = await expectMatchingHeaders(page, nativeSelectors, true);
+    await expectNeutralTabs(page, side);
     // Both transparent title rows share the continuous shell backing at the same height.
     const titleRows = await page.evaluate(() => {
       const describe = (selector: string) => {
@@ -228,6 +251,17 @@ for (const appearance of ['light', 'dark'] as const) {
     expect(titleRows.main.painter?.split(/\s+/)).toContain('app-shell');
     expect(titleRows.main.own).toBe('rgba(0, 0, 0, 0)');
     await expectContinuousDivider(page, '.app-chat-native-metadata-header', '.app-chat-pane-header');
+    // Both native tab rows are only the tab strip and its border, with the first icon on the avatar column.
+    const tabRows = await page.evaluate(() => Array.from(
+      document.querySelectorAll('.app-chat-native-metadata-header[data-has-destinations]'),
+      (header) => {
+        const box = header.getBoundingClientRect();
+        const strip = header.querySelector('[data-chat-destination-tabs]')!.getBoundingClientRect();
+        const icon = header.querySelector('[role="tab"] svg')!.getBoundingClientRect();
+        return { height: box.height - strip.height, iconInset: icon.left - box.left };
+      },
+    ));
+    expect(tabRows).toEqual([{ height: 1, iconInset: 16 }, { height: 1, iconInset: 16 }]);
     await expectTabHoverParity(page);
     await page.getByRole('navigation', { name: 'Ask Agent destinations' }).getByRole('tab', { name: 'Tasks', exact: true }).click();
     await expect(page.locator('#chat-companion-tasks-panel')).toBeVisible();

@@ -1,25 +1,27 @@
 .app-pin-stack {
-  --pin-accent: var(--app-pin-accent, var(--app-chat-accent, #8b56b4));
+  /* Neutral like the tab row above it: the heading in the text color, the marker in the muted text color. */
+  --pin-marker: var(--utility-muted-text);
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  min-height: 64px;
-  padding: 0 16px 0 20px;
+  min-height: 52px;
+  /* The marker starts on the transcript's avatar column; the button's right edge lines up with the titlebar buttons. */
+  padding: 0 12px 0 16px;
   border-bottom: 1px solid var(--app-divider);
-  background: color-mix(in srgb, var(--app-panel-bg) 96%, var(--pin-accent) 4%);
 }
 .app-pin-stack button { font: inherit; cursor: pointer; border: 0; background: transparent; }
 .app-pin-stack button:focus-visible { border-radius: 8px; }
-.app-pin-stack-cycle { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 64px; padding: 8px 0; text-align: left; }
-.app-pin-stack-markers { display: flex; flex-direction: column; gap: 3px; width: 3px; height: 38px; flex-shrink: 0; }
-.app-pin-stack-markers > span { flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--pin-accent) 25%, transparent); }
-.app-pin-stack-markers > span[data-active="true"] { background: var(--pin-accent); }
-.app-pin-stack-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
-.app-pin-stack-heading { display: flex; align-items: center; gap: 8px; color: var(--pin-accent); font-size: 13px; line-height: 18px; font-weight: 600; }
+.app-pin-stack-cycle { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; min-height: 52px; padding: 8px 0; text-align: left; }
+.app-pin-stack-markers { display: flex; flex-direction: column; gap: 2px; width: 2px; height: 32px; flex-shrink: 0; }
+.app-pin-stack-markers > span { flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--pin-marker) 25%, transparent); }
+.app-pin-stack-markers > span[data-active="true"] { background: var(--pin-marker); }
+.app-pin-stack-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.app-pin-stack-heading { display: flex; align-items: center; gap: 8px; color: var(--utility-foreground); font-size: 12px; line-height: 16px; font-weight: 600; }
 .app-pin-stack-position { font-size: 11px; font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
-.app-pin-stack-preview { color: var(--app-text); font-size: 14px; line-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: pin-preview-in 160ms cubic-bezier(.23, 1, .32, 1); }
-.app-pin-stack-list-button { display: flex; align-items: center; justify-content: center; gap: 2px; color: var(--pin-accent); min-width: 48px; min-height: 44px; margin-left: 16px; padding: 0 4px; border-radius: 8px; }
-.app-pin-stack-list-button:hover { background: color-mix(in srgb, var(--pin-accent) 8%, transparent); }
+.app-pin-stack-preview { color: var(--utility-muted-text); font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: pin-preview-in 160ms cubic-bezier(.23, 1, .32, 1); }
+/* One quiet icon button, the same size and hover as the titlebar buttons. */
+.app-pin-stack-list-button { display: grid; place-items: center; flex-shrink: 0; width: 28px; height: 28px; margin-left: 12px; padding: 0; border-radius: 7px; color: var(--utility-muted-text); transition: background-color 120ms ease, color 120ms ease; }
+.app-pin-stack-list-button:hover { background: var(--app-control-hover); color: var(--utility-foreground); }
 /* The list is a modal dialog without backdrop blur, so it paints the opaque transient fallback.
  * --app-transient-surface-bg is a translucent glass value in theme-palette.css and only works over a blur. */
 .app-pin-list-dialog { position: fixed; inset: 0; margin: auto; color: var(--app-transient-text); background: var(--app-transient-surface-fallback); border: 1px solid var(--app-transient-border); width: min(400px, calc(100% - 32px)); max-height: min(560px, 80vh); border-radius: 16px; padding: 0; box-shadow: var(--app-transient-shadow); overflow: hidden; isolation: isolate; }

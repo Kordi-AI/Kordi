@@ -63,9 +63,20 @@
   transition-property: grid-template-columns;
   transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
 }
-/* No divider segment in the titlebar: the sidebar tint against the
-   conversation's surface already marks the boundary. The full-height line
-   starts at the titlebar's bottom edge, on the conversation's left edge. */
+/* The sidebar/conversation seam runs from the top of the window: this segment
+   continues the conversation's 1px left border through the titlebar, in the
+   first pixel the workspace padding leaves free. */
+html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-titlebar-workspace::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--app-workspace-seam);
+  pointer-events: none;
+  z-index: 1;
+}
 /* The 1px line that continues the session list's top edge across the
    conversation and companion columns; above the columns, since the companion
    header paints its own surface. */
@@ -223,8 +234,9 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titleba
 .app-native-chat-actions-host { -webkit-app-region: no-drag; }
 
 .app-chat-pane-header.app-chat-native-metadata-header {
-  /* Match the titlebar title inset; tabs include their own button padding. */
-  --app-chat-pane-header-inline: 14px;
+  /* Tab icons start on the transcript's avatar column, as in the in-pane header;
+     tabs include their own button padding. */
+  --app-chat-pane-header-inline: 16px;
   height: auto;
   min-height: 0;
   padding: 4px var(--app-chat-pane-header-inline);
@@ -237,7 +249,9 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titleba
   box-shadow: none;
 }
 
+/* The title lives in the titlebar, so the row is only the tab strip and its border. */
 .app-chat-pane-header.app-chat-native-metadata-header[data-has-destinations] {
+  padding-top: 0;
   padding-bottom: var(--app-chat-pane-tab-height);
   min-height: var(--app-chat-pane-tab-height);
 }
@@ -261,7 +275,7 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titleba
 html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell-content {
   margin: 0;
   border: 0;
-  border-left: 1px solid var(--app-nav-rail-glass-border);
+  border-left: 1px solid var(--app-workspace-seam);
   border-radius: 0;
 }
 
