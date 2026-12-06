@@ -229,7 +229,9 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // Removing the retired in-app sign-in form removes 16.5 kB there (6098.2 kB measured locally), so it moves to 6.101 MB.
 // The same catalog and highlights bring the web application to 6119.21 kB.
 // The browser uses the same private scheduling flow as the desktop transcript.
-const MAX_WEB_APP_DIST_BYTES = 6_134_000;
+// The same one time per period for transcript events adds about 1 kB there (6134.51 kB measured in the
+// CI browser build), so it moves to 6.135 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_135_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;
