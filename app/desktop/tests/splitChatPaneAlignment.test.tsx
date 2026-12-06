@@ -58,6 +58,22 @@ test('split chat panes share one header, tab, and content geometry contract', ()
   assert.match(tabGeometry, /left:\s*calc\(var\(--app-chat-pane-header-inline\) - var\(--app-chat-pane-tab-inline\)\)/);
   assert.match(tabGeometry, /height:\s*var\(--app-chat-pane-tab-height\)/);
 
+  // On the native title row both tab rows are only the tab strip and its 1px border, with tab icons on the avatar column.
+  const nativeTabHeader = cssBlock(css, '.app-chat-pane-header.app-chat-native-metadata-header');
+  assert.match(nativeTabHeader, /--app-chat-pane-header-inline:\s*16px/);
+  const nativeMainTabRow = cssBlock(css, '.app-chat-pane-header.app-chat-native-metadata-header[data-has-destinations]');
+  assert.match(nativeMainTabRow, /padding-top:\s*0/);
+  assert.match(nativeMainTabRow, /padding-bottom:\s*var\(--app-chat-pane-tab-height\)/);
+  const nativeCompanionTabRow = cssBlock(css, '.app-page-header.app-chat-pane-header.app-companion-tabbed-header.app-chat-native-metadata-header');
+  assert.match(nativeCompanionTabRow, /height:\s*calc\(var\(--app-chat-pane-tab-height\) \+ 1px\)/);
+
+  // Neutral tabs: the text color marks the open tab and hover changes only the label color.
+  assert.match(cssBlock(css, '.app-chat-destination-tab-active::after'), /background:\s*var\(--utility-foreground\)/);
+  const tabHover = cssBlock(css, '.app-chat-destination-tab:hover,\n.app-chat-destination-tab-active');
+  assert.match(tabHover, /color:\s*var\(--utility-foreground\)/);
+  assert.doesNotMatch(tabHover, /background/);
+  assert.doesNotMatch(css.match(/\.app-chat-destination-tab[^{]*\{[^}]*\}/g)!.join('\n'), /--app-chat-accent/);
+
   for (const workspace of [mainWorkspace, companionWorkspace]) {
     assert.match(workspace, /app-chat-pane-transcript-scroll/);
   }

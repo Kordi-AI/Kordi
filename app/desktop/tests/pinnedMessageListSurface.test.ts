@@ -48,3 +48,20 @@ test('pinned message list only uses tokens the app theme defines', () => {
     }
   }
 });
+
+test('pinned banner only uses tokens the app theme defines', () => {
+  const blocks = [...pinCss.matchAll(/(\.app-pin-stack[^{]*)\{([^}]*)\}/g)].map((match) => match[2]);
+  const declared = new Set([...pinCss.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
+  const used = new Set<string>();
+  for (const block of blocks) {
+    // A token read with a fallback is an optional override.
+    for (const match of block.matchAll(/var\((--[\w-]+)\s*\)/g)) used.add(match[1]);
+  }
+  assert.ok(used.size > 0);
+  // The banner is neutral: no accent color for the heading, marker or button.
+  assert.doesNotMatch(blocks.join('\n'), /accent/);
+  for (const token of used) {
+    if (declared.has(token)) continue;
+    assert.match(`${themeCss}\n${paletteCss}`, new RegExp(`${token}\\s*:`), `${token} is not defined by the app theme`);
+  }
+});
