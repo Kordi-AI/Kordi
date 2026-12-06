@@ -1130,7 +1130,7 @@ struct ConversationView: View {
                     // Use one native content-bottom target. An identity scroll
                     // can execute after native positioning and undo it by the
                     // trailing sentinel/padding height, producing a second jump.
-                    scrollToBottom(animated: currentLatestMessage?.messageKind == "session_pin_activity")
+                    scrollToBottom(animated: ConversationTimelineScrollBehavior.animatesFollow(to: currentLatestMessage))
                 }
             }
             .onChange(of: isExpressivePickerPresented) { _, isPresented in
@@ -3487,6 +3487,12 @@ enum ConversationTimelineScrollBehavior {
               previousLatestMessageID != nil,
               currentLatestMessageID != nil else { return false }
         return true
+    }
+
+    /// Only a pin notice animates in. Any other latest row lands without a
+    /// second scroll animation that would replay the old position.
+    static func animatesFollow(to latestMessage: ChatMessage?) -> Bool {
+        latestMessage?.messageKind == "session_pin_activity"
     }
 
     static func shouldShowLatestButton(

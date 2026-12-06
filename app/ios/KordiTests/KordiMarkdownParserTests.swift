@@ -1298,10 +1298,21 @@ final class KordiMarkdownParserTests: XCTestCase {
         ))
         let handler = source[start.lowerBound..<end.lowerBound]
 
-        XCTAssertTrue(handler.contains("scrollToBottom()"))
-        XCTAssertFalse(handler.contains("scrollToBottom(animated: identityChanged)"))
+        XCTAssertTrue(handler.contains(
+            "scrollToBottom(animated: ConversationTimelineScrollBehavior.animatesFollow(to: currentLatestMessage))"
+        ))
+        XCTAssertFalse(handler.contains("identityChanged"))
         XCTAssertTrue(source.contains("immediateBottomRequest &+= 1"))
-        XCTAssertFalse(handler.contains("if !identityChanged"))
+
+        // A new reply or streamed update must not replay the old position; only pin notices animate.
+        let date = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(ConversationTimelineScrollBehavior.animatesFollow(to: nil))
+        XCTAssertFalse(ConversationTimelineScrollBehavior.animatesFollow(
+            to: timelineMessage(id: "reply", author: .agent, name: "Kordi", date: date)
+        ))
+        XCTAssertTrue(ConversationTimelineScrollBehavior.animatesFollow(
+            to: timelineMessage(id: "pin", author: .person, name: "Maya", date: date, messageKind: "session_pin_activity")
+        ))
     }
 
     func testConversationKeepsFollowingWhenLatestMessageStreamsInPlace() {
@@ -1350,7 +1361,10 @@ final class KordiMarkdownParserTests: XCTestCase {
         XCTAssertFalse(source.contains(".padding(.vertical, timelineVerticalInset)"))
         XCTAssertTrue(source.contains("@State private var isComposerFocused = false"))
         XCTAssertTrue(source.contains("isFocused: $isComposerFocused,"))
-        XCTAssertTrue(source.contains("dismissKeyboard()\n                                    dismissComposerPickers()"))
+        // A background tap dismisses input; interactive rows such as trajectory toggles keep their own taps.
+        let flattened = source.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        XCTAssertTrue(flattened.contains(".onTapGesture { dismissKeyboard() dismissComposerPickers() }"))
+        XCTAssertFalse(flattened.contains("TapGesture().onEnded { dismissKeyboard() dismissComposerPickers() }"))
 
         let composer = try XCTUnwrap(source.range(of: "                        ComposerView("))
         let rootModifiers = try XCTUnwrap(source.range(of: "            .onChange(of: timelineSnapshot,"))
@@ -1370,10 +1384,19 @@ final class KordiMarkdownParserTests: XCTestCase {
         ))
         let positioning = source[start.lowerBound..<end.lowerBound]
 
-        XCTAssertEqual(
-            positioning.components(separatedBy: "proxy.scrollTo(messages.last.map(model.timelineIdentity(for:)) ?? bottomAnchorID, anchor: .bottom)").count - 1,
-            2
-        )
+        // The first pass targets the latest row. After lazy layout, the second pass targets
+        // the bottom anchor, and native layout must confirm the latest row before first paint.
+        let latestRow = try XCTUnwrap(positioning.range(
+            of: "proxy.scrollTo(messages.last.map(model.timelineIdentity(for:)) ?? bottomAnchorID, anchor: .bottom)"
+        ))
+        let bottomAnchor = try XCTUnwrap(positioning.range(
+            of: "proxy.scrollTo(bottomAnchorID, anchor: .bottom)",
+            range: latestRow.upperBound..<positioning.endIndex
+        ))
+        XCTAssertNotNil(positioning.range(
+            of: "scrollPosition.positionAtLatest(requiredMessageID: messages.last?.id)",
+            range: bottomAnchor.upperBound..<positioning.endIndex
+        ))
     }
 
     func testConversationShowsLatestButtonWhenInitialScrollHasNotCompleted() {
