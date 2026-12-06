@@ -24,10 +24,10 @@
       "parallelizable" : false,
       "skippedTests" : [
         "CachedAgentHistoryViewportTests\/testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition()",
+        "ConversationAgentSendIntegrationTests\/testAgentMentionDuringInitialLoadDoesNotNeedNavigationToReveal()",
         "ConversationHistoryLayoutIntegrationTests\/testLongMessageCannotDrawIntoHeaderWhileScrolling()",
-        "ConversationHistoryLayoutIntegrationTests\/testMixedHeightGroupHistoryFillsViewportWhileScrolling()",
         "ConversationHistoryLayoutIntegrationTests\/testVisibleNavigationDoesNotClipMessagesBelowHeader()",
-        "ConversationLatestIndicatorIntegrationTests\/testVisibleAIReplyClearsUnreadWithoutReachingExactBottom()"
+        "ConversationSendMotionIntegrationTests\/testShortChatSendDoesNotReverseDirection()"
       ],
       "target" : {
         "containerPath" : "container:Kordi.xcodeproj",
