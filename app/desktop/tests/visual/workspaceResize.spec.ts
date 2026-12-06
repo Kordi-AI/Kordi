@@ -86,6 +86,16 @@ test('session list keeps its web tint if native backing initialization fails', a
 
 test('native sidebar backing follows page zoom independently of the display scale', async ({ page }) => {
   await page.goto('/tests/visual/workspaceResize.html?backdrop=1&theme=light');
+  const seam = () => page.evaluate(() => {
+    const workspace = document.querySelector('.app-native-titlebar-workspace')!;
+    const segment = getComputedStyle(workspace, '::before');
+    return {
+      segment: segment.backgroundColor,
+      border: getComputedStyle(document.querySelector('.app-shell-content')!).borderLeftColor,
+      width: segment.width,
+      left: workspace.getBoundingClientRect().left,
+    };
+  });
   await expect(page.locator('.app-native-viewport')).toHaveAttribute('data-native-backdrop', 'ready');
   for (const zoom of [0.7, 1.6, 1]) {
     await page.evaluate(value => {
@@ -112,10 +122,14 @@ test('native sidebar backing follows page zoom independently of the display scal
       const titlebar = document.querySelector('.app-native-titlebar-workspace')!.getBoundingClientRect();
       return { sidebarWidth: sidebar.width, titlebarLeft: titlebar.left };
     })).toEqual({ sidebarWidth: 40, titlebarLeft: 40 });
-    expect(await page.locator('.app-native-titlebar-workspace').evaluate(element => getComputedStyle(element, '::before').content)).toBe('none');
+    // The seam segment in the titlebar follows the conversation's left border: hidden while the sidebar is folded.
+    await expect.poll(seam).toEqual({ segment: 'rgba(0, 0, 0, 0)', border: 'rgba(0, 0, 0, 0)', width: '1px', left: 40 });
     await expect(page.getByRole('textbox', { name: 'Message' })).toHaveValue('Draft stays editable during resizing');
     await page.getByRole('button', { name: 'Show sidebar' }).click();
     await expect.poll(() => page.evaluate(() => document.querySelector('.app-native-titlebar-workspace')!.getBoundingClientRect().left)).toBe(320);
+    const shown = await seam();
+    expect(shown.segment).not.toBe('rgba(0, 0, 0, 0)');
+    expect(shown).toEqual({ segment: shown.border, border: shown.border, width: '1px', left: 320 });
   }
 });
 

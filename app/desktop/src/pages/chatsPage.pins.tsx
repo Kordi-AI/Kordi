@@ -5,7 +5,7 @@ import { TranscriptTimeSeparator } from '@/features/chat/TranscriptTimeSeparator
 import type { TimelineEntryTimes } from '@/pages/chatsPage.timelineTimes';
 import { revealPinActivity } from '@/pages/pinActivityMotion';
 import { ErrorLine } from '@/components/ui/ErrorLine';
-import { List, Pin, PinOff, X } from 'lucide-react';
+import { List, PinOff, X } from 'lucide-react';
 
 import type { Message } from '@/kordi-app/types';
 import type { PinnedMessageItem } from '@/pages/chatsPage.pinModel';
@@ -83,7 +83,7 @@ export function PinnedMessageBar({
         listRef.current?.focus();
       }}
         aria-label={`View all ${items.length} pinned messages`} title="View pinned messages">
-        <Pin size={21} aria-hidden="true" /><List size={18} aria-hidden="true" />
+        <List size={16} strokeWidth={1.6} aria-hidden="true" />
       </button>
       <dialog ref={listRef} aria-label="Pinned messages" className="app-pin-list-dialog" tabIndex={-1} onClick={(event) => {
         if (event.target !== event.currentTarget) return;

@@ -117,9 +117,10 @@
   min-height: calc(var(--app-chat-pane-header-height) - 40px);
   padding: 0 var(--app-chat-pane-header-inline) 0 calc(var(--app-chat-pane-header-inline) - var(--app-chat-pane-tab-inline));
 }
+/* Like the main chat's native tab row: the tab strip plus its 1px border. */
 .app-page-header.app-chat-pane-header.app-companion-tabbed-header.app-chat-native-metadata-header {
-  height: calc(var(--app-chat-pane-tab-height) + 5px);
-  min-height: calc(var(--app-chat-pane-tab-height) + 5px);
+  height: calc(var(--app-chat-pane-tab-height) + 1px);
+  min-height: calc(var(--app-chat-pane-tab-height) + 1px);
 }
 .app-companion-tabbed-header > .app-chat-destination-tabs { position: static; }
 .app-companion-tabbed-header > .app-companion-header-controls {

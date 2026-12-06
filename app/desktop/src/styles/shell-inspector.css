@@ -125,16 +125,18 @@
   padding: 0 var(--app-chat-pane-tab-inline);
   color: var(--utility-muted-text);
   font-size: 12px;
-  font-weight: 550;
+  /* One weight for every tab, so switching never shifts the row. */
+  font-weight: 500;
   line-height: 1;
-  transition: color 140ms ease, background-color 140ms ease;
+  transition: color 140ms ease;
 }
 
 .app-chat-destination-tab::after {
   position: absolute;
-  right: 9px;
+  /* The underline spans exactly the icon and label. */
+  right: var(--app-chat-pane-tab-inline, 10px);
   bottom: 0;
-  left: 9px;
+  left: var(--app-chat-pane-tab-inline, 10px);
   height: 2px;
   border-radius: 2px 2px 0 0;
   background: transparent;
@@ -142,18 +144,14 @@
   transition: background-color 140ms ease;
 }
 
-.app-chat-destination-tab:hover {
-  background: color-mix(in oklab, var(--app-control-hover) 72%, transparent);
+.app-chat-destination-tab:hover,
+.app-chat-destination-tab-active {
   color: var(--utility-foreground);
 }
 
-.app-chat-destination-tab-active,
-.app-chat-destination-tab-active:hover {
-  color: color-mix(in oklab, var(--app-chat-accent) 80%, var(--app-chat-bubble-peer-text));
-}
-
+/* Neutral selection: the text color marks the open tab, never the accent. */
 .app-chat-destination-tab-active::after {
-  background: var(--app-chat-accent);
+  background: var(--utility-foreground);
 }
 
 .app-right-detail-rail {

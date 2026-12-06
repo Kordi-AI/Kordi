@@ -8,6 +8,8 @@
   --app-native-titlebar-height: 32px;
   --app-shell-material: var(--app-native-session-bg);
   --app-session-material: var(--app-native-session-surface);
+  /* The sidebar/conversation seam, from the top of the window to the bottom. */
+  --app-workspace-seam: var(--app-palette-border);
 }
 body[data-kordi-chat-theme='classic'] .kordi-app.theme-light {
   --app-native-titlebar-height: 32px;
@@ -81,14 +83,18 @@ html:is(.kordi-native-shell, .kordi-browser-shell) body[data-kordi-chat-theme='c
 html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell-content {
   margin: 0 var(--app-surface-inset) var(--app-surface-inset) 0;
   border: 0;
-  border-left: 1px solid var(--app-nav-rail-glass-border);
-  border-left-color: var(--app-nav-rail-glass-border) !important;
+  border-left: 1px solid var(--app-workspace-seam);
+  border-left-color: var(--app-workspace-seam) !important;
   border-radius: 0 var(--app-surface-radius) var(--app-surface-radius) 0;
   box-shadow: none;
 }
 html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell[data-sidebar-collapsed='true'] .app-shell-content {
   border-left-color: transparent !important;
   border-radius: var(--app-surface-radius);
+}
+/* The folded sidebar keeps the titlebar free of the seam too. */
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell[data-sidebar-collapsed='true'] .app-native-titlebar-workspace::before {
+  background-color: transparent;
 }
 .app-native-titlebar-title {
   padding-left: calc(14px + var(--app-native-navigation-overhang, 0px));
@@ -129,6 +135,9 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell-content
   transition: border-radius 320ms cubic-bezier(.22, 1, .36, 1),
     border-color 320ms cubic-bezier(.22, 1, .36, 1);
 }
+html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-native-titlebar-workspace::before {
+  transition: background-color 320ms cubic-bezier(.22, 1, .36, 1);
+}
 html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell > .app-shell-layout-grid {
   transition: --app-shell-panel-width 320ms cubic-bezier(.22, 1, .36, 1);
 }
@@ -137,6 +146,7 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-native-titleb
 }
 @media (prefers-reduced-motion: reduce) {
   html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell-content,
+  html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-native-titlebar-workspace::before,
   html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-shell > .app-shell-layout-grid,
   html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-native-titlebar {
     transition: none;
