@@ -18,7 +18,10 @@ function usableTimestamp(value?: number | null): value is number {
     && !Number.isNaN(new Date(value).getTime());
 }
 
-function canAnchorTranscriptTime(message: Message) {
+/** A transcript row as the time pass sees it: messages, or events such as pin activity. */
+export type TranscriptTimeRow = Pick<Message, 'role' | 'timestampMs'>;
+
+function canAnchorTranscriptTime(message: TranscriptTimeRow) {
   return message.role !== 'action'
     && message.role !== 'edit';
 }
@@ -37,7 +40,7 @@ export function createTranscriptTimeSeparatorCache() {
   let anchors: SeparatorAnchor[] = [];
   let labels: Array<string | null> = [];
 
-  return (messages: readonly Message[], options: TranscriptTimeSeparatorOptions = {}) => {
+  return (messages: readonly TranscriptTimeRow[], options: TranscriptTimeSeparatorOptions = {}) => {
     const gapMs = Math.max(0, options.gapMs ?? TRANSCRIPT_TIME_SEPARATOR_GAP_MS);
     const now = options.now ?? Date.now();
     const nextContextKey = JSON.stringify([
@@ -89,7 +92,7 @@ export function createTranscriptTimeSeparatorCache() {
 
 /** Label day boundaries; Chat also labels inactivity gaps with a clock time. */
 export function transcriptTimeSeparatorLabels(
-  messages: readonly Message[],
+  messages: readonly TranscriptTimeRow[],
   options: TranscriptTimeSeparatorOptions = {},
 ) {
   return createTranscriptTimeSeparatorCache()(messages, options);

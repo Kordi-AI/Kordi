@@ -8,8 +8,6 @@ export type PinActivity = {
   animate?: boolean;
 };
 
-export const PIN_ACTIVITY_ESTIMATED_HEIGHT = 60;
-
 export type MessageTimelineEntry = { message: Message; originalIndex: number };
 export type PinActivityTimelineEntry = { pinActivity: PinActivity };
 export type PinTimelineEntry = MessageTimelineEntry | PinActivityTimelineEntry;

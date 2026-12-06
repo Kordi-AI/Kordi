@@ -54,15 +54,15 @@ test('pin shelf shows a compact active preview and keeps all pins in a closed di
 });
 
 test('pin activity uses the transcript system-notice treatment', () => {
-  const markup = renderToStaticMarkup(createElement(PinActivityNotice, {
-    activity: { id: 'pin-event', label: 'Alice unpinned a message', timestampMs: Date.parse('2026-09-14T12:30:00Z') },
-  }));
-
+  const activity = { id: 'pin-event', label: 'Alice unpinned a message', timestampMs: Date.parse('2026-09-14T12:30:00Z') };
+  const markup = renderToStaticMarkup(createElement(PinActivityNotice, { activity }));
   assert.match(markup, /data-pin-activity="true"/);
   assert.match(markup, /role="status"/);
   assert.match(markup, /app-system-notice-text/);
   assert.match(markup, /Alice unpinned a message/);
-  assert.match(markup, /<time dateTime="2026-09-14T12:30:00.000Z"/);
+  assert.doesNotMatch(markup, /<time/, 'The notice has no time of its own');
+  const opening = renderToStaticMarkup(createElement(PinActivityNotice, { activity, times: { dateLabel: null, timeLabel: '12:30' }, timeZone: 'UTC' }));
+  assert.match(opening, /data-transcript-time-separator="true"[\s\S]*<time dateTime="2026-09-14T12:30:00.000Z"/);
 });
 
 test('pin and unpin confirmation dialogs use compact clear copy', () => {

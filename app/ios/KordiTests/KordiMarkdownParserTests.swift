@@ -1043,8 +1043,8 @@ final class KordiMarkdownParserTests: XCTestCase {
         let start = Date(timeIntervalSince1970: 1_000)
         let messages = [
             timelineMessage(id: "peer-1", author: .person, name: "Maya", date: start),
-            timelineMessage(id: "peer-2", author: .person, name: "Maya", date: start.addingTimeInterval(299)),
-            timelineMessage(id: "peer-3", author: .person, name: "Maya", date: start.addingTimeInterval(600))
+            timelineMessage(id: "peer-2", author: .person, name: "Maya", date: start.addingTimeInterval(1_799)),
+            timelineMessage(id: "peer-3", author: .person, name: "Maya", date: start.addingTimeInterval(3_600))
         ]
 
         let presentation = ConversationTimelinePresentation.make(
@@ -1058,7 +1058,7 @@ final class KordiMarkdownParserTests: XCTestCase {
         XCTAssertFalse(presentation[2].groupedWithPrevious)
     }
 
-    func testTimelinePresentationGivesEverySystemEventItsOwnTimestamp() {
+    func testTimelinePresentationGivesSystemEventsInOnePeriodOneTimestamp() {
         let start = Date(timeIntervalSince1970: 1_000)
         let messages = [
             timelineMessage(id: "peer", author: .person, name: "Maya", date: start),
@@ -1075,6 +1075,13 @@ final class KordiMarkdownParserTests: XCTestCase {
                 name: "Maya",
                 date: start.addingTimeInterval(40),
                 messageKind: ChatMessage.groupMemberJoinMessageKind
+            ),
+            timelineMessage(
+                id: "later-join",
+                author: .person,
+                name: "Maya",
+                date: start.addingTimeInterval(40 + 30 * 60),
+                messageKind: ChatMessage.groupMemberJoinMessageKind
             )
         ]
 
@@ -1084,7 +1091,7 @@ final class KordiMarkdownParserTests: XCTestCase {
             participants: []
         )
 
-        XCTAssertEqual(presentation.map(\.showsTimestamp), [true, true, true])
+        XCTAssertEqual(presentation.map(\.showsTimestamp), [true, false, false, true])
     }
 
     @MainActor

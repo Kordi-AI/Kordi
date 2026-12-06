@@ -15,7 +15,8 @@ struct ConversationMessagePresentation: Equatable {
 }
 
 enum ConversationTimelinePresentation {
-    static let timestampGap: TimeInterval = 5 * 60
+    /// A new time period starts on a new day or after this gap, as on desktop and web.
+    static let timestampGap: TimeInterval = 30 * 60
 
     static func make(
         messages: [ChatMessage],
@@ -47,8 +48,8 @@ enum ConversationTimelinePresentation {
             let owner = message.senderOwnerName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
             return "agent:\(name)|\(owner)"
         }
+        // Events (pins, joins, calls) and messages share one time per period.
         let timestampVisibility = messages.indices.map { index in
-            if messages[index].isSystemNotice { return true }
             guard index > messages.startIndex else { return true }
             let current = messages[index].createdAt
             let previous = messages[index - 1].createdAt

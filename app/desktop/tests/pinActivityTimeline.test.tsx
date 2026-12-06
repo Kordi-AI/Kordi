@@ -83,6 +83,53 @@ test('the mounted transcript renders the pin with a timestamp before subsequentl
   }
 });
 
+test('the mounted transcript shows one time per period for a run of events, in chat and threads', async () => {
+  await installVirtualTranscriptHarness();
+  const { useChatTranscriptViewport } = await import('../src/pages/chatsPage.transcriptViewport');
+  const { setMessageLayout } = await import('../src/app/messageLayoutPreference');
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 1800 });
+  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 80 });
+  const run: PinActivity[] = [
+    activity,
+    { id: 'unpin-same-minute', label: 'You unpinned a message', timestampMs: activity.timestampMs, sequence: 2 },
+    { id: 'pin-next-minute', label: 'You pinned a message', timestampMs: activity.timestampMs + 60_000 },
+    { id: 'pin-two-days-later', label: 'Peer pinned a message', timestampMs: Date.parse('2026-09-16T12:00:00Z') },
+  ];
+  const messages = [earlier, later, { ...later, id: 'two-days-later', text: 'Two days later', timestampMs: Date.parse('2026-09-16T12:05:00Z') }];
+  function Transcript() {
+    return useChatTranscriptViewport({
+      viewport: { sessionKey: 'pin-period-fixture', scrollRef: useRef(null), messages, scrollClassName: '', emptyState: null, composer: null },
+      presentation: { liveTurnSender: 'Agent', shouldRenderLiveTurn: false, pinActivities: run, densityMode: 'group-compact' },
+      actions: { onOpenSource() {}, onOpenArtifact() {}, onOpenAuthSettings() {}, onStopCollaborationAgentRequest() {} },
+      selection: {}, transcriptMessages: messages, transcriptEntries: entries(messages), transcriptTailKey: 'two-days-later',
+    });
+  }
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const timesByRow = () => [...host.querySelectorAll('[data-index]')].map(row => [
+    row.querySelector('[data-pin-activity]') ? 'event' : 'message',
+    row.querySelectorAll('[data-transcript-date-divider]').length,
+    row.querySelectorAll('[data-transcript-time-separator]').length,
+  ]);
+  try {
+    setMessageLayout('chat');
+    await act(async () => { root.render(<Transcript />); });
+    // earlier 12:00, pin 12:30 (opens a period), unpin 12:30, pin 12:31, later 13:00, then two days later.
+    assert.deepEqual(timesByRow(), [
+      ['message', 0, 1], ['event', 0, 1], ['event', 0, 0], ['event', 0, 0], ['message', 0, 0], ['event', 0, 1], ['message', 0, 0],
+    ]);
+    await act(async () => { setMessageLayout('threads'); });
+    assert.deepEqual(timesByRow(), [
+      ['message', 1, 0], ['event', 0, 1], ['event', 0, 0], ['event', 0, 0], ['message', 0, 0], ['event', 1, 1], ['message', 0, 0],
+    ]);
+  } finally {
+    setMessageLayout('chat');
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
 test('pin and unpin remain separate when events are replayed or snapshots arrive late', async () => {
   const { mergePinHistory, mergePinSnapshot } = await import('../src/features/cloud/cloudPinHistory');
   const pin = { id: 'event-pin', sequence: 10, sessionId: 'chat', kind: 'pinned' as const, scope: 'shared' as const, messageId: 'message', updatedByAccountId: 'owner', updatedAt: '2026-09-14T12:30:00Z' };
