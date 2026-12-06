@@ -53,15 +53,18 @@
 .app-chat-split-workspace[data-chat-companion-side="left"] > :is(.app-chat-main-workspace, .app-chat-pane-layout),
 .app-chat-split-workspace[data-chat-companion-side="right"] > :is(.app-chat-companion-pane, .app-companion-overview, .app-companion-panel-motion) { grid-column: 3; grid-row: 1; }
 .app-chat-split-workspace > .app-chat-split-divider { grid-column: 2; grid-row: 1; }
-/* One continuous hairline between the panes, in the header divider color; the
-   resize hit area extends 5px over each pane without exposing the body. */
+/* One continuous hairline between the panes, in the sidebar seam color, that the
+   titlebar continues to the top of the window; the resize hit area extends 5px
+   over each pane without exposing the body. */
 .app-chat-split-workspace { --app-chat-pane-divider: var(--app-chat-bubble-peer-border); }
-.kordi-app .app-chat-split-workspace { --app-chat-pane-divider: var(--app-palette-divider); }
+.kordi-app .app-chat-split-workspace { --app-chat-pane-divider: var(--app-workspace-seam); }
 .app-chat-split-divider { width: 100%; min-width: 0; background: var(--app-chat-pane-divider); transition: background-color 140ms ease; }
 .app-chat-split-divider::before { content: ''; position: absolute; inset-block: 0; inset-inline: -5px; }
-.app-chat-split-divider:hover { background: color-mix(in oklab, var(--app-chat-accent) 45%, var(--app-chat-pane-divider)); }
+/* Neutral like the sidebar seam: hover darkens the line, and the grip shows only on hover or keyboard focus. */
+.app-chat-split-divider:hover { background: color-mix(in oklab, var(--utility-foreground) 28%, transparent); }
 .app-chat-split-divider:focus-visible { background: var(--app-focus-border); }
-.app-chat-split-grip { position: absolute; top: 50%; left: 50%; width: 10px; transform: translate(-50%, -50%); }
+.app-chat-split-grip { position: absolute; top: 50%; left: 50%; width: 10px; transform: translate(-50%, -50%); opacity: 0; transition: opacity 140ms ease; }
+.app-chat-split-divider:is(:hover, :focus-visible) .app-chat-split-grip { opacity: .8; }
 
 .digest-page.digest-companion-page { padding: 0; container-type: normal; overflow: hidden; }
 .digest-companion-page > .digest-notices:empty { display: none; }
@@ -117,10 +120,12 @@
   min-height: calc(var(--app-chat-pane-header-height) - 40px);
   padding: 0 var(--app-chat-pane-header-inline) 0 calc(var(--app-chat-pane-header-inline) - var(--app-chat-pane-tab-inline));
 }
-/* Like the main chat's native tab row: the tab strip plus its 1px border. */
+/* Like the main chat's native tab row: the tab strip plus its 1px border. The
+   menu ends on the titlebar buttons' 12px edge. */
 .app-page-header.app-chat-pane-header.app-companion-tabbed-header.app-chat-native-metadata-header {
   height: calc(var(--app-chat-pane-tab-height) + 1px);
   min-height: calc(var(--app-chat-pane-tab-height) + 1px);
+  padding-right: 12px;
 }
 .app-companion-tabbed-header > .app-chat-destination-tabs { position: static; }
 .app-companion-tabbed-header > .app-companion-header-controls {

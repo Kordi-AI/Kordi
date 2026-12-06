@@ -104,14 +104,14 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-titlebar-workspac
 .app-native-companion-titlebar[data-side="right"] { grid-column: 3; }
 .app-native-companion-titlebar[data-side="left"] { grid-column: 1; }
 /* The companion's edge line continues the split divider below it through the
-   titlebar, as the conversation's left line does. */
+   titlebar, in the same seam color as the conversation's left line. */
 html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titlebar[data-open="true"]::before {
   content: '';
   position: absolute;
   top: 0;
   bottom: 0;
   width: 1px;
-  background: var(--app-chat-pane-divider, var(--app-nav-rail-glass-border));
+  background: var(--app-workspace-seam);
   pointer-events: none;
 }
 /* The split divider is its own 1px grid track beside the companion column. */
@@ -143,10 +143,13 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titleba
 }
 .app-native-companion-titlebar h2 { display: flex; align-items: center; }
 .app-native-companion-titlebar .app-companion-header-controls { align-self: center; margin-top: 0; }
-/* The panel title sits on the same title-bar material as the main chat title. */
+/* The panel title sits on the same title-bar material as the main chat title,
+   without the page header's backdrop blur. */
 .kordi-app .app-native-companion-titlebar > .app-native-companion-titlebar-surface > .app-page-header.app-chat-pane-header {
   --app-chat-header-bg: transparent;
   background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .app-native-companion-titlebar :is(.app-chat-pane-metadata-row, .app-companion-overview-header p) { display: none; }
 

@@ -163,3 +163,30 @@ test('on the native title row the panel keeps its tabs in a main-chat style meta
     installed.restore();
   }
 });
+
+test('with pane tabs the tab row keeps its menu and leaves closing to the tab strip', async () => {
+  const installed = installDom();
+  const host = document.createElement('div');
+  const titlebar = document.createElement('div');
+  document.body.append(host, titlebar);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(
+      <NativeChatTitlebarContext value={{ title: null, actions: null, companion: titlebar }}>
+        <CompanionTitlebarContext value={{ width: '420px', side: 'right', isVisible: true, hasTabs: true }}>
+          <Harness selections={[]} />
+        </CompanionTitlebarContext>
+      </NativeChatTitlebarContext>,
+    ));
+    const tabHeader = host.querySelector('.app-companion-tabbed-header.app-chat-native-metadata-header');
+    assert.ok(tabHeader);
+    assert.deepEqual(tabLabels(tabHeader), ['Messages', 'Info', 'Artifacts', 'Tasks']);
+    assert.ok(tabHeader.querySelector('[aria-label="Side chat options"].app-companion-header-control'));
+    // The strip's Hide panel button folds the pane, so the duplicate close button is gone.
+    assert.equal(host.querySelector('[aria-label="Close side chat"]'), null);
+    assert.equal(titlebar.querySelector('[aria-label="Close side chat"]'), null);
+  } finally {
+    await act(async () => root.unmount());
+    installed.restore();
+  }
+});

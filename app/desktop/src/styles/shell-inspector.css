@@ -86,6 +86,10 @@
 
 .app-chat-pane-transcript-scroll {
   padding: var(--app-chat-pane-transcript-block) var(--app-chat-pane-transcript-inline) 0.25rem;
+  /* Rows scrolled under the header fade out over 16px instead of being cut at its
+     border; at the top of the list the leading padding keeps the fade empty. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16px);
+  mask-image: linear-gradient(to bottom, transparent, #000 16px);
 }
 
 .app-chat-destination-tabs {
