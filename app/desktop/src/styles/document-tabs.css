@@ -75,6 +75,18 @@
 .app-document-tab[data-active='true'] .app-document-tab-close { opacity: 1; pointer-events: auto; }
 .app-document-tabs .app-document-tab-close:hover { background: var(--app-control-hover); color: var(--utility-foreground); }
 .app-document-tab .app-document-tab-close svg { width: 13px; height: 13px; }
+/* On the titlebar the tabs are flat like the main chat title: the open tab in the text
+   color at 13px/500, the others muted, and hover only darkens the label. The shortcut
+   hint and the open tab's close button appear on hover or keyboard focus. */
+.app-native-companion-titlebar .app-page-header.app-chat-pane-header.app-document-tabs-header { padding-right: 12px; }
+.app-native-companion-titlebar .app-document-tab[data-active='true'],
+.app-native-companion-titlebar .app-document-tab:hover:not([data-active='true']) { background: transparent; box-shadow: none; }
+.app-native-companion-titlebar .app-document-tab:hover { color: var(--utility-foreground); }
+.app-native-companion-titlebar .app-document-tabs .app-document-tab > [role='tab'] { gap: 8px; font-size: 13px; font-weight: 500; line-height: 20px; }
+.app-native-companion-titlebar .app-document-tab svg { width: 14px; height: 14px; opacity: 1; }
+.app-native-companion-titlebar .app-document-tab:not(:hover):not(:has(:focus-visible)) kbd { display: none; }
+.app-native-companion-titlebar .app-document-tab[data-active='true']:not(:hover):not(:has(:focus-visible)) .app-document-tab-close { opacity: 0; pointer-events: none; }
+.app-native-companion-titlebar .app-document-tab[data-active='true']:not(:hover):not(:has(:focus-visible)) > [role='tab'] { padding-right: 9px; }
 .app-companion-document-panels { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; }
 .app-companion-document-panel { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; }
 .app-companion-document-panel[hidden] { display: none; }

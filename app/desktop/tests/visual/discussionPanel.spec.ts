@@ -41,7 +41,8 @@ for (const theme of ['light', 'dark']) {
     await expect(tab).toHaveAttribute('aria-selected', 'true');
     await expect(panel).toBeVisible();
 
-    // Closing the tab closes the discussion.
+    // Closing the tab closes the discussion; its close button appears on hover.
+    await tab.hover();
     await page.getByRole('button', { name: 'Close Discussion', exact: true }).click();
     await expect(panel).toHaveCount(0);
     await expect(page.getByRole('tab', { name: 'Discussion', exact: true })).toHaveCount(0);

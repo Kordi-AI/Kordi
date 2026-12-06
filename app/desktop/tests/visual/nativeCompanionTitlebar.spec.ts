@@ -39,7 +39,8 @@ test('native panel titles and controls follow the split through resizing, moving
   await expect(panelHeader).toHaveCount(1);
   await expect(page.locator('[data-chat-side-agent-panel] .app-chat-pane-header.app-chat-native-metadata-header [data-chat-destination-tabs="companion"]')).toBeVisible();
   await expect(page.locator('[data-chat-side-agent-panel] .app-chat-pane-title-row')).toHaveCount(0);
-  await expect(panelHeader.getByRole('button', { name: 'Close side chat' })).toBeVisible();
+  // The titlebar's Hide panel button folds the pane; the tab row keeps only its menu.
+  await expect(panelHeader.getByRole('button', { name: 'Close side chat' })).toHaveCount(0);
   await expectAlignedHeaders(page);
   const divider = page.getByRole('separator', { name: 'Resize side-by-side chats' });
   await divider.focus();
@@ -62,7 +63,7 @@ test('native panel titles and controls follow the split through resizing, moving
   await expect(page.getByRole('button', { name: 'New chat', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(panelHeader.getByRole('button', { name: 'Side chat options' })).toBeFocused();
-  await panelHeader.getByRole('button', { name: 'Close side chat' }).focus();
+  await header.getByRole('button', { name: 'Hide panel' }).focus();
   await page.keyboard.press('Enter');
   await expect(header).toBeHidden();
   await expect(chat).toBeFocused();

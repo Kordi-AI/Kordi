@@ -79,6 +79,26 @@ test('split chat panes share one header, tab, and content geometry contract', ()
   }
   const transcriptGeometry = cssBlock(css, '.app-chat-pane-transcript-scroll');
   assert.match(transcriptGeometry, /padding:\s*var\(--app-chat-pane-transcript-block\) var\(--app-chat-pane-transcript-inline\) 0\.25rem/);
+  // Rows scrolled under the header fade over 16px, inside the 20px leading padding.
+  assert.match(transcriptGeometry, /(?<!-webkit-)mask-image:\s*linear-gradient\(to bottom, transparent, #000 16px\)/);
+  assert.match(transcriptGeometry, /-webkit-mask-image:\s*linear-gradient\(to bottom, transparent, #000 16px\)/);
+
+  // The line between the panes is the sidebar seam from the top of the window, with a neutral, grip-free rest state.
+  assert.match(cssBlock(css, '.kordi-app .app-chat-split-workspace'), /--app-chat-pane-divider:\s*var\(--app-workspace-seam\)/);
+  assert.match(cssBlock(css, '.app-chat-split-divider:hover'), /color-mix\(in oklab, var\(--utility-foreground\) 28%, transparent\)/);
+  assert.doesNotMatch(cssBlock(css, '.app-chat-split-divider:hover'), /--app-chat-accent/);
+  assert.match(cssBlock(css, '.app-chat-split-grip'), /opacity:\s*0;/);
+  assert.match(cssBlock(css, '.app-chat-split-divider:is(:hover, :focus-visible) .app-chat-split-grip'), /opacity:\s*\.8/);
+  assert.match(cssBlock(css, 'html:is(.kordi-native-shell, .kordi-browser-shell) .app-native-companion-titlebar[data-open="true"]::before'), /background:\s*var\(--app-workspace-seam\)/);
+  assert.doesNotMatch(companionWorkspace, /opacity-45|group-hover:opacity/);
+
+  // On the titlebar the strip has no blur, ends on the 12px button edge, and its open tab is flat at 13px/500.
+  assert.match(cssBlock(css, '.kordi-app .app-native-companion-titlebar > .app-native-companion-titlebar-surface > .app-page-header.app-chat-pane-header'), /backdrop-filter:\s*none/);
+  const documentTabs = source('styles/document-tabs.css');
+  assert.match(cssBlock(documentTabs, '.app-native-companion-titlebar .app-page-header.app-chat-pane-header.app-document-tabs-header'), /padding-right:\s*12px/);
+  assert.match(nativeCompanionTabRow, /padding-right:\s*12px/);
+  assert.match(cssBlock(documentTabs, ".app-native-companion-titlebar .app-document-tabs .app-document-tab > [role='tab']"), /font-size:\s*13px;\s*font-weight:\s*500/);
+  assert.match(cssBlock(documentTabs, ".app-native-companion-titlebar .app-document-tab:not(:hover):not(:has(:focus-visible)) kbd"), /display:\s*none/);
 
   const detailGeometry = cssBlock(css, '.app-right-detail-page-content');
   assert.match(detailGeometry, /padding:\s*var\(--app-chat-pane-detail-top\) var\(--app-chat-pane-detail-inline\) 2\.5rem/);

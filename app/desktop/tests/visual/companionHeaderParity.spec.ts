@@ -94,6 +94,14 @@ async function expectContinuousDivider(page: Page, headerSelector: string, panel
       panelBorderColor: getComputedStyle(document.querySelector(`[data-chat-side-agent-panel] ${panelHeader}`)!).borderBottomColor,
       borderWidth: getComputedStyle(mainHeader).borderBottomWidth,
       dividerColor: getComputedStyle(divider).backgroundColor,
+      seamColor: (() => {
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = 'var(--app-workspace-seam)';
+        document.querySelector('.kordi-app')!.append(probe);
+        const color = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return color;
+      })(),
     };
   }, { headerSelector, panelHeader });
   // Let the panel's opening motion settle before comparing edges.
@@ -112,8 +120,29 @@ async function expectContinuousDivider(page: Page, headerSelector: string, panel
   expect(seam.panel.left - seam.main.right).toBeLessThanOrEqual(1);
   expect(Math.abs(seam.main.bottom - seam.panel.bottom)).toBeLessThan(0.5);
   expect(seam.divider.top).toBeLessThanOrEqual(seam.main.top);
-  expect(seam.dividerColor).toBe(seam.borderColor);
+  // The line between the panes is the sidebar seam, not the lighter tab row border.
+  expect(seam.dividerColor).toBe(seam.seamColor);
   return seam;
+}
+
+/** The resize handle is a quiet seam: no grip at rest, a neutral line and the grip on hover. */
+async function expectQuietResizeHandle(page: Page) {
+  const grip = page.locator('[data-split-layout-grip="true"]');
+  await page.mouse.move(0, 0);
+  await expect(grip).toHaveCSS('opacity', '0');
+  const box = (await page.locator('.app-chat-split-divider').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+  await expect(grip).toHaveCSS('opacity', '0.8');
+  const neutralHover = await page.evaluate(() => {
+    const probe = document.createElement('span');
+    probe.style.backgroundColor = 'color-mix(in oklab, var(--utility-foreground) 28%, transparent)';
+    document.querySelector('.kordi-app')!.append(probe);
+    const color = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return color;
+  });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector('.app-chat-split-divider')!).backgroundColor)).toBe(neutralHover);
+  await page.mouse.move(0, 0);
 }
 
 /** Tabs carry no fill at rest or on hover; hover only darkens the label, as in the main chat. */
@@ -180,9 +209,12 @@ for (const appearance of ['light', 'dark'] as const) {
     await expect(header.getByText('Ask Agent · Only you · Agent session')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(header.getByRole('button', { name: 'Side chat options' })).toBeVisible();
-    await expect(header.getByRole('button', { name: 'Close side chat' })).toBeVisible();
+    // The tab strip's Hide panel button folds the pane, so the tab row keeps only its menu.
+    await expect(header.getByRole('button', { name: 'Close side chat' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Hide panel', exact: true })).toBeVisible();
     await expectNeutralTabs(page, await expectMatchingHeaders(page, inPaneSelectors, true));
     await expectContinuousDivider(page, '.app-chat-pane-header');
+    await expectQuietResizeHandle(page);
     await expectTabHoverParity(page);
     await page.screenshot({ path: testInfo.outputPath(`companion-header-parity-${appearance}.png`) });
 
@@ -226,8 +258,42 @@ for (const appearance of ['light', 'dark'] as const) {
       document.body.classList.add('kordi-native-shell');
     });
     const titlebar = page.locator('.app-native-companion-titlebar');
-    await expect(titlebar.getByRole('tab', { name: 'Fix transcript scroll jitter', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(titlebar.getByRole('button', { name: 'Close Fix transcript scroll jitter', exact: true })).toBeVisible();
+    const titleTab = titlebar.getByRole('tab', { name: 'Fix transcript scroll jitter', exact: true });
+    await expect(titleTab).toHaveAttribute('aria-selected', 'true');
+    // The open tab is flat like the main chat title; its shortcut hint and close button wait for hover.
+    await page.mouse.move(0, 0);
+    const tabLook = await page.evaluate(() => {
+      const tab = document.querySelector('.app-native-companion-titlebar .app-document-tab[data-active="true"]')!;
+      const label = tab.querySelector('[role="tab"]')!;
+      const mainTitle = document.querySelector('.app-native-titlebar-title h2')!;
+      const strip = document.querySelector('.app-native-companion-titlebar .app-document-tabs-header')!;
+      return {
+        fill: `${getComputedStyle(tab).backgroundColor} ${getComputedStyle(tab).boxShadow}`,
+        font: `${getComputedStyle(label).fontSize} ${getComputedStyle(label).fontWeight}`,
+        mainFont: `${getComputedStyle(mainTitle).fontSize} ${getComputedStyle(mainTitle).fontWeight}`,
+        hint: getComputedStyle(tab.querySelector('kbd')!).display,
+        close: getComputedStyle(tab.querySelector('.app-document-tab-close')!).opacity,
+        blur: getComputedStyle(strip).backdropFilter,
+      };
+    });
+    expect(tabLook).toEqual({ fill: 'rgba(0, 0, 0, 0) none', font: '13px 500', mainFont: '13px 500', hint: 'none', close: '0', blur: 'none' });
+    await titleTab.hover();
+    const closeTab = titlebar.getByRole('button', { name: 'Close Fix transcript scroll jitter', exact: true });
+    await expect(closeTab).toHaveCSS('opacity', '1');
+    await expect(titlebar.locator('.app-document-tab[data-active="true"] kbd')).toBeVisible();
+    await page.mouse.move(0, 0);
+    // The titlebar and the tab row end on the main titlebar buttons' 12px edge.
+    const edges = await page.evaluate(() => {
+      const right = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().right;
+      return {
+        hide: right('.app-native-companion-titlebar') - right('.app-native-companion-titlebar button[aria-label="Hide panel"]'),
+        menu: right('[data-chat-side-agent-panel]') - right('[data-chat-side-agent-panel] button[aria-label="Side chat options"]'),
+      };
+    });
+    expect(edges).toEqual({ hide: 12, menu: 12 });
+    // The titlebar seam continues the split line in the same color.
+    expect(await page.evaluate(() => getComputedStyle(document.querySelector('.app-native-companion-titlebar')!, '::before').backgroundColor))
+      .toBe(await page.locator('.app-chat-split-divider').evaluate((divider) => getComputedStyle(divider).backgroundColor));
     await expect(titlebar.locator('[data-chat-destination-tabs]')).toHaveCount(0);
     await expect(page.locator(`${panel} .app-chat-pane-title-row`)).toHaveCount(0);
     await expect(page.locator(panel).getByRole('button', { name: 'Side chat options' })).toBeVisible();

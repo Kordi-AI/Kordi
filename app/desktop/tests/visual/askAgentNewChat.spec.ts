@@ -96,7 +96,7 @@ test('a delayed main draft update cannot move typing out of the private composer
   await expect(main).toHaveText('MAIN_DRAFT');
 });
 
-for (const closeControl of ['Close side chat', 'Fold pane']) test(`closing through ${closeControl} during creation does not reopen the pane when the result arrives`, async ({page}) => {
+for (const closeControl of ['Hide panel', 'Fold pane']) test(`closing through ${closeControl} during creation does not reopen the pane when the result arrives`, async ({page}) => {
   const panel=page.locator('[data-chat-side-agent-panel="true"]');
   await page.evaluate(()=>{(window as unknown as {holdNativeCreate:boolean}).holdNativeCreate=true;});
   await panel.getByRole('button',{name:'Side chat options',exact:true}).click();
