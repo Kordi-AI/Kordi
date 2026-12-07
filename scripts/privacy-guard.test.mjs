@@ -98,7 +98,13 @@ test('home-directory rules ignore lowercase URL paths but still catch macOS and 
 
   assert.deepEqual(inspectText('https://app.fireworks.ai/settings/users/api-keys'), []);
   assert.deepEqual(inspectText(['', 'Users', 'example', 'project'].join('/')), []);
+  assert.deepEqual(inspectText(`a path like \`${['', 'Users', 'me', 'file.txt'].join('/')}\``), []);
+  assert.deepEqual(inspectText(`replace \`${['', 'Users', 'me'].join('/')}\` with a placeholder`), []);
   assert.equal(inspectText(macHome).some((finding) => finding.rule === 'local-home-path'), true);
+  assert.equal(
+    inspectText(['', 'Users', 'meow', 'project'].join('/')).some((finding) => finding.rule === 'local-home-path'),
+    true,
+  );
   for (const contents of [windowsHome, windowsHome.toLowerCase()]) {
     assert.equal(
       inspectText(contents).some((finding) => finding.rule === 'local-windows-home-path'),
