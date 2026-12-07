@@ -820,6 +820,20 @@ final class ConversationIncomingTailTests: XCTestCase {
             ancestor = view.superview
         }
         let scroll = try XCTUnwrap(timeline)
+        // Right after the reveal the lazy stack can still correct its content
+        // size. A keyboard opened then can miss the latest position (#2665), so
+        // start from a transcript that stays at the native bottom.
+        var previousGeometry: [CGFloat] = []
+        var settledFrames = 0
+        for _ in 0..<600 {
+            try await Task.sleep(for: .milliseconds(16))
+            let bounds = scroll.layer.presentation()?.bounds ?? scroll.bounds
+            let geometry = [bounds.minY, scroll.contentOffset.y, scroll.contentSize.height, scroll.bounds.height]
+            let atBottom = abs(ConversationTailScrollAnimator.targetOffset(in: scroll) - scroll.contentOffset.y) <= 1
+            settledFrames = atBottom && geometry == previousGeometry ? settledFrames + 1 : 0
+            previousGeometry = geometry
+            if settledFrames >= 30 { break }
+        }
         func editor(_ view: UIView) -> UITextView? {
             if let text = view as? UITextView, text.isEditable { return text }
             // A lazy compactMap(...).first evaluates the match twice per level.
