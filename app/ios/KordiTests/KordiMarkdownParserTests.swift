@@ -1400,7 +1400,7 @@ final class KordiMarkdownParserTests: XCTestCase {
             range: latestRow.upperBound..<positioning.endIndex
         ))
         XCTAssertNotNil(positioning.range(
-            of: "scrollPosition.positionAtLatest(requiredMessageID: messages.last?.id)",
+            of: "scrollPosition.positionAtLatest(requiredMessageID: messages.last?.id, trailingSpace: latestRowTrailingSpace)",
             range: bottomAnchor.upperBound..<positioning.endIndex
         ))
     }

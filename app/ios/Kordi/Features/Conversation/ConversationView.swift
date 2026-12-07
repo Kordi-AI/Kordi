@@ -493,6 +493,8 @@ struct ConversationView: View {
     }
     private let bottomAnchorID = "conversation-bottom"
     private let timelineVerticalInset: CGFloat = 14
+    /// The 1 pt bottom anchor and its padding below the latest row.
+    private var latestRowTrailingSpace: CGFloat { 1 + timelineVerticalInset }
 
     var body: some View {
         let renderedMessages = PlanCardTranscriptResolution.apply(to: allMessages)
@@ -765,7 +767,8 @@ struct ConversationView: View {
                                             if !hasRevealedInitialViewport { hasRevealedInitialViewport = true }
                                             isAtBottom = true
                                             trackedMessageID = bottomAnchorID
-                                        }
+                                        },
+                                        tailTrailingSpace: latestRowTrailingSpace
                                     )
                                 )
                                 .fixedSize(horizontal: false, vertical: true)
@@ -2443,7 +2446,7 @@ struct ConversationView: View {
             // A proxy request can arrive before a lazy stack commits its final
             // offset. Verify native layout on display frames before first paint.
             let positioned = await scrollPosition.positionInitialViewport {
-                scrollPosition.positionAtLatest(requiredMessageID: messages.last?.id)
+                scrollPosition.positionAtLatest(requiredMessageID: messages.last?.id, trailingSpace: latestRowTrailingSpace)
             }
             guard !Task.isCancelled, isReadPresentationVisible, !hasPositionedInitialTimeline else { return }
             guard positioned else { initialFailure = .positioning; return }
@@ -3849,6 +3852,7 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
     let onScrollAttached: () -> Void
     let onNavigationVisibilityChange: () -> Void
     let onTailPositioned: (() -> Void)?
+    let tailTrailingSpace: CGFloat
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -3881,6 +3885,8 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
             scrollPosition?.isTransitionCovered = coordinator.tailAnimator.isTransitionCoveringContent
             DispatchQueue.main.async { [weak coordinator] in coordinator?.navigationVisibilityChanged?() }
         }
+        coordinator.tailTrailingSpace = tailTrailingSpace
+        coordinator.tailAnimator.tailRows = coordinator
         coordinator.preservesReadingPosition = preservesReadingPosition && exactRestoreRequest == nil
         coordinator.contentResizeFollower.isEnabled = coordinator.preservesReadingPosition && isUserScrollEnabled && allowsContentFollowing
         coordinator.isUserScrollEnabled = isUserScrollEnabled
@@ -3970,11 +3976,25 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator {
+    final class Coordinator: ConversationTailRows {
         let tailAnimator = ConversationTailScrollAnimator()
         let contentResizeFollower = ConversationContentResizeFollower()
         weak var scrollPosition: ConversationScrollPosition?
         var latestMessageID: String?
+        var tailTrailingSpace: CGFloat = 0
+
+        var isLatestRowDisplayed: Bool {
+            guard let scrollPosition, let latestMessageID else { return true }
+            return scrollPosition.isMessageDisplayedAtBottom(latestMessageID)
+        }
+
+        var latestRowOffsetY: CGFloat? {
+            scrollPosition?.latestRowOffsetY(latestMessageID, trailingSpace: tailTrailingSpace)
+        }
+
+        func revealRowsInEmptyViewport(step: Int) {
+            scrollPosition?.revealRowsInEmptyViewport(step: step)
+        }
         var navigationVisibilityChanged: (() -> Void)?
         var isUserScrollEnabled = true
         private weak var lockedScrollView: UIScrollView?

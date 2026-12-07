@@ -245,6 +245,114 @@ final class ConversationScrollNavigationTests: XCTestCase {
         XCTAssertFalse(fixture.window.subviews.contains { $0.accessibilityIdentifier == "conversation-jump-cover" })
     }
 
+    func testGoToLatestAfterFarHistoryJumpsShowsTheLatestRows() async throws {
+        ConversationMotionProbeRegistry.enabled = true
+        ConversationMotionProbeRegistry.views = [:]
+        let store = try LocalMessageStore(inMemory: true)
+        let model = AppModel(cache: store, previewMode: true)
+        let accountID = try XCTUnwrap(model.account?.accountId)
+        let conversation = ConversationSummary(id: "group:far-jump-latest", kind: .group,
+            peerAccountId: "fixture-peer", agentId: nil, ownerDisplayName: nil,
+            displayName: "Far jump fixture", lastMessage: "Ready", lastActivityAt: Date(),
+            unreadCount: 0, avatarSource: nil, agentActivity: .ready, sessionId: "far-jump-latest")
+        // Mixed row heights keep the lazy stack's estimates for unmeasured rows wrong.
+        let messages = (0..<48).map { index in
+            let isQuestion = index % 3 == 0
+            return ChatMessage(id: "far-jump-\(index)", conversationId: conversation.id,
+                author: isQuestion ? .person : .agent,
+                authorName: isQuestion ? "Fixture person" : "Fixture agent",
+                text: isQuestion ? "@Kordi What is on my calendar?" : Array(repeating:
+                    "A synthetic calendar response with a proposed meeting and more details.",
+                    count: 1 + index % 9).joined(separator: "\n\n"),
+                createdAt: Date().addingTimeInterval(Double(index - 48) * 60),
+                deliveryState: .sent, errorMessage: nil,
+                requestMessageId: isQuestion ? nil : "far-jump-\(index - index % 3)")
+        }
+        store.saveMessages(messages, conversationId: conversation.id, accountId: accountID, hasEarlier: false)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        let navigation = SendMotionNavigation()
+        let controller = UIHostingController(rootView: SendMotionHost(navigation: navigation, model: model,
+            calls: KordiCallCoordinator(), notifications: KordiNotificationCoordinator()))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible()
+            ConversationMotionProbeRegistry.enabled = false
+            ConversationMotionProbeRegistry.views = [:]
+            ConversationMotionProbeRegistry.setDraft = nil; ConversationMotionProbeRegistry.send = nil
+            ConversationMotionProbeRegistry.goToLatest = nil
+        }
+        controller.view.layoutIfNeeded()
+        navigation.path = [.conversation(conversation)]
+        let ids = messages.map(model.timelineIdentity(for:))
+        for _ in 0..<250 {
+            if ConversationMotionProbeRegistry.frame(for: ids[47], in: window) != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        func transcript(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView, !(scroll is UITextView),
+               scroll.contentSize.height > scroll.bounds.height + 100 { return scroll }
+            return view.subviews.lazy.compactMap { transcript(in: $0) }.first
+        }
+        let scroll = try XCTUnwrap(transcript(in: controller.view))
+        let jump = try XCTUnwrap(ConversationMotionProbeRegistry.goToLatest)
+        func viewport() -> CGRect { scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window) }
+        func drawsRows() -> Bool {
+            ids.contains { ConversationMotionProbeRegistry.frame(for: $0, in: window).map {
+                $0.intersection(viewport()).height > 1 } ?? false }
+        }
+        // Raw jumps over rows that were never laid out can leave the iOS 27 lazy
+        // stack with an estimated end where it draws no rows.
+        for fraction in [0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75, 1.0] {
+            let target = max(0, ConversationTailScrollAnimator.targetOffset(in: scroll)) * fraction
+            scroll.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            try await Task.sleep(for: .milliseconds(400))
+        }
+        for round in 0..<6 {
+            scroll.setContentOffset(CGPoint(x: 0,
+                y: ConversationTailScrollAnimator.targetOffset(in: scroll) * 0.75), animated: false)
+            try await Task.sleep(for: .milliseconds(600))
+            jump()
+            var covered = false
+            var blankFrames = 0
+            var uncoveredFrames = 0
+            for _ in 0..<300 {
+                try await Task.sleep(for: .milliseconds(16))
+                let cover = fixtureCover(in: window)
+                let opacity = cover.map { $0.layer.presentation()?.opacity ?? Float($0.alpha) }
+                if cover != nil { covered = true }
+                // Check every frame on which the destination shows through the cover.
+                guard covered, (opacity ?? 0) < 0.99 else { continue }
+                if !drawsRows() { blankFrames += 1 }
+                if cover == nil { uncoveredFrames += 1 }
+                if uncoveredFrames >= 20 { break }
+            }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "Go to latest after far history jumps, round \(round)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            XCTAssertTrue(covered, "Round \(round) must use the long-jump transition")
+            XCTAssertEqual(blankFrames, 0, "Go to latest revealed a viewport without rows in round \(round)")
+            XCTAssertEqual(scroll.contentOffset.y, ConversationTailScrollAnimator.targetOffset(in: scroll), accuracy: 1)
+            let latest = ConversationMotionProbeRegistry.frame(for: ids[47], in: window)
+            XCTAssertNotNil(latest, "The latest row must be drawn after round \(round)")
+            if let latest {
+                XCTAssertGreaterThan(latest.maxY, viewport().minY)
+                XCTAssertLessThanOrEqual(latest.maxY, viewport().maxY + 1, "The latest row's end must be visible")
+            }
+        }
+    }
+
+    private func fixtureCover(in window: UIWindow) -> UIView? {
+        window.subviews.first { $0.accessibilityIdentifier == "conversation-jump-cover" }
+    }
+
     @MainActor
     private struct Fixture {
         let model: AppModel

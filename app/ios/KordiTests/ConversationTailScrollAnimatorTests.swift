@@ -56,6 +56,75 @@ final class ConversationTailScrollAnimatorTests: XCTestCase {
             "The actual conversation viewport must exclude the composer")
     }
 
+    func testLatestRowDisplayRejectsAHiddenLazyCell() async throws {
+        let scroll = scrollView()
+        let window = try mount(scroll)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let cell = UIView(frame: CGRect(x: 0, y: 700, width: 320, height: 200))
+        let row = UIView(frame: cell.bounds)
+        cell.addSubview(row)
+        scroll.addSubview(cell)
+        let position = ConversationScrollPosition()
+        position.attach(to: scroll)
+        position.register(row, messageID: "synthetic-tail")
+        XCTAssertTrue(position.isMessageDisplayedAtBottom("synthetic-tail"))
+        cell.isHidden = true
+        XCTAssertFalse(position.isMessageDisplayedAtBottom("synthetic-tail"),
+            "A lazy stack can keep a hidden cell for a row it no longer draws")
+        cell.isHidden = false
+        cell.frame.origin.y = -4_000
+        XCTAssertFalse(position.isMessageDisplayedAtBottom("synthetic-tail"),
+            "A stale cell far from the viewport does not show the tail")
+        XCTAssertFalse(position.isMessageDisplayedAtBottom("missing-row"))
+        XCTAssertFalse(position.isMessageDisplayedAtBottom(nil))
+    }
+
+    func testLatestRowOffsetEndsAtTheDrawnRowNotTheEstimatedEnd() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        // A lazy stack's estimated content runs 485 pt past the latest row.
+        let cell = UIView(frame: CGRect(x: 0, y: 1_300, width: 320, height: 200))
+        let row = UIView(frame: cell.bounds)
+        cell.addSubview(row)
+        scroll.addSubview(cell)
+        let position = ConversationScrollPosition()
+        position.attach(to: scroll)
+        position.register(row, messageID: "synthetic-tail")
+        XCTAssertEqual(position.latestRowOffsetY("synthetic-tail", trailingSpace: 15) ?? 0, 915, accuracy: 0.5)
+        XCTAssertFalse(position.positionAtLatest(requiredMessageID: "synthetic-tail", trailingSpace: 15))
+        XCTAssertEqual(scroll.contentOffset.y, 915, accuracy: 0.5, "First open ends at the latest row, not the estimated end")
+        XCTAssertTrue(position.positionAtLatest(requiredMessageID: "synthetic-tail", trailingSpace: 15))
+        cell.isHidden = true
+        XCTAssertNil(position.latestRowOffsetY("synthetic-tail", trailingSpace: 15), "A hidden cell's frame can be stale")
+        // A small estimate below the row keeps the native end, which the stack corrects in view.
+        cell.isHidden = false
+        cell.frame.origin.y = 1_700
+        XCTAssertNil(position.latestRowOffsetY("synthetic-tail", trailingSpace: 15))
+    }
+
+    func testEmptyViewportBringsTheLastDrawnRowIntoView() async throws {
+        let scroll = scrollView(contentHeight: 3_000)
+        let window = try mount(scroll)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let cell = UIView(frame: CGRect(x: 0, y: 1_000, width: 320, height: 400))
+        let row = UIView(frame: cell.bounds)
+        cell.addSubview(row)
+        scroll.addSubview(cell)
+        let position = ConversationScrollPosition()
+        position.attach(to: scroll)
+        position.register(row, messageID: "synthetic-row")
+        position.revealRowsInEmptyViewport(step: 1)
+        XCTAssertEqual(scroll.contentOffset.y, 1_100, accuracy: 0.5, "The last drawn row ends mid-viewport")
+        position.revealRowsInEmptyViewport(step: 1)
+        XCTAssertEqual(scroll.contentOffset.y, 1_100, accuracy: 0.5, "A drawn row in view needs no move")
+        // A lazy stack can hide every cell and keep their stale frames.
+        cell.isHidden = true
+        scroll.contentOffset.y = 2_400
+        position.revealRowsInEmptyViewport(step: 2)
+        XCTAssertEqual(scroll.contentOffset.y, 1_200, accuracy: 0.5, "With nothing drawn, look further above the end")
+    }
+
     func testLatestArrowDependsOnTheVisibleMessageBottom() {
         XCTAssertFalse(ConversationTimelineScrollBehavior.shouldShowLatestButton(
             isAtBottom: false, messageCount: 20, latestMessageBottomVisible: true))
@@ -311,6 +380,149 @@ final class ConversationTailScrollAnimatorTests: XCTestCase {
         XCTAssertFalse(animator.isTransitionCoveringContent)
         XCTAssertFalse(animator.isAnimating)
         XCTAssertEqual(scroll.contentOffset.y, ConversationTailScrollAnimator.targetOffset(in: scroll), accuracy: 1)
+    }
+
+    /// Stands in for the conversation's rows and records each recovery.
+    private final class FakeTailRows: ConversationTailRows {
+        let scroll: UIScrollView
+        weak var animator: ConversationTailScrollAnimator?
+        var displayed: () -> Bool = { true }
+        var latestRowOffsetY: CGFloat?
+        var steps: [Int] = []
+        var coveredSteps: [Bool] = []
+
+        init(scroll: UIScrollView, animator: ConversationTailScrollAnimator) {
+            self.scroll = scroll
+            self.animator = animator
+        }
+
+        var isLatestRowDisplayed: Bool { displayed() }
+
+        func revealRowsInEmptyViewport(step: Int) {
+            steps.append(step)
+            coveredSteps.append(animator?.isTransitionCoveringContent == true)
+            scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentOffset.y - 600 * CGFloat(step))), animated: false)
+        }
+    }
+
+    private func longHistory() throws -> (scroll: UIScrollView, content: UIView, window: UIWindow) {
+        let scroll = scrollView(contentHeight: 2_000)
+        scroll.contentOffset.y = 100
+        let content = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 2_000))
+        scroll.addSubview(content)
+        return (scroll, content, try mount(scroll))
+    }
+
+    func testTailJumpHoldsTheCoverUntilTheLatestRowIsDisplayed() async throws {
+        let (scroll, content, window) = try longHistory()
+        let animator = ConversationTailScrollAnimator()
+        defer { animator.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        // The stack draws the latest row only after rows were brought into view.
+        let rows = FakeTailRows(scroll: scroll, animator: animator)
+        rows.displayed = { [unowned rows] in !rows.steps.isEmpty }
+        animator.tailRows = rows
+        var coverage: [(covering: Bool, steps: Int)] = []
+        animator.onTransitionVisibilityChange = { [weak animator] in
+            coverage.append((animator?.isTransitionCoveringContent == true, rows.steps.count))
+        }
+        await settle()
+        animator.request(in: scroll, contentView: content, animated: true, reduceMotion: false)
+        await waitForAnimation(animator)
+        XCTAssertEqual(rows.steps, [1], "A settled jump that draws no latest row brings rows into view once")
+        XCTAssertEqual(rows.coveredSteps, [true], "The recovery must stay under the cover")
+        XCTAssertEqual(coverage.map { $0.covering }, [true, false])
+        XCTAssertEqual(coverage.last?.steps, 1, "The cover must stay until the latest row is drawn")
+        XCTAssertEqual(scroll.contentOffset.y, ConversationTailScrollAnimator.targetOffset(in: scroll), accuracy: 1)
+    }
+
+    func testTailJumpRevealsWithinItsBoundWhenTheLatestRowNeverDisplays() async throws {
+        let (scroll, content, window) = try longHistory()
+        let animator = ConversationTailScrollAnimator()
+        defer { animator.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        let rows = FakeTailRows(scroll: scroll, animator: animator)
+        rows.displayed = { false }
+        animator.tailRows = rows
+        await settle()
+        animator.request(in: scroll, contentView: content, animated: true, reduceMotion: false)
+        try await Task.sleep(for: .milliseconds(800))
+        XCTAssertTrue(animator.isTransitionCoveringContent, "An undrawn tail keeps the previous viewport covered")
+        for _ in 0..<300 {
+            if !animator.isAnimating { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(animator.isAnimating, "The two-second bound must end the jump")
+        XCTAssertFalse(animator.isTransitionCoveringContent, "A touch-blocking cover must never stay")
+        XCTAssertFalse(rows.steps.isEmpty)
+        XCTAssertEqual(rows.steps, Array(1...max(1, rows.steps.count)), "Each attempt looks further above the end")
+        XCTAssertLessThanOrEqual(rows.steps.count, 6)
+        XCTAssertFalse(rows.coveredSteps.contains(false))
+        XCTAssertEqual(scroll.contentOffset.y, ConversationTailScrollAnimator.targetOffset(in: scroll), accuracy: 1)
+    }
+
+    func testDisplayedTailRevealsWithoutRecovery() async throws {
+        let (scroll, content, window) = try longHistory()
+        let animator = ConversationTailScrollAnimator()
+        defer { animator.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        let rows = FakeTailRows(scroll: scroll, animator: animator)
+        animator.tailRows = rows
+        var coverage: [Bool] = []
+        animator.onTransitionVisibilityChange = { [weak animator] in
+            coverage.append(animator?.isTransitionCoveringContent == true)
+        }
+        await settle()
+        let start = CACurrentMediaTime()
+        animator.request(in: scroll, contentView: content, animated: true, reduceMotion: false)
+        await waitForAnimation(animator)
+        XCTAssertEqual(rows.steps, [], "A drawn tail reveals on the usual settled frames")
+        XCTAssertEqual(coverage, [true, false])
+        XCTAssertLessThan(CACurrentMediaTime() - start, 1.5, "A drawn tail must not wait for the bound")
+        XCTAssertEqual(scroll.contentOffset.y, ConversationTailScrollAnimator.targetOffset(in: scroll), accuracy: 1)
+    }
+
+    func testTailJumpEndsAtTheDrawnLatestRowWhenEstimatedContentRunsPast() async throws {
+        let (scroll, content, window) = try longHistory()
+        let animator = ConversationTailScrollAnimator()
+        defer { animator.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        let rows = FakeTailRows(scroll: scroll, animator: animator)
+        let rowEnd = ConversationTailScrollAnimator.targetOffset(in: scroll) - 300
+        rows.latestRowOffsetY = rowEnd
+        animator.tailRows = rows
+        await settle()
+        animator.request(in: scroll, contentView: content, animated: true, reduceMotion: false)
+        await waitForAnimation(animator)
+        XCTAssertEqual(scroll.contentOffset.y, rowEnd, accuracy: 1,
+            "Estimated rows below the latest one must not become an empty viewport")
+        XCTAssertEqual(rows.steps, [])
+    }
+
+    func testReduceMotionJumpRecoversAMissingTail() async throws {
+        let (scroll, content, window) = try longHistory()
+        let animator = ConversationTailScrollAnimator()
+        defer { animator.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        let rows = FakeTailRows(scroll: scroll, animator: animator)
+        rows.displayed = { [unowned rows] in !rows.steps.isEmpty }
+        animator.tailRows = rows
+        var coverage: [Bool] = []
+        animator.onTransitionVisibilityChange = { [weak animator] in
+            coverage.append(animator?.isTransitionCoveringContent == true)
+        }
+        await settle()
+        let end = ConversationTailScrollAnimator.targetOffset(in: scroll)
+        animator.request(in: scroll, contentView: content, animated: false, reduceMotion: true)
+        await settle()
+        XCTAssertEqual(scroll.contentOffset.y, end, accuracy: 1, "Reduce Motion still jumps at once")
+        await waitForAnimation(animator)
+        XCTAssertEqual(rows.steps, [1], "An instant far jump that draws no latest row recovers the same way")
+        XCTAssertEqual(coverage, [], "Reduce Motion never shows the cover")
+        XCTAssertEqual(scroll.contentOffset.y, end, accuracy: 1)
+
+        // A follow shorter than a viewport is not a far jump and is not verified.
+        scroll.contentOffset.y = end - 200
+        rows.displayed = { false }
+        animator.request(in: scroll, contentView: content, animated: false, reduceMotion: true)
+        await settle()
+        XCTAssertFalse(animator.isAnimating)
+        XCTAssertEqual(rows.steps, [1])
     }
 
     func testCancellingFreezesNativeScrollingAtTheCurrentPosition() async throws {
