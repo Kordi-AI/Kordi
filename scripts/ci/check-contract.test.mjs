@@ -168,10 +168,7 @@ test('check:ios:test runs the KordiUnit plan of the Kordi Beta scheme unsigned o
   const testTarget = (plan) =>
     JSON.parse(readFileSync(path.join(repoRoot, `app/ios/${plan}.xctestplan`), 'utf8')).testTargets[0];
   const hosted = [
-    'CachedAgentHistoryViewportTests/testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition()',
-    'ConversationAgentSendIntegrationTests/testAgentMentionDuringInitialLoadDoesNotNeedNavigationToReveal()',
     'ConversationScrollNavigationTests/testGoToLatestAfterFarHistoryJumpsShowsTheLatestRows()',
-    'ConversationSendMotionIntegrationTests/testShortChatSendDoesNotReverseDirection()',
   ];
   assert.deepEqual(testTarget('KordiUnit').skippedTests, hosted);
   assert.deepEqual(testTarget('KordiHostedUI').selectedTests, hosted);

@@ -34,6 +34,15 @@ private struct HistoryNavigationProbeView: View {
 @MainActor
 final class CachedAgentHistoryViewportTests: XCTestCase {
     func testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition() async throws {
+        ConversationMotionProbeRegistry.enabled = true
+        ConversationMotionProbeRegistry.views = [:]
+        defer {
+            ConversationMotionProbeRegistry.enabled = false
+            ConversationMotionProbeRegistry.views = [:]
+            ConversationMotionProbeRegistry.setDraft = nil
+            ConversationMotionProbeRegistry.send = nil
+            ConversationMotionProbeRegistry.goToLatest = nil
+        }
         let store = try LocalMessageStore(inMemory: true)
         let model = AppModel(cache: store, previewMode: true)
         let conversation = ConversationSummary(
@@ -75,10 +84,6 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             window.rootViewController = nil
             previousWindow?.makeKeyAndVisible()
         }
-        func settle() async throws {
-            try await Task.sleep(for: .milliseconds(800))
-            controller.view.layoutIfNeeded()
-        }
         func descendants(_ view: UIView) -> [UIView] {
             [view] + view.subviews.flatMap(descendants)
         }
@@ -86,17 +91,41 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             scroll.contentSize.height + scroll.adjustedContentInset.bottom
                 - scroll.contentOffset.y - scroll.bounds.height
         }
-        try await settle()
+        // The transcript stays transparent until the conversation has positioned
+        // it, and an offset at latest can appear before that. Opening the keyboard
+        // earlier races the initial positioning, so wait for the revealed row.
+        let latestID = model.timelineIdentity(for: messages[39])
+        for _ in 0..<500 {
+            if ConversationMotionProbeRegistry.frame(for: latestID, in: window) != nil { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        _ = try XCTUnwrap(ConversationMotionProbeRegistry.frame(for: latestID, in: window),
+                          "The cached conversation must reveal its latest message")
+        controller.view.layoutIfNeeded()
         let editor = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UITextView }.first)
         let scroll = try XCTUnwrap(descendants(controller.view).compactMap { $0 as? UIScrollView }
             .filter { !($0 is UITextView) }.max { $0.contentSize.height < $1.contentSize.height })
-        // Cold simulator launches can outlast the fixed layout settling delay.
-        // Wait for the initial positioning contract before exercising the keyboard.
-        for _ in 0..<200 {
-            if abs(bottomGap(scroll)) <= 14 { break }
-            try await Task.sleep(for: .milliseconds(20))
-            controller.view.layoutIfNeeded()
+        // Keyboard and input changes finish on the keyboard's schedule, which a
+        // busy CI simulator stretches to seconds. Wait for the transcript size
+        // each step expects, then for still geometry on screen: the reading
+        // position follows the keyboard with an animated offset.
+        func settle(frames: Int = 6, until isReady: () -> Bool = { true }) async throws {
+            var previous: [CGFloat] = []
+            var stableFrames = 0
+            for _ in 0..<600 {
+                try await Task.sleep(for: .milliseconds(16))
+                controller.view.layoutIfNeeded()
+                let bounds = scroll.layer.presentation()?.bounds ?? scroll.bounds
+                let geometry = [bounds.height, bounds.minY, scroll.bounds.height, scroll.contentOffset.y, scroll.contentSize.height]
+                stableFrames = isReady() && geometry == previous ? stableFrames + 1 : 0
+                previous = geometry
+                if stableFrames >= frames { return }
+            }
         }
+        // Right after the reveal the lazy stack can still correct its content
+        // size. A keyboard opened then can keep an earlier position (#2665), so
+        // this test starts from a chat that stays at latest.
+        try await settle(frames: 30) { abs(bottomGap(scroll)) <= 14 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Chat must start at latest")
         XCTAssertTrue(scroll.keyboardDismissMode == .interactive || scroll.keyboardDismissMode == .interactiveWithAccessory)
         let closedHeight = scroll.bounds.height
@@ -117,7 +146,7 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             navigationHeights.map { abs($0 - navigationHeight) }.max() ?? 0, 1,
             "The outer navigation host must not resize ahead of its keyboard-aware conversation"
         )
-        try await settle()
+        try await settle { scroll.bounds.height < closedHeight - 100 }
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
@@ -148,31 +177,39 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         accessory.backgroundColor = .secondarySystemBackground
         editor.inputAccessoryView = accessory
         editor.reloadInputViews()
-        try await settle()
+        try await settle { abs(scroll.bounds.height - textKeyboardHeight) > 20 }
         XCTAssertGreaterThan(abs(scroll.bounds.height - textKeyboardHeight), 20, "Expanding the input surface must exercise a different height")
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Changing input height must keep latest visible")
         editor.inputAccessoryView = nil
         editor.reloadInputViews()
-        try await settle()
+        try await settle { abs(scroll.bounds.height - textKeyboardHeight) <= 1 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Returning to the text keyboard must keep latest visible")
         editor.resignFirstResponder()
-        try await settle()
+        try await settle { scroll.bounds.height >= closedHeight - 1 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Dismissing the keyboard must keep latest visible")
 
         // Reading history must not be mistaken for following the latest message.
         scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentOffset.y - 250)), animated: false)
         try await settle()
-        let historyOffset = scroll.contentOffset.y
         let historyViewportHeight = scroll.bounds.height
         XCTAssertGreaterThan(bottomGap(scroll), 100)
+        // The reading position is the row at the bottom of the viewport. Lazy
+        // layout can refine offscreen rows above it during resizing, which moves
+        // the content offset but not the row, so follow the row itself.
+        func distanceAboveViewportBottom(of id: String) -> CGFloat? {
+            guard let frame = ConversationMotionProbeRegistry.frame(for: id, in: window) else { return nil }
+            return scroll.convert(scroll.bounds, to: window).maxY - scroll.adjustedContentInset.bottom - frame.minY
+        }
+        let readingRow = try XCTUnwrap(messages.compactMap { message -> (id: String, distance: CGFloat)? in
+            let id = model.timelineIdentity(for: message)
+            guard let distance = distanceAboveViewportBottom(of: id), distance > 0 else { return nil }
+            return (id, distance)
+        }.min { $0.distance < $1.distance }, "A history row must sit at the bottom of the viewport")
         XCTAssertTrue(editor.becomeFirstResponder())
-        try await settle()
-        let raisedHistoryOffset = historyOffset + historyViewportHeight - scroll.bounds.height
-        XCTAssertEqual(scroll.contentOffset.y, raisedHistoryOffset, accuracy: 14,
+        try await settle { scroll.bounds.height < historyViewportHeight - 100 }
+        let raisedDistance = try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id))
+        XCTAssertEqual(raisedDistance, readingRow.distance, accuracy: 14,
             "The bottom visible history must move above the composer with the keyboard")
-        // Lazy layout can refine the height of offscreen rows during resizing.
-        // The exact offset assertion above protects the reading position; this
-        // check only verifies that the reader has not returned to latest.
         XCTAssertGreaterThan(bottomGap(scroll), 14, "Reading history must remain outside the latest-message tolerance")
         let didEdit = await model.editMessage(
             messages[39],
@@ -181,7 +218,8 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         )
         XCTAssertTrue(didEdit)
         try await settle()
-        XCTAssertEqual(scroll.contentOffset.y, raisedHistoryOffset, accuracy: 14, "Content growth must not pull the reader to latest")
+        XCTAssertEqual(try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id)), raisedDistance, accuracy: 14,
+            "Content growth must not pull the reader to latest")
         editor.resignFirstResponder()
         try await settle()
     }

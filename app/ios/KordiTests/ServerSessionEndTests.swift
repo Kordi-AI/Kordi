@@ -224,11 +224,13 @@ final class ServerSessionEndAppModelTests: XCTestCase {
     private var cache: LocalMessageStore!
     private var wireCache: CloudWireCache!
     private var session: URLSession!
+    private var port = 0
     private var notificationRemovals = 0
     private var callTeardowns = 0
 
     override func setUp() async throws {
         try await super.setUp()
+        port = SessionEndStub.startTest()
         suite = "kordi.tests.session-end.\(UUID().uuidString)"
         defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         keychain = KeychainSessionStore(service: suite, developmentDefaults: defaults)
@@ -499,7 +501,7 @@ final class ServerSessionEndAppModelTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         let model = AppModel(
-            api: CloudAPIClient(baseURL: URL(string: "http://127.0.0.1:9")!, session: session),
+            api: CloudAPIClient(baseURL: URL(string: "http://127.0.0.1:\(port)")!, session: session),
             keychain: keychain,
             shareCredentialStore: ShareExtensionCredentialStore(configuration: nil),
             cache: cache,
@@ -579,6 +581,8 @@ private final class SessionEndStub: URLProtocol {
     private static let lock = NSLock()
     private static var rule: (String) -> Reply = { _ in .offline }
     private static var recorded: [String] = []
+    private static var testPort: Int?
+    private static var lastTestPort = 10_000
 
     static var paths: [String] { lock.withLock { recorded } }
 
@@ -586,10 +590,24 @@ private final class SessionEndStub: URLProtocol {
         lock.withLock { self.rule = rule }
     }
 
+    /// Gives an app model test its own loopback port. A model from an earlier
+    /// test keeps sending background requests through its client, and those
+    /// must not count as this test's requests.
+    static func startTest() -> Int {
+        lock.withLock {
+            lastTestPort += 1
+            testPort = lastTestPort
+            rule = { _ in .offline }
+            recorded = []
+            return lastTestPort
+        }
+    }
+
     static func reset() {
         lock.withLock {
             rule = { _ in .offline }
             recorded = []
+            testPort = nil
         }
     }
 
@@ -598,7 +616,11 @@ private final class SessionEndStub: URLProtocol {
 
     override func startLoading() {
         let path = request.url?.path ?? ""
-        let reply = Self.lock.withLock {
+        let url = request.url
+        let reply = Self.lock.withLock { () -> Reply in
+            if let testPort = Self.testPort, url?.host == "127.0.0.1", url?.port != testPort {
+                return .offline
+            }
             Self.recorded.append(path)
             return Self.rule(path)
         }

@@ -87,11 +87,16 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
         _ = try XCTUnwrap(ConversationMotionProbeRegistry.frame(for: lastSeedID, in: window), "Wait for the real history to finish its initial reveal")
         func editor(in view: UIView) -> UITextView? {
             if let text = view as? UITextView, text.isEditable { return text }
-            return view.subviews.lazy.compactMap { editor(in: $0) }.first
+            // A lazy compactMap(...).first evaluates the match twice per level and
+            // blocked the main thread for one to two seconds here.
+            for subview in view.subviews {
+                if let text = editor(in: subview) { return text }
+            }
+            return nil
         }
         ConversationMotionProbeRegistry.setDraft?(draft)
         let composer = try XCTUnwrap(editor(in: controller.view))
-        composer.becomeFirstResponder()
+        XCTAssertTrue(composer.becomeFirstResponder())
         func presentedEditorFrame() -> CGRect? {
             guard let layer = composer.layer.presentation(), let root = window.layer.presentation(),
                   !layer.bounds.isEmpty else { return nil }
@@ -100,7 +105,9 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
         var previousEditorTop: CGFloat?
         var stableKeyboardFrames = 0
         if waitForKeyboard {
-            for _ in 0..<250 {
+            // The keyboard opens within a second here, but a busy CI simulator
+            // has taken longer than five. The bound only limits a failure.
+            for _ in 0..<750 {
                 try await Task.sleep(for: .milliseconds(20))
                 guard let frame = presentedEditorFrame() else { continue }
                 if frame.maxY < window.bounds.maxY - 120, let previousEditorTop,
@@ -112,7 +119,9 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
                 previousEditorTop = frame.minY
                 if stableKeyboardFrames >= 6 { break }
             }
-            XCTAssertGreaterThanOrEqual(stableKeyboardFrames, 6, "The software keyboard must finish opening before measuring send motion")
+            XCTAssertGreaterThanOrEqual(stableKeyboardFrames, 6, composer.isFirstResponder
+                ? "The software keyboard must finish opening before measuring send motion"
+                : "The composer must keep keyboard focus before measuring send motion")
         }
         XCTAssertNotNil(ConversationMotionProbeRegistry.send)
         if rapid {
@@ -138,9 +147,14 @@ final class ConversationSendMotionIntegrationTests: XCTestCase {
         // Bound readiness separately from measurement. A cold debug simulator
         // may spend time in layout before it can produce the first visible frame.
         // Keep observing for 450 ms after reveal so the spatial checks never
-        // pass with only the last couple of frames of a keyboard transition.
+        // pass with only the last couple of frames of a keyboard transition, and
+        // until enough bubble frames arrive on a busy simulator.
         let revealDeadline = sendTime + 5
-        while CACurrentMediaTime() < (firstVisibleTime.map { $0 + 0.45 } ?? revealDeadline) {
+        func isObserving(at now: CFTimeInterval) -> Bool {
+            guard let firstVisibleTime else { return now < revealDeadline }
+            return now < firstVisibleTime + 0.45 || (bubbleFrames.count < 8 && now < firstVisibleTime + 5)
+        }
+        while isObserving(at: CACurrentMediaTime()) {
             try await Task.sleep(for: .milliseconds(10))
             if let last = model.messages(for: conversation).last, last.text == draft,
                let frame = ConversationMotionProbeRegistry.frame(for: model.timelineIdentity(for: last), in: window) {
@@ -806,9 +820,27 @@ final class ConversationIncomingTailTests: XCTestCase {
             ancestor = view.superview
         }
         let scroll = try XCTUnwrap(timeline)
+        // Right after the reveal the lazy stack can still correct its content
+        // size. A keyboard opened then can miss the latest position (#2665), so
+        // start from a transcript that stays at the native bottom.
+        var previousGeometry: [CGFloat] = []
+        var settledFrames = 0
+        for _ in 0..<600 {
+            try await Task.sleep(for: .milliseconds(16))
+            let bounds = scroll.layer.presentation()?.bounds ?? scroll.bounds
+            let geometry = [bounds.minY, scroll.contentOffset.y, scroll.contentSize.height, scroll.bounds.height]
+            let atBottom = abs(ConversationTailScrollAnimator.targetOffset(in: scroll) - scroll.contentOffset.y) <= 1
+            settledFrames = atBottom && geometry == previousGeometry ? settledFrames + 1 : 0
+            previousGeometry = geometry
+            if settledFrames >= 30 { break }
+        }
         func editor(_ view: UIView) -> UITextView? {
             if let text = view as? UITextView, text.isEditable { return text }
-            return view.subviews.lazy.compactMap(editor).first
+            // A lazy compactMap(...).first evaluates the match twice per level.
+            for subview in view.subviews {
+                if let text = editor(subview) { return text }
+            }
+            return nil
         }
         let composer = try XCTUnwrap(editor(controller.view))
         func presentedComposerFrame() -> CGRect {
@@ -817,10 +849,12 @@ final class ConversationIncomingTailTests: XCTestCase {
             }
             return composer.convert(composer.bounds, to: window)
         }
-        composer.becomeFirstResponder()
+        XCTAssertTrue(composer.becomeFirstResponder())
         var lastTop: CGFloat = 0
         var stableFrames = 0
-        for _ in 0..<250 {
+        // A busy CI simulator has taken longer than five seconds to show the
+        // keyboard. The bound only limits a failure.
+        for _ in 0..<750 {
             try await Task.sleep(for: .milliseconds(20))
             let frame = presentedComposerFrame()
             stableFrames = frame.maxY < window.bounds.maxY - 120 && abs(frame.minY - lastTop) < 0.1 ? stableFrames + 1 : 0
