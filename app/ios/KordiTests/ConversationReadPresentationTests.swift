@@ -31,6 +31,37 @@ private struct HistoryNavigationProbeView: View {
     }
 }
 
+/// A fresh CI simulator can take tens of seconds to show its first keyboard.
+/// Show and hide it once before a test measures what the keyboard moves.
+@MainActor
+private func warmUpKeyboard() async throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let controller = UIViewController()
+    let field = UITextField(frame: CGRect(x: 20, y: 100, width: 200, height: 40))
+    controller.view.addSubview(field)
+    window.rootViewController = controller
+    window.makeKeyAndVisible()
+    var shown = false
+    var hidden = false
+    let showObserver = NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+    ) { _ in shown = true }
+    let hideObserver = NotificationCenter.default.addObserver(
+        forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
+    ) { _ in hidden = true }
+    defer {
+        NotificationCenter.default.removeObserver(showObserver)
+        NotificationCenter.default.removeObserver(hideObserver)
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+    XCTAssertTrue(field.becomeFirstResponder())
+    for _ in 0..<1_500 where !shown { try await Task.sleep(for: .milliseconds(20)) }
+    field.resignFirstResponder()
+    for _ in 0..<500 where !hidden { try await Task.sleep(for: .milliseconds(20)) }
+}
+
 @MainActor
 final class CachedAgentHistoryViewportTests: XCTestCase {
     func testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition() async throws {
@@ -43,6 +74,7 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             ConversationMotionProbeRegistry.send = nil
             ConversationMotionProbeRegistry.goToLatest = nil
         }
+        try await warmUpKeyboard()
         let store = try LocalMessageStore(inMemory: true)
         let model = AppModel(cache: store, previewMode: true)
         let conversation = ConversationSummary(
@@ -184,6 +216,7 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         editor.reloadInputViews()
         try await settle { abs(scroll.bounds.height - textKeyboardHeight) <= 1 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Returning to the text keyboard must keep latest visible")
+        let openKeyboardHeight = scroll.bounds.height
         editor.resignFirstResponder()
         try await settle { scroll.bounds.height >= closedHeight - 1 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Dismissing the keyboard must keep latest visible")
@@ -206,7 +239,9 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             return (id, distance)
         }.min { $0.distance < $1.distance }, "A history row must sit at the bottom of the viewport")
         XCTAssertTrue(editor.becomeFirstResponder())
-        try await settle { scroll.bounds.height < historyViewportHeight - 100 }
+        // The composer expands with focus on its own animation, which a slow
+        // simulator lays out after the keyboard. Measure after it.
+        try await settle { abs(scroll.bounds.height - openKeyboardHeight) <= 1 }
         let raisedDistance = try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id))
         XCTAssertEqual(raisedDistance, readingRow.distance, accuracy: 14,
             "The bottom visible history must move above the composer with the keyboard")
@@ -221,7 +256,10 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id)), raisedDistance, accuracy: 14,
             "Content growth must not pull the reader to latest")
         editor.resignFirstResponder()
-        try await settle()
+        try await settle { abs(scroll.bounds.height - historyViewportHeight) <= 1 }
+        XCTAssertEqual(try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id)), readingRow.distance, accuracy: 14,
+            "Closing the keyboard must keep the reading row in place")
+        XCTAssertGreaterThan(bottomGap(scroll), 14, "Closing the keyboard must not pull the reader to latest")
     }
 
     func testCachedAgentHistoryRendersAfterRepeatedEntry() async throws {
@@ -2688,33 +2726,5 @@ final class ConversationKeyboardFollowTests: XCTestCase {
         XCTAssertLessThanOrEqual(abs(gap), 1, "A chat that follows its latest message must stay at its end")
         XCTAssertNil(ConversationMotionProbeRegistry.frame(for: "latest-message-button", in: window),
                      "Go to latest must not appear")
-    }
-
-    private func warmUpKeyboard() async throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        let controller = UIViewController()
-        let field = UITextField(frame: CGRect(x: 20, y: 100, width: 200, height: 40))
-        controller.view.addSubview(field)
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        var shown = false
-        var hidden = false
-        let showObserver = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
-        ) { _ in shown = true }
-        let hideObserver = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
-        ) { _ in hidden = true }
-        defer {
-            NotificationCenter.default.removeObserver(showObserver)
-            NotificationCenter.default.removeObserver(hideObserver)
-            window.isHidden = true
-            window.rootViewController = nil
-        }
-        XCTAssertTrue(field.becomeFirstResponder())
-        for _ in 0..<500 where !shown { try await Task.sleep(for: .milliseconds(20)) }
-        field.resignFirstResponder()
-        for _ in 0..<500 where !hidden { try await Task.sleep(for: .milliseconds(20)) }
     }
 }

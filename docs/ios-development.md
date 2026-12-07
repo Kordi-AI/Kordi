@@ -127,7 +127,11 @@ keep them independent of machine speed:
   check that the latest message stays above it (#2665).
 - After a keyboard or input view change, wait for the geometry the step expects
   instead of a fixed delay. Bound such waits generously: a busy CI simulator has
-  taken more than five seconds to show the keyboard.
+  taken more than five seconds to show the keyboard, and a fresh one more than
+  25 seconds to show its first, so keyboard tests show it once before they
+  start. The composer expands with focus on its own animation, which a slow
+  simulator lays out after the keyboard, so wait for the final transcript
+  height, not just a smaller one.
 - Find views with a plain loop over `subviews`. A lazy `compactMap(...).first`
   evaluates the match twice per level and made millions of calls to find one
   composer.

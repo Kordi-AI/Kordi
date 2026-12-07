@@ -677,15 +677,18 @@ final class ConversationViewportFollower: NSObject {
                     self.settleAtLatest()
                     return
                 }
-                guard self.preservesReadingPosition,
-                      CACurrentMediaTime() < self.keyboardResizeDeadline else { return }
-                // SwiftUI can adjust the offset before publishing the resize,
-                // then deliver the keyboard notification in the same layout.
-                // Resolve follow intent here so we do not undo that adjustment.
+                guard self.preservesReadingPosition, !self.isViewportControlled() else { return }
+                // A reader keeps its visible bottom through every resize, not only
+                // inside the keyboard's timing: the composer grows and shrinks with
+                // focus on its own animation, which a slow device lays out after the
+                // keyboard. A chat at its content end stays there: SwiftUI's bottom
+                // anchor moves its offset before publishing the resize, and can
+                // deliver the keyboard notification in the same layout.
+                let contentEnd = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+                let keepsEnd = abs(scrollView.bounds.maxY - contentEnd) <= 0.5
+                    || (self.keyboardWasAtLatest && CACurrentMediaTime() < self.keyboardResizeDeadline)
                 let targetY = ConversationTimelineScrollBehavior.clampedContentOffsetY(
-                    self.keyboardWasAtLatest
-                        ? scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-                        : bottom - scrollView.bounds.height,
+                    keepsEnd ? contentEnd - scrollView.bounds.height : bottom - scrollView.bounds.height,
                     contentHeight: scrollView.contentSize.height,
                     containerHeight: scrollView.bounds.height,
                     topInset: scrollView.adjustedContentInset.top,
@@ -706,8 +709,9 @@ final class ConversationViewportFollower: NSObject {
     /// A move into history without a drag, such as a tap on the status bar, an
     /// accessibility scroll or a programmatic offset, also ends following once it
     /// leaves the 12 pt latest rule. Check after layout: SwiftUI moves the offset
-    /// up before it grows the viewport when the keyboard closes. A viewport that
-    /// shrank meanwhile explains the distance itself, and following continues.
+    /// up before it grows the viewport, as when the keyboard closes, and the lazy
+    /// stack can re-estimate the end in the same layout. A viewport that changed
+    /// meanwhile explains the distance itself, and following continues.
     private func scheduleHistoryMoveCheck(in scrollView: UIScrollView, distance: CGFloat) {
         if !isHistoryMoveCheckScheduled {
             historyMoveDistance = 0
@@ -723,7 +727,7 @@ final class ConversationViewportFollower: NSObject {
                   let scrollView = self.observedScrollView, let scrollPosition = self.scrollPosition,
                   scrollPosition.isFollowingLatest, !scrollPosition.isPositioningInitialTimeline,
                   !self.isViewportControlled(),
-                  scrollView.bounds.height >= self.historyMoveViewportHeight - 0.5,
+                  abs(scrollView.bounds.height - self.historyMoveViewportHeight) < 0.5,
                   let targetY = scrollPosition.latestFollowOffsetY(self.latestMessageID, trailingSpace: self.trailingSpace),
                   targetY - scrollView.contentOffset.y > 12 else { return }
             scrollPosition.stopFollowingLatest()
