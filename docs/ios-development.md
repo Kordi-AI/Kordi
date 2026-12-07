@@ -387,6 +387,10 @@ Before archive creation:
 - confirm the signed-in Xcode account belongs to that team;
 - confirm App Group `group.ai.kordi.share` is assigned to both
   `ai.kordi.ios` and `ai.kordi.ios.share`;
+- confirm Associated Domains is enabled for `ai.kordi.ios`. Release signs
+  `KordiRelease.entitlements`, which adds `applinks:kordi.ai` so that
+  `https://kordi.ai/g/<token>` and `/d/<token>` links open the app. Beta,
+  Debug, Research, and Staging sign `Kordi.entitlements` without it;
 - confirm the internal `Kordi Team` TestFlight group exists and is configured
   for all builds;
 - confirm agreements and App Store Connect access are current.

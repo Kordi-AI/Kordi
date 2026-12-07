@@ -14,9 +14,13 @@ const accessGroup = '$(AppIdentifierPrefix)$(KORDI_SHARE_CREDENTIAL_SERVICE)';
 
 test('both iOS targets generate the shared Keychain entitlement and lookup group', async () => {
   const spec = parse(await readFile(join(repoRoot, 'app/ios/project.yml'), 'utf8'));
+  assert.deepEqual(
+    spec.targets.KordiShareExtension.entitlements.properties['keychain-access-groups'], [accessGroup],
+  );
+  const appEntitlements = await readFile(join(repoRoot, 'app/ios/Kordi/Supporting/Kordi.entitlements'), 'utf8');
+  assert.ok(appEntitlements.includes(`<string>${accessGroup}</string>`));
   for (const name of ['Kordi', 'KordiShareExtension']) {
     const target = spec.targets[name];
-    assert.deepEqual(target.entitlements.properties['keychain-access-groups'], [accessGroup], name);
     assert.equal(target.info.properties.KordiShareKeychainAccessGroup, accessGroup, name);
     assert.equal(
       target.info.properties.KordiShareCredentialService,
@@ -35,6 +39,34 @@ test('both iOS targets generate the shared Keychain entitlement and lookup group
   );
 });
 
+test('only Release signs Associated Domains for the production App ID', async () => {
+  const spec = parse(await readFile(join(repoRoot, 'app/ios/project.yml'), 'utf8'));
+  const app = spec.targets.Kordi;
+  assert.equal(app.entitlements, undefined, 'one entitlements file per configuration is set in settings');
+  assert.equal(app.settings.base.CODE_SIGN_ENTITLEMENTS, 'Kordi/Supporting/Kordi.entitlements');
+  for (const [config, settings] of Object.entries(app.settings.configs)) {
+    assert.equal(
+      settings.CODE_SIGN_ENTITLEMENTS,
+      config === 'Release' ? 'Kordi/Supporting/KordiRelease.entitlements' : undefined, config,
+    );
+  }
+  assert.equal(spec.schemes.Kordi.archive.config, 'Release');
+
+  const base = await readFile(join(repoRoot, 'app/ios/Kordi/Supporting/Kordi.entitlements'), 'utf8');
+  const release = await readFile(join(repoRoot, 'app/ios/Kordi/Supporting/KordiRelease.entitlements'), 'utf8');
+  // www.kordi.ai redirects to the apex, so only the apex serves the association file.
+  const associatedDomains = [
+    '\t<key>com.apple.developer.associated-domains</key>',
+    '\t<array>',
+    '\t\t<string>applinks:kordi.ai</string>',
+    '\t</array>',
+    '',
+  ].join('\n');
+  assert.ok(release.includes(associatedDomains));
+  assert.equal(release.replace(associatedDomains, ''), base, 'Release keeps every other app entitlement');
+  assert.ok(!base.includes('associated-domains'));
+});
+
 const hasXcodeGen = spawnSync('xcodegen', ['--version'], { stdio: 'ignore' }).status === 0;
 test('XcodeGen preserves committed iOS project and sharing configuration on repeated generation', {
   skip: hasXcodeGen ? false : 'XcodeGen is required for generation integration coverage',
@@ -48,7 +80,6 @@ test('XcodeGen preserves committed iOS project and sharing configuration on repe
   const generatedFiles = [
     'Kordi.xcodeproj/project.pbxproj',
     'Kordi/Supporting/Info.plist',
-    'Kordi/Supporting/Kordi.entitlements',
     'KordiShareExtension/Supporting/Info.plist',
     'KordiShareExtension/Supporting/KordiShareExtension.entitlements',
   ];

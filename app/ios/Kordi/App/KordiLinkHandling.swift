@@ -5,10 +5,43 @@ extension View {
     /// links (`kordi://document/<token>`, `https://kordi.ai/d/<token>`),
     /// group invite links (`kordi://group-invite/<token>`, `/g/<token>` on
     /// the public origin) and Grounding pairing links
-    /// (`kordi://common-ground/pair/<code>`), from tapped links and from
-    /// `onOpenURL`.
+    /// (`kordi://common-ground/pair/<code>`), from tapped links, from
+    /// `onOpenURL` and from universal links.
     func kordiLinkHandling(openConnectors: @escaping (ConnectorsSettingsLink) -> Void) -> some View {
         modifier(KordiLinkHandling(openConnectors: openConnectors))
+    }
+}
+
+/// A link the app opens itself, whichever way it arrived.
+enum KordiIncomingLink: Equatable {
+    case document(SharedDocumentLink)
+    case groupInvite(GroupInviteLink)
+    case connectors(ConnectorsSettingsLink)
+    case commonGroundPair(CommonGroundPairLink)
+
+    /// Nil for any URL the app leaves to the system.
+    init?(url: URL) {
+        if let link = SharedDocumentLink.parse(url) {
+            self = .document(link)
+        } else if let link = GroupInviteLink.parse(url) {
+            self = .groupInvite(link)
+        } else if let link = ConnectorsSettingsLink.parse(url) {
+            self = .connectors(link)
+        } else if let link = CommonGroundPairLink.parse(url) {
+            self = .commonGroundPair(link)
+        } else {
+            return nil
+        }
+    }
+
+    /// A universal link: a `/g/<token>` or `/d/<token>` page on the public
+    /// origin that iOS opened in the app instead of Safari. The site's
+    /// apple-app-site-association lists those paths for the production app.
+    init?(userActivity: NSUserActivity) {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+              let url = userActivity.webpageURL,
+              let link = KordiIncomingLink(url: url) else { return nil }
+        self = link
     }
 }
 
@@ -22,29 +55,33 @@ private struct KordiLinkHandling: ViewModifier {
                 handle(url) ? .handled : .systemAction
             })
             .onOpenURL { url in _ = handle(url) }
+            // Universal links, including the one that launched the app. The
+            // scene hands them to this handler, not to `onOpenURL`.
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let link = KordiIncomingLink(userActivity: activity) { open(link) }
+            }
             .fullScreenCover(item: $documentLink) { link in
                 SharedDocumentLinkReader(link: link)
             }
     }
 
     private func handle(_ url: URL) -> Bool {
-        if let link = SharedDocumentLink.parse(url) {
+        guard let link = KordiIncomingLink(url: url) else { return false }
+        open(link)
+        return true
+    }
+
+    private func open(_ link: KordiIncomingLink) {
+        switch link {
+        case let .document(link):
             documentLink = link
-            return true
-        }
-        if let link = GroupInviteLink.parse(url) {
+        case let .groupInvite(link):
             GroupInviteCenter.shared.receive(link)
-            return true
-        }
-        if let link = ConnectorsSettingsLink.parse(url) {
+        case let .connectors(link):
             openConnectors(link)
-            return true
-        }
-        if let link = CommonGroundPairLink.parse(url) {
+        case let .commonGroundPair(link):
             CommonGroundPairLinkInbox.shared.code = link.code
-            return true
         }
-        return false
     }
 }
 
