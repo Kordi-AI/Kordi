@@ -126,8 +126,9 @@ export function planCloudSelfAgentCanonicalSync({
   ];
   const existingCanonicalMessageIndex =
     createCloudSelfAgentCanonicalMessageIndex(state.messages);
-  const localUserMessageByClientMessageId =
-    indexLocalSelfAgentMessagesByClientMessageId(state.messages);
+  const localUserMessageByClientMessageId = indexLocalSelfAgentMessagesByClientMessageId(
+    normalizedMessages.some(({ message }) => message.clientMessageId) ? state.messages : [],
+  );
   const { userTextByCloudMessageId, requestCreatedAtMsByCloudMessageId, requestLocalMessageIdByCloudMessageId, requestCloudIdentityByCloudMessageId } =
     seedCloudSelfAgentRequestAnchors(state.messages, requestSyncLedger, existingCanonicalMessageIndex.byId);
   const legacyResponseIdByStableCanonicalId =

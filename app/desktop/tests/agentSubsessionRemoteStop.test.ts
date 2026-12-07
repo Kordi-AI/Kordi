@@ -4,23 +4,24 @@ import { CloudAuthClient, CloudAuthError } from '../src/features/cloud/authClien
 import { __setSessionBackendForTests } from '../src/features/cloud/session';
 import { publishModelSubsession } from '../src/features/cloud/agentSubsessionSync';
 import type { CloudAgentSubsession } from '../src/features/cloud/agentSubsessionTypes';
+import { subsessionTestTimers } from './helpers/subsessionTestTimers';
 
 for (const conflict of [false, true]) {
   test(`a remote Stop cancels the real desktop turn${conflict ? ' after a publication conflict' : ''}`, async () => {
     const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
     const oldGet = CloudAuthClient.prototype.getAgentSubsession;
     const oldPut = CloudAuthClient.prototype.putAgentSubsession;
+    const timers = subsessionTestTimers();
     const commands: string[] = [];
     let reads = 0, writes = 0;
     let cancelReason: unknown;
-    let renewedAfterStop = false;
     Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-      setTimeout: (callback: () => void) => setTimeout(callback, 1),
+      setTimeout: timers.setTimeout,
       __TAURI_INTERNALS__: { invoke: async (command: string, args: Record<string, unknown>) => {
         commands.push(command);
         if (command === 'desktop_chat_subsession_snapshot') return { sessionId: 'child', parentSessionId: 'parent', parentRequestId: 'request', turnId: 'actual-turn', title: 'Review', status: 'running', messages: [] };
         if (command === 'desktop_chat_cancel_turn') { assert.equal(args.turnId, 'actual-turn'); cancelReason = args.reason; return {}; }
-        if (command === 'desktop_chat_renew_execution_lease') { if (cancelReason !== undefined) renewedAfterStop = true; return null; }
+        if (command === 'desktop_chat_renew_execution_lease') return null;
         throw Error(`Unexpected command: ${command}`);
       } },
     } });
@@ -28,12 +29,14 @@ for (const conflict of [false, true]) {
     CloudAuthClient.prototype.getAgentSubsession = async () => ({ status: conflict && ++reads === 1 ? 'running' : 'stopped', version: 2 }) as CloudAgentSubsession;
     CloudAuthClient.prototype.putAgentSubsession = async () => { writes++; throw new CloudAuthError('subsession_is_terminal', 'Stopped', 409); };
     try {
-      await publishModelSubsession('child');
+      const publish = publishModelSubsession('child');
+      if (conflict) await timers.runRetry();
+      await publish;
       assert.equal(writes, conflict ? 1 : 0);
       assert.equal(commands.filter(command => command === 'desktop_chat_cancel_turn').length, 1);
       assert.deepEqual(cancelReason, { kind: 'cloud' }, 'a Stop recorded without a reason is named a cloud stop');
-      await new Promise(resolve => setTimeout(resolve, 20));
-      assert(!renewedAfterStop, 'a stopped task must not retain its execution lease');
+      timers.runHeartbeat();
+      assert.equal(timers.runHeartbeat(), false, 'a stopped task must not retain its execution lease');
       if (!conflict) assert(!commands.includes('desktop_chat_renew_execution_lease'), 'a task known to be stopped is never renewed');
     } finally {
       CloudAuthClient.prototype.getAgentSubsession = oldGet;

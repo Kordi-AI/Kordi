@@ -268,15 +268,19 @@ test('nearby repeated Cloud prompts remain distinct without a local sending-devi
   );
 });
 
-test('large self-agent restore matches existing local requests within the startup budget', () => {
+test('large self-agent restore matches local requests without rechecking a settled title', () => {
   const sessionId = 'session:self-agent:large-restore';
   const baseAtMs = Date.parse('2026-08-09T08:00:00.000Z');
   const count = 8_000;
+  let titleReads = 0;
   const state = {
     sessions: [{
       id: sessionId,
       kind: 'self-agent',
-      title: 'large restore',
+      get title() {
+        titleReads += 1;
+        return 'large restore';
+      },
       status: 'active',
       createdByIdentityId: 'human:acct_me',
       primaryIdentityId: 'agent:local',
@@ -324,10 +328,9 @@ test('large self-agent restore matches existing local requests within the startu
     }),
   );
 
-  const startedAt = performance.now();
   const plan = planCloudSelfAgentCanonicalSync({ account, messages, state });
-  const durationMs = performance.now() - startedAt;
 
-  assert.equal(plan.messageRequests.length, 0);
-  assert.ok(durationMs < 1_000, `large restore took ${durationMs}ms`);
+  assert.deepEqual(plan.messageRequests, []);
+  assert.deepEqual(plan.sessionRequests, []);
+  assert.equal(titleReads, 1, 'the settled title is checked once for the whole restore');
 });

@@ -68,6 +68,7 @@ export function createCloudSelfAgentSessionPlanner({
   const existingById =
     new Map(state.sessions.map((session) => [session.id, session]));
   const configuredIdentityBySessionId = new Map<string, string>();
+  const settledExistingSessions = new Set<string>();
 
   const ensure = (
     sessionId: string,
@@ -76,6 +77,7 @@ export function createCloudSelfAgentSessionPlanner({
     updatedAtMs?: number,
     isForkSnapshot = false,
   ) => {
+    if (settledExistingSessions.has(sessionId)) return;
     const cloudTitle = cloudTitlesBySessionId[sessionId];
     const fork = forksBySessionId[sessionId];
     const generatedTitle = deriveSessionTitle(seed);
@@ -302,7 +304,11 @@ export function createCloudSelfAgentSessionPlanner({
       && (!fork || existingHasCompleteForkContract)
       && !shouldUpdateExistingTitle
       && !shouldRepairConfiguredIdentity
-    ) return;
+    ) {
+      // A later message can fill a placeholder or trigger fork title repair.
+      if (!fork && existingSource !== 'placeholder') settledExistingSessions.add(sessionId);
+      return;
+    }
     const primaryIdentityId = configuredIdentityId ?? agentIdentityId;
     requestsById.set(sessionId, {
       id: sessionId,
