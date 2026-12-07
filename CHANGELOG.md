@@ -4,7 +4,7 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
-## [0.0.2-beta.13] - 2026-12-07
+## [0.0.2-beta.13] - 2026-12-06
 
 ### Changed
 
@@ -30,6 +30,9 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
   link is unavailable and offers Retry ([#2652]).
 - The group menu stays inside the window, and messages scrolled under the
   header fade out instead of being cut off ([#2653], [#2658]).
+- On iPhone, Go to latest and opening a chat whose latest message is very long
+  now show the newest messages instead of an empty chat or “Couldn’t display
+  messages” ([#2662]).
 
 ## [0.0.2-beta.12] - 2026-12-03
 
@@ -1639,3 +1642,4 @@ This release is the comparison baseline for beta.8. See the
 [#2654]: https://github.com/Kordi-AI/Kordi/pull/2654
 [#2655]: https://github.com/Kordi-AI/Kordi/pull/2655
 [#2658]: https://github.com/Kordi-AI/Kordi/pull/2658
+[#2662]: https://github.com/Kordi-AI/Kordi/pull/2662
