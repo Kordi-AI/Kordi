@@ -13,6 +13,7 @@ import {
   subsessionSyncState,
 } from '../src/features/cloud/agentSubsessionSync';
 import type { CloudAgentSubsession, NativeAgentSubsession } from '../src/features/cloud/agentSubsessionTypes';
+import { subsessionTestTimers } from './helpers/subsessionTestTimers';
 
 // Only an explicit Stop, a sign-out, an account change, or a follow-up that
 // took the task over elsewhere stops a background session on this Mac. The
@@ -30,17 +31,18 @@ type Harness = {
 const signedIn = { token: 'synthetic', accountId: 'owner', expiresAt: '2099-01-01' };
 const ownerBackend = { load: async () => signedIn, save: async () => {}, clear: async () => {} };
 
-function harness({ snapshot, get, put }: {
+function harness({ snapshot, get, put, schedule }: {
   snapshot: () => Partial<NativeAgentSubsession>;
   get?: () => Promise<Partial<CloudAgentSubsession> | null>;
   put: (value: NativeAgentSubsession) => Promise<Partial<CloudAgentSubsession>>;
+  schedule?: (callback: () => void, delayMs: number) => void;
 }): Harness {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   const oldGet = CloudAuthClient.prototype.getAgentSubsession;
   const oldPut = CloudAuthClient.prototype.putAgentSubsession;
   const commands: Command[] = [];
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-    setTimeout: (callback: () => void) => setTimeout(callback, 1),
+    setTimeout: schedule ?? ((callback: () => void) => setTimeout(callback, 1)),
     dispatchEvent: () => true,
     __TAURI_INTERNALS__: { invoke: async (command: string, args: Record<string, unknown>) => {
       commands.push({ command, args });
@@ -238,29 +240,34 @@ test('a stopped task publishes why it stopped', async () => {
   }
 });
 
-test('a task that stopped during refusals still publishes why once the cloud accepts updates', async () => {
+test('a task that stopped during refusals still publishes why once the cloud accepts updates', async (t) => {
+  const timers = subsessionTestTimers();
+  const stoppedPublished = Promise.withResolvers<void>();
+  const acceptedWrite = 8 + SUBSESSION_FINAL_PUBLISH_ATTEMPTS + 2;
   let writes = 0;
   let stopped = false;
   const published: NativeAgentSubsession[] = [];
   const h = harness({
+    schedule: timers.setTimeout,
     snapshot: () => (stopped ? { status: 'stopped', stopReason: { kind: 'lease_lapsed', status: 401, code: 'unauthorized' } } : {}),
     put: async (value) => {
       writes += 1;
       // Refusals while it runs, then more after it stopped, then acceptance.
       if (writes === 8) stopped = true;
-      if (writes >= 2 && writes < 8 + SUBSESSION_FINAL_PUBLISH_ATTEMPTS + 2) throw new CloudAuthError('unauthorized', 'Sign in again', 401);
+      if (writes >= 2 && writes < acceptedWrite) throw new CloudAuthError('unauthorized', 'Sign in again', 401);
       published.push(value);
+      if (value.status === 'stopped') stoppedPublished.resolve();
       return { status: value.status, version: writes };
     },
   });
-  try {
-    await publishModelSubsession('child');
-    await h.until(() => published.some(value => value.status === 'stopped'), 'the stopped state reached the cloud');
-    assert.deepEqual(published.at(-1)?.stopReason, { kind: 'lease_lapsed', status: 401, code: 'unauthorized' });
-  } finally {
-    await settle();
-    h.restore();
-  }
+  t.after(h.restore);
+  await publishModelSubsession('child');
+  for (let attempt = 1; attempt < acceptedWrite; attempt += 1) await timers.runRetry();
+  await stoppedPublished.promise;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  timers.runHeartbeat();
+  assert.equal(timers.runHeartbeat(), false, 'the terminal publish stops the heartbeat');
+  assert.deepEqual(published.at(-1)?.stopReason, { kind: 'lease_lapsed', status: 401, code: 'unauthorized' });
 });
 
 test('a finished task stops retrying a final update the cloud keeps refusing', async () => {
