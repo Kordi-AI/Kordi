@@ -2115,6 +2115,7 @@ struct ConversationView: View {
         proxy: ScrollViewProxy
     ) async {
         scrollPosition.cancelScrolling()
+        scrollPosition.stopFollowingLatest()
         let visibleHeight = scrollPosition.visibleHeight ?? 600
         if let currentOffsetY = scrollPosition.currentOffsetY,
            let targetOffsetY = scrollPosition.centeredOffsetY(forMessage: messageID),
@@ -2175,6 +2176,7 @@ struct ConversationView: View {
             }
             let targetIdentity = model.timelineIdentity(for: messages[sourceIndex])
             visibleMessageLimit = max(visibleMessageLimit, messages.count - sourceIndex)
+            scrollPosition.stopFollowingLatest()
             await Task.yield()
             await Task.yield()
             if reduceMotion {
@@ -2192,6 +2194,8 @@ struct ConversationView: View {
 
     private func updateTrajectoryExpansion(_ messageID: String, expanded: Bool, viewportHeight: CGFloat) {
         scrollPosition.cancelScrolling()
+        // The expanded card keeps its place; the latest message is no longer followed.
+        scrollPosition.stopFollowingLatest()
         let height = max(0, viewportHeight - timelineVerticalInset)
         let leadingSpace = scrollPosition.expansionLeadingSpace(topPadding: timelineVerticalInset)
             ?? max(0, height - (scrollPosition.contentHeight ?? height))
@@ -2384,6 +2388,7 @@ struct ConversationView: View {
     }
 
     private func scrollToBottom(animated: Bool = false) {
+        scrollPosition.followLatest()
         trajectoryViewport.reset()
         animateBottomScroll = animated && !reduceMotion
         immediateBottomRequest &+= 1
@@ -2400,6 +2405,9 @@ struct ConversationView: View {
               !scrollPosition.isPositioningInitialTimeline else { return }
         scrollPosition.isPositioningInitialTimeline = true
         defer { scrollPosition.isPositioningInitialTimeline = false }
+        // An opening at latest follows it before the reveal, so a keyboard opened
+        // while the chat is positioning keeps the latest message above it too.
+        if initialViewport == .latest { scrollPosition.followLatest() } else { scrollPosition.stopFollowingLatest() }
         await Task.yield()
         await Task.yield()
 
@@ -2413,6 +2421,7 @@ struct ConversationView: View {
                 initialViewport = .latest
                 trackedMessageID = bottomAnchorID
                 isAtBottom = true
+                scrollPosition.followLatest()
             }
             switch initialViewport {
             case .latest:
@@ -2432,6 +2441,7 @@ struct ConversationView: View {
                 // A removed or unavailable row must not reveal an arbitrary offset.
                 initialViewport = .latest
                 trackedMessageID = bottomAnchorID
+                scrollPosition.followLatest()
             } else {
                 initialReadAnchorPositioned = true
             }
@@ -2654,6 +2664,7 @@ struct ConversationView: View {
             var transaction = Transaction(animation: nil)
             transaction.disablesAnimations = true
             if let returnScrollOffsetY {
+                if threadReturnWasAtBottom { scrollPosition.followLatest() } else { scrollPosition.stopFollowingLatest() }
                 withTransaction(transaction) {
                     isAtBottom = threadReturnWasAtBottom
                     trackedMessageID = nil
@@ -2664,6 +2675,7 @@ struct ConversationView: View {
                     contentOffsetY: returnScrollOffsetY
                 )
             } else if let returnMessageID {
+                if returnMessageID == bottomAnchorID { scrollPosition.followLatest() } else { scrollPosition.stopFollowingLatest() }
                 withTransaction(transaction) {
                     isAtBottom = returnMessageID == bottomAnchorID
                     trackedMessageID = returnMessageID
@@ -3887,6 +3899,13 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
         }
         coordinator.tailTrailingSpace = tailTrailingSpace
         coordinator.tailAnimator.tailRows = coordinator
+        coordinator.viewportFollower.scrollPosition = scrollPosition
+        coordinator.viewportFollower.latestMessageID = latestMessageID
+        coordinator.viewportFollower.trailingSpace = tailTrailingSpace
+        coordinator.contentResizeFollower.isFollowingLatest = { [weak scrollPosition] in
+            scrollPosition?.isFollowingLatest ?? false
+        }
+        scrollPosition.onFollowingLatestChange = { [weak coordinator] in coordinator?.scheduleGeometryUpdate() }
         coordinator.preservesReadingPosition = preservesReadingPosition && exactRestoreRequest == nil
         coordinator.contentResizeFollower.isEnabled = coordinator.preservesReadingPosition && isUserScrollEnabled && allowsContentFollowing
         coordinator.isUserScrollEnabled = isUserScrollEnabled
@@ -3979,9 +3998,16 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
     final class Coordinator: ConversationTailRows {
         let tailAnimator = ConversationTailScrollAnimator()
         let contentResizeFollower = ConversationContentResizeFollower()
+        let viewportFollower = ConversationViewportFollower()
         weak var scrollPosition: ConversationScrollPosition?
         var latestMessageID: String?
         var tailTrailingSpace: CGFloat = 0
+
+        init() {
+            let animator = tailAnimator
+            viewportFollower.isViewportControlled = { [weak animator] in animator?.isControllingViewport ?? false }
+            viewportFollower.onKeyboardWillAnimate = { [weak animator] in animator?.keyboardWillAnimate(until: $0) }
+        }
 
         var isLatestRowDisplayed: Bool {
             guard let scrollPosition, let latestMessageID else { return true }
@@ -4054,8 +4080,11 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
                 guard let self else { return }
                 self.isGeometryUpdateScheduled = false
                 guard let scrollView = self.geometryScrollView else { return }
+                // A chat that follows its latest message stays at latest while a
+                // resize briefly leaves the content end out of view.
                 self.geometryUpdate?(ConversationScrollGeometrySnapshot(
-                    isAtLatest: scrollView.contentOffset.y >= ConversationTailScrollAnimator.targetOffset(in: scrollView) - 12,
+                    isAtLatest: scrollView.contentOffset.y >= ConversationTailScrollAnimator.targetOffset(in: scrollView) - 12
+                        || self.scrollPosition?.isFollowingLatest == true,
                     contentOffsetY: scrollView.contentOffset.y,
                     minimumOffsetY: -scrollView.adjustedContentInset.top,
                     maximumOffsetY: ConversationTailScrollAnimator.targetOffset(in: scrollView),
@@ -4070,105 +4099,23 @@ private struct ConversationScrollCommandBridge: UIViewRepresentable {
             geometryObservations = []
             geometryScrollView = nil
             geometryUpdate = nil
-            stopObservingViewport()
+            viewportFollower.stop()
             contentResizeFollower.disconnect()
             tailAnimator.disconnect()
             navigationVisibilityChanged = nil
         }
 
-        var preservesReadingPosition = false
-        private weak var observedScrollView: UIScrollView?
-        private var boundsObservation: NSKeyValueObservation?
-        private var keyboardObserver: NSObjectProtocol?
-        private var keyboardAnimationDeadline: CFTimeInterval = 0
-        private var keyboardResizeDeadline: CFTimeInterval = 0
-        private var keyboardWasAtLatest = false
-        private var keyboardAnimationOptions: UIView.AnimationOptions = []
-        private var pendingVisibleBottom: CGFloat?
-        private var resizeGeneration = 0
+        var preservesReadingPosition: Bool {
+            get { viewportFollower.preservesReadingPosition }
+            set { viewportFollower.preservesReadingPosition = newValue }
+        }
 
         func observeViewport(of scrollView: UIScrollView) {
-            guard observedScrollView !== scrollView else { return }
-            stopObservingViewport()
-            observedScrollView = scrollView
-            keyboardObserver = NotificationCenter.default.addObserver(
-                forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
-            ) { [weak self, weak scrollView] notification in
-                guard let self, let scrollView else { return }
-                let now = CACurrentMediaTime()
-                if now >= self.keyboardResizeDeadline {
-                    self.keyboardWasAtLatest = scrollView.bounds.maxY + 12
-                        >= scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
-                }
-                let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0
-                let curve = notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
-                self.keyboardAnimationDeadline = now + duration
-                self.tailAnimator.keyboardWillAnimate(until: self.keyboardAnimationDeadline)
-                self.keyboardResizeDeadline = now + max(duration, 0.1) + 0.1
-                self.keyboardAnimationOptions = [.beginFromCurrentState, .allowUserInteraction,
-                    UIView.AnimationOptions(rawValue: curve << 16)]
-            }
-            // Observe the layer: UIKit does not publish every frame-driven bounds
-            // resize through UIView KVO. Content offset changes alone are ignored.
-            boundsObservation = scrollView.layer.observe(\.bounds, options: [.old, .new]) { [weak self, weak scrollView] _, change in
-                guard let self, let scrollView, let old = change.oldValue, let new = change.newValue,
-                      old.size.height != new.size.height else { return }
-                self.resizeGeneration &+= 1
-                let generation = self.resizeGeneration
-                guard self.preservesReadingPosition, old.height > 0,
-                      abs(old.width - new.width) < 1,
-                      !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else {
-                    self.pendingVisibleBottom = nil
-                    return
-                }
-                // Capture the reading position before the input surface changes.
-                // At latest, follow the content end; in history, keep the same
-                // visible bottom instead of covering those messages.
-                let bottom = self.pendingVisibleBottom ?? old.maxY
-                self.pendingVisibleBottom = bottom
-                DispatchQueue.main.async { [weak self, weak scrollView] in
-                    guard let self, let scrollView, self.resizeGeneration == generation,
-                          self.observedScrollView === scrollView else { return }
-                    self.pendingVisibleBottom = nil
-                    guard self.preservesReadingPosition,
-                          CACurrentMediaTime() < self.keyboardResizeDeadline,
-                          !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating else { return }
-                    // SwiftUI can adjust the offset before publishing the resize,
-                    // then deliver the keyboard notification in the same layout.
-                    // Resolve follow intent here so we do not undo that adjustment.
-                    let keepLatest = self.keyboardWasAtLatest
-                    let targetY = ConversationTimelineScrollBehavior.clampedContentOffsetY(
-                        keepLatest
-                            ? scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-                            : bottom - scrollView.bounds.height,
-                        contentHeight: scrollView.contentSize.height,
-                        containerHeight: scrollView.bounds.height,
-                        topInset: scrollView.adjustedContentInset.top,
-                        bottomInset: scrollView.adjustedContentInset.bottom
-                    )
-                    let update = { scrollView.contentOffset = CGPoint(x: scrollView.contentOffset.x, y: targetY) }
-                    let remaining = self.keyboardAnimationDeadline - CACurrentMediaTime()
-                    if remaining > 0 {
-                        UIView.animate(withDuration: remaining, delay: 0, options: self.keyboardAnimationOptions, animations: update)
-                    } else {
-                        UIView.performWithoutAnimation(update)
-                    }
-                }
-            }
+            viewportFollower.observe(scrollView)
         }
 
         func cancelViewportAdjustment() {
-            resizeGeneration &+= 1
-            pendingVisibleBottom = nil
-        }
-
-        func stopObservingViewport() {
-            cancelViewportAdjustment()
-            boundsObservation?.invalidate()
-            boundsObservation = nil
-            observedScrollView = nil
-            if let keyboardObserver { NotificationCenter.default.removeObserver(keyboardObserver) }
-            keyboardObserver = nil
+            viewportFollower.cancelAdjustment()
         }
     }
 }

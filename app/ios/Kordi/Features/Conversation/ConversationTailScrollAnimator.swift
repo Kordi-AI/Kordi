@@ -56,6 +56,8 @@ final class ConversationTailScrollAnimator: NSObject {
     var isTransitionCoveringContent: Bool { jumpCover != nil }
 
     var isAnimating: Bool { nativeDisplayLink != nil }
+    /// A tail or message jump, or a send's placement, owns the offset.
+    var isControllingViewport: Bool { nativeDisplayLink != nil || pendingFromY != nil || positioningDisplayLink != nil }
 
     private struct PositionedGeometry: Equatable {
         let contentSize: CGSize
