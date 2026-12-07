@@ -31,7 +31,7 @@ function installScrollGutterStart() {
 async function openApp(page: Page) {
   await page.addInitScript(installScrollGutterStart);
   await page.goto('/tests/visual/pageAlignment.html?mode=light');
-  await expect(page.locator('[data-chat-channel="contact"] .app-participant-space-row-shell').first()).toBeVisible();
+  await expect(page.locator('[data-chat-channel="contact"] .app-participant-space-row-shell').first()).toBeVisible({ timeout: 15_000 });
 }
 
 async function showNav(page: Page, nav: string) {

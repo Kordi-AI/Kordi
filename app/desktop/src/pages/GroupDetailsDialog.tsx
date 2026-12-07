@@ -53,6 +53,8 @@ import {
 
 export type { GroupManagementPopoverAnchor } from '@/pages/groupManagementGeometry';
 
+const ADD_PEOPLE_PANEL_HEIGHT = 544;
+
 export type GroupDetailsDialogProps = {
   isOpen: boolean;
   space: ParticipantSpaceViewModel | null;
@@ -122,8 +124,9 @@ export function GroupDetailsDialog({
   const [page, setPage] = useState<'main' | 'manage' | 'create-channel' | 'add-people'>('main');
   const [channelDraft, setChannelDraft] = useState('');
   const returnAction = useRef('');
+  const showingPeople = page === 'add-people' && addPeopleMode === 'contacts';
   const { style, arrowStyle, placement } = useGroupMenuGeometry(
-    dialogRef, isOpen, space?.id, page, anchorRect,
+    dialogRef, isOpen, space?.id, page, anchorRect, showingPeople ? ADD_PEOPLE_PANEL_HEIGHT : undefined,
   );
   const stepBackRef = useRef<() => boolean>(() => false);
   const grounding = useGroupGroundingPeople(onListGroundingPeople);
@@ -420,9 +423,12 @@ export function GroupDetailsDialog({
             {actionError ? <ErrorLine className="mt-2">{actionError}</ErrorLine> : null}
           </form>
         ) : page === 'add-people' ? (
-          <div key="add-people" className="app-group-management-layout app-group-manage-page app-transient-scroll overflow-y-auto">
+          <div key="add-people" className={cn(
+            'app-group-management-layout app-group-manage-page',
+            showingPeople ? 'app-group-add-people-page' : 'app-transient-scroll overflow-y-auto',
+          )}>
             <GroupMenuHeading title="Add people" disabled={Boolean(pendingAction)} onBack={() => stepBackRef.current()} />
-            <div className="app-transient-divider border-t">
+            <div className={cn('app-transient-divider border-t', showingPeople && 'app-group-add-people-content')}>
               <div className="app-group-management-add-tabs" role="tablist" aria-label="Ways to add people">
                 {(['contacts', 'link'] as const).map((mode) => (
                   <button
@@ -439,7 +445,7 @@ export function GroupDetailsDialog({
                 ))}
               </div>
 
-              {addPeopleMode === 'contacts' ? (
+              {showingPeople ? (
                 <GroupAddPeopleList
                   searchId={addSearchId}
                   query={addQuery}

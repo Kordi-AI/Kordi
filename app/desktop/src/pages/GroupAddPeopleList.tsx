@@ -67,93 +67,95 @@ export function GroupAddPeopleList({
         />
       </div>
 
-      <SectionHeading>Contacts</SectionHeading>
-      <div className="space-y-0.5" aria-label="Contacts available to add">
-        {filteredAddOptions.length > 0 ? filteredAddOptions.map((option) => {
-          const selected = selectedContactIds.includes(option.id);
-          const rawIdentityLabel = contactStableId(option.contact);
-          const identityLabel = visibleIdentityLabel(rawIdentityLabel);
-          const detail = visibleIdentityLabel(option.detail ?? '');
-          const showIdentityLabel = hasDuplicateName(option.label, duplicateNames)
-            && identityLabel
-            && identityLabel !== option.label;
-          // As in Contacts rows, a known presence line takes the handle's place.
-          const presenceLine = formatPresenceLine(option.contact.presenceStatus, option.contact.presenceLastSeenAt);
-          const secondaryText = showIdentityLabel ? identityLabel : presenceLine ?? detail;
-          return (
-            <button
-              key={option.id}
-              type="button"
-              disabled={disabled || Boolean(pendingAction)}
-              aria-pressed={selected}
-              onClick={() => onToggleContact(option.id)}
-              className={cn('app-group-management-contact-row flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[11px] transition', selected && 'app-group-management-contact-row-selected')}
-            >
-              <IdentityAvatar
-                kind="human"
-                seed={option.avatarSeed ?? rawIdentityLabel}
-                name={option.label}
-                imageUrl={option.profileImageUrl}
-                className="h-7 w-7 border border-white/10"
-                presenceStatus={option.contact.presenceStatus}
-              />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{option.label}</span>
-                {secondaryText ? (
-                  <span className={cn('block truncate text-[9.5px]', !showIdentityLabel && presenceLine === 'online' ? 'app-contacts-presence-online' : 'text-[color:var(--utility-muted-text)]')}>
-                    {secondaryText}
-                  </span>
-                ) : null}
-              </span>
-              <span className={cn('app-group-management-contact-check grid h-5 w-5 place-items-center rounded-full border', selected && 'app-group-management-contact-check-selected')}>
-                {selected ? <Check className="h-3 w-3" /> : null}
-              </span>
-            </button>
-          );
-        }) : addOptions.length > 0 ? (
-          <div className="app-group-management-empty rounded-[11px] px-2.5 py-3 text-center text-[11px]">
-            No contacts match “{query.trim()}”.
-          </div>
-        ) : (
-          <div className="app-group-management-empty rounded-[11px] px-2.5 py-3 text-center text-[11px]">
-            No existing contacts are available to add.
-          </div>
-        )}
-      </div>
-
-      {filteredGrounding.length > 0 ? (
-        <>
-          <SectionHeading>From Grounding</SectionHeading>
-          <div className="space-y-0.5" aria-label="People from Grounding">
-            {filteredGrounding.map((person) => {
-              const selected = grounding.selected.includes(person.accountId);
-              return (
-                <button
-                  key={person.accountId}
-                  type="button"
-                  disabled={disabled || person.invited || Boolean(pendingAction)}
-                  aria-pressed={person.invited ? undefined : selected}
-                  onClick={() => grounding.toggle(person.accountId)}
-                  className={cn('app-group-management-contact-row flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[11px] transition', selected && 'app-group-management-contact-row-selected')}
-                >
-                  <IdentityAvatar kind="human" seed={person.accountId} name={person.name} imageUrl={person.avatarUrl} className="h-7 w-7 border border-white/10" />
-                  <span className="min-w-0 flex-1">
-                    <span className={cn('block truncate font-medium', person.invited && 'text-[color:var(--utility-muted-text)]')}>{person.name}</span>
-                    <span className="block truncate text-[9.5px] text-[color:var(--utility-muted-text)]">{person.source ?? 'Match'}</span>
-                  </span>
-                  {person.invited ? (
-                    <span className="shrink-0 text-[10px] text-[color:var(--utility-muted-text)]">Invited</span>
-                  ) : (
-                    <span className={cn('app-group-management-contact-check grid h-5 w-5 place-items-center rounded-full border', selected && 'app-group-management-contact-check-selected')}>
-                      {selected ? <Check className="h-3 w-3" /> : null}
+      <div className="app-group-add-people-list app-transient-scroll">
+        <SectionHeading>Contacts</SectionHeading>
+        <div className="space-y-0.5" aria-label="Contacts available to add">
+          {filteredAddOptions.length > 0 ? filteredAddOptions.map((option) => {
+            const selected = selectedContactIds.includes(option.id);
+            const rawIdentityLabel = contactStableId(option.contact);
+            const identityLabel = visibleIdentityLabel(rawIdentityLabel);
+            const detail = visibleIdentityLabel(option.detail ?? '');
+            const showIdentityLabel = hasDuplicateName(option.label, duplicateNames)
+              && identityLabel
+              && identityLabel !== option.label;
+            // As in Contacts rows, a known presence line takes the handle's place.
+            const presenceLine = formatPresenceLine(option.contact.presenceStatus, option.contact.presenceLastSeenAt);
+            const secondaryText = showIdentityLabel ? identityLabel : presenceLine ?? detail;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                disabled={disabled || Boolean(pendingAction)}
+                aria-pressed={selected}
+                onClick={() => onToggleContact(option.id)}
+                className={cn('app-group-management-contact-row flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[11px] transition', selected && 'app-group-management-contact-row-selected')}
+              >
+                <IdentityAvatar
+                  kind="human"
+                  seed={option.avatarSeed ?? rawIdentityLabel}
+                  name={option.label}
+                  imageUrl={option.profileImageUrl}
+                  className="h-7 w-7 border border-white/10"
+                  presenceStatus={option.contact.presenceStatus}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">{option.label}</span>
+                  {secondaryText ? (
+                    <span className={cn('block truncate text-[9.5px]', !showIdentityLabel && presenceLine === 'online' ? 'app-contacts-presence-online' : 'text-[color:var(--utility-muted-text)]')}>
+                      {secondaryText}
                     </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      ) : null}
+                  ) : null}
+                </span>
+                <span className={cn('app-group-management-contact-check grid h-5 w-5 place-items-center rounded-full border', selected && 'app-group-management-contact-check-selected')}>
+                  {selected ? <Check className="h-3 w-3" /> : null}
+                </span>
+              </button>
+            );
+          }) : addOptions.length > 0 ? (
+            <div className="app-group-management-empty rounded-[11px] px-2.5 py-3 text-center text-[11px]">
+              No contacts match “{query.trim()}”.
+            </div>
+          ) : (
+            <div className="app-group-management-empty rounded-[11px] px-2.5 py-3 text-center text-[11px]">
+              No existing contacts are available to add.
+            </div>
+          )}
+        </div>
+
+        {filteredGrounding.length > 0 ? (
+          <>
+            <SectionHeading>From Grounding</SectionHeading>
+            <div className="space-y-0.5" aria-label="People from Grounding">
+              {filteredGrounding.map((person) => {
+                const selected = grounding.selected.includes(person.accountId);
+                return (
+                  <button
+                    key={person.accountId}
+                    type="button"
+                    disabled={disabled || person.invited || Boolean(pendingAction)}
+                    aria-pressed={person.invited ? undefined : selected}
+                    onClick={() => grounding.toggle(person.accountId)}
+                    className={cn('app-group-management-contact-row flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-left text-[11px] transition', selected && 'app-group-management-contact-row-selected')}
+                  >
+                    <IdentityAvatar kind="human" seed={person.accountId} name={person.name} imageUrl={person.avatarUrl} className="h-7 w-7 border border-white/10" />
+                    <span className="min-w-0 flex-1">
+                      <span className={cn('block truncate font-medium', person.invited && 'text-[color:var(--utility-muted-text)]')}>{person.name}</span>
+                      <span className="block truncate text-[9.5px] text-[color:var(--utility-muted-text)]">{person.source ?? 'Match'}</span>
+                    </span>
+                    {person.invited ? (
+                      <span className="shrink-0 text-[10px] text-[color:var(--utility-muted-text)]">Invited</span>
+                    ) : (
+                      <span className={cn('app-group-management-contact-check grid h-5 w-5 place-items-center rounded-full border', selected && 'app-group-management-contact-check-selected')}>
+                        {selected ? <Check className="h-3 w-3" /> : null}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+      </div>
 
       <Button
         type="button"

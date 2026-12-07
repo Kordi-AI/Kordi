@@ -47,7 +47,8 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(input).toHaveValue('Product Team');
     const save = info.getByRole('button', { name: 'Save name' });
     await expect(save).toBeDisabled();
-    expect((await metaLine.boundingBox())!.y).toBe(metaTop);
+    // The input and title can use different subpixel font metrics in WebKit.
+    expect(Math.abs((await metaLine.boundingBox())!.y - metaTop)).toBeLessThan(0.5);
     await input.fill('');
     await expect(save).toBeDisabled();
     await input.fill('Launch crew');
@@ -117,4 +118,46 @@ test('submenu navigation returns focus with motion enabled or reduced', async ({
     await expect(add).toBeFocused();
     await expect(page.locator('html')).not.toHaveClass(/group-menu-transition/);
   }
+});
+
+test('late Grounding rows leave the Add people panel and existing controls in place', async ({ page }) => {
+  await page.setViewportSize({ width: 1480, height: 980 });
+  await page.goto('/tests/visual/groupInvitationGallery.html?mode=admin&grounding=deferred');
+  const info = panel(page);
+  await info.locator('[data-group-profile-action="add-people"]').click();
+  const contacts = info.getByLabel('Contacts available to add');
+  await expect(contacts.getByRole('button')).toHaveCount(2);
+  await expect(info.getByRole('button', { name: 'Select people to add' })).toBeVisible();
+  await expect(page.locator('body')).toHaveAttribute('data-grounding-requested', 'true');
+  await settle(page);
+
+  const changed = await info.evaluate(async (element) => {
+    const controls = [
+      element,
+      element.querySelector('input[type="search"]')!,
+      ...element.querySelectorAll('[aria-label="Contacts available to add"] button'),
+      [...element.querySelectorAll('button')].find((button) => button.textContent === 'Select people to add')!,
+    ];
+    const positions = () => controls.map((control) => {
+      const { x, y, width, height } = control.getBoundingClientRect();
+      return [x, y, width, height];
+    });
+    const before = positions();
+    let movement: { before: number[][]; after: number[][] } | undefined;
+    let framesWithGrounding = 0;
+    document.dispatchEvent(new Event('visual-grounding-ready'));
+    for (let frame = 0; frame < 120 && framesWithGrounding < 6; frame += 1) {
+      await new Promise(requestAnimationFrame);
+      const after = positions();
+      if (JSON.stringify(after) !== JSON.stringify(before)) movement ??= { before, after };
+      if (element.querySelector('[aria-label="People from Grounding"]')) framesWithGrounding += 1;
+    }
+    return movement;
+  });
+
+  const grounding = info.getByLabel('People from Grounding');
+  await expect(grounding.getByRole('button')).toHaveCount(12);
+  expect(changed).toBeUndefined();
+  await grounding.getByRole('button', { name: /Grounding person 12/ }).click();
+  await expect(info.getByRole('button', { name: 'Invite 1 person' })).toBeInViewport();
 });

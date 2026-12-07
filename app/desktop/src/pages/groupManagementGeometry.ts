@@ -43,6 +43,7 @@ export function groupManagementGeometry(
   viewport?: ViewportSize,
   measuredHeight = 300,
   titlebarBottom = 32,
+  fixedHeight?: number,
 ): GroupPopoverGeometry {
   const margin = 12;
   const gap = 10;
@@ -53,7 +54,7 @@ export function groupManagementGeometry(
   const width = Math.min(248, Math.max(0, viewportWidth - margin * 2));
   const minTop = Math.max(margin, titlebarBottom + 6);
   const maxHeight = Math.min(760, Math.max(0, viewportHeight - minTop - margin));
-  const height = Math.min(maxHeight, measuredHeight);
+  const height = Math.min(maxHeight, fixedHeight ?? measuredHeight);
   let placement: PopoverPlacement = 'floating';
   let left = (viewportWidth - width) / 2;
   let top = (viewportHeight - height) / 2;
@@ -81,6 +82,7 @@ export function groupManagementGeometry(
       top,
       width,
       maxHeight,
+      height: fixedHeight === undefined ? undefined : height,
       '--app-group-management-enter-x': { right: '-8px', left: '8px', floating: '0px' }[placement],
       '--app-group-management-origin': { right: 'left 26px', left: 'right 26px', floating: 'center' }[placement],
     },

@@ -8,6 +8,7 @@ export function useGroupMenuGeometry(
   spaceId: string | undefined,
   page: string,
   anchor: GroupManagementPopoverAnchor | null,
+  fixedHeight?: number,
 ) {
   const [viewport, setViewport] = useState<ViewportSize>();
   const [popoverHeight, setPopoverHeight] = useState(300);
@@ -16,14 +17,14 @@ export function useGroupMenuGeometry(
     const el = dialogRef.current;
     if (!el || !isOpen) return;
     const measure = () => {
-      setPopoverHeight(el.offsetHeight);
+      if (fixedHeight === undefined) setPopoverHeight(el.offsetHeight);
       setTitlebarBottom(document.querySelector('.app-native-titlebar')?.getBoundingClientRect().bottom ?? 0);
     };
     measure();
     const observer = window.ResizeObserver && new window.ResizeObserver(measure);
     observer?.observe(el);
     return () => observer?.disconnect();
-  }, [dialogRef, isOpen, page, spaceId]);
+  }, [dialogRef, isOpen, page, spaceId, fixedHeight]);
 
   useEffect(() => {
     if (!isOpen || typeof window === 'undefined') return undefined;
@@ -33,5 +34,5 @@ export function useGroupMenuGeometry(
     return () => window.removeEventListener('resize', updateViewport);
   }, [isOpen]);
 
-  return groupManagementGeometry(anchor, viewport, popoverHeight, titlebarBottom);
+  return groupManagementGeometry(anchor, viewport, popoverHeight, titlebarBottom, fixedHeight);
 }
