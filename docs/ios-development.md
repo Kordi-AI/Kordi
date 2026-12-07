@@ -122,7 +122,9 @@ keep them independent of machine speed:
 - Before opening the keyboard in a conversation, wait for its latest row to be
   revealed through `ConversationMotionProbeRegistry`, then for the transcript
   to stay still. The transcript stays transparent until its first positioning
-  finishes, and the lazy stack can still correct its size right after (#2665).
+  finishes, and the lazy stack can still correct its size right after.
+  `ConversationKeyboardFollowTests` opens the keyboard earlier on purpose, to
+  check that the latest message stays above it (#2665).
 - After a keyboard or input view change, wait for the geometry the step expects
   instead of a fixed delay. Bound such waits generously: a busy CI simulator has
   taken more than five seconds to show the keyboard.

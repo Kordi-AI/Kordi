@@ -226,6 +226,186 @@ final class ConversationTailScrollAnimatorTests: XCTestCase {
         XCTAssertEqual(follows, 0, "A departing conversation must not complete old work")
     }
 
+    /// A 285 pt latest row ends 15 pt above a 2,000 pt content end, as in a chat.
+    private func followLatestRow(in scroll: UIScrollView) -> (ConversationScrollPosition, ConversationViewportFollower) {
+        let cell = UIView(frame: CGRect(x: 0, y: 1_700, width: 320, height: 285))
+        let row = UIView(frame: cell.bounds)
+        cell.addSubview(row)
+        scroll.addSubview(cell)
+        let position = ConversationScrollPosition()
+        position.attach(to: scroll)
+        position.register(row, messageID: "latest")
+        let follower = ConversationViewportFollower()
+        follower.scrollPosition = position
+        follower.latestMessageID = "latest"
+        follower.trailingSpace = 15
+        follower.observe(scroll)
+        follower.preservesReadingPosition = true
+        return (position, follower)
+    }
+
+    private func postKeyboardChange(duration: Double) {
+        NotificationCenter.default.post(name: UIResponder.keyboardWillChangeFrameNotification, object: nil, userInfo: [
+            UIResponder.keyboardAnimationDurationUserInfoKey: duration,
+            UIResponder.keyboardAnimationCurveUserInfoKey: UInt(7)
+        ])
+    }
+
+    private func waitUntilSettled(_ follower: ConversationViewportFollower) async {
+        for _ in 0..<150 {
+            try? await Task.sleep(for: .milliseconds(20))
+            if !follower.isSettling { return }
+        }
+        XCTFail("Following did not settle within its bound")
+    }
+
+    func testFollowingChatStaysAtTheLatestMessageWhenAResizeLeavesItBehind() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        let (position, follower) = followLatestRow(in: scroll)
+        defer { follower.stop(); window.isHidden = true; window.rootViewController = nil }
+        // The chat follows its latest message six points above the content end,
+        // inside the 12 pt rule but outside SwiftUI's own bottom anchor.
+        position.followLatest()
+        scroll.contentOffset.y = 1_394
+        // As traced on iOS 27: the transcript shrinks under an unchanged offset,
+        // the stack re-estimates the rows the viewport left, then the keyboard
+        // is reported. The geometry now reads as history.
+        scroll.frame.size.height = 306
+        scroll.contentSize.height = 2_110
+        postKeyboardChange(duration: 0.05)
+        await waitUntilSettled(follower)
+        XCTAssertEqual(scroll.contentOffset.y, 1_985 + 15 - 306, accuracy: 0.5,
+            "The latest row ends above the keyboard, not the estimated content end")
+        // A slow device can lay out a later step after the keyboard's own timing.
+        try await Task.sleep(for: .milliseconds(300))
+        scroll.frame.size.height = 254
+        await waitUntilSettled(follower)
+        XCTAssertEqual(scroll.contentOffset.y, 1_985 + 15 - 254, accuracy: 0.5)
+        XCTAssertTrue(position.isFollowingLatest, "Resizes never end following")
+    }
+
+    func testKeyboardKeepsTheVisibleBottomForAReaderOfOlderMessages() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        let (position, follower) = followLatestRow(in: scroll)
+        defer { follower.stop(); window.isHidden = true; window.rootViewController = nil }
+        scroll.contentOffset.y = 1_000
+        scroll.frame.size.height = 306
+        postKeyboardChange(duration: 0.05)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(scroll.contentOffset.y, 1_000 + 600 - 306, accuracy: 0.5,
+            "The bottom visible history moves above the keyboard")
+        XCTAssertFalse(position.isFollowingLatest)
+        XCTAssertFalse(follower.isSettling)
+    }
+
+    func testOnlyTheUserOrNavigationEndsFollowingTheLatestMessage() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        let (position, follower) = followLatestRow(in: scroll)
+        defer { follower.stop(); window.isHidden = true; window.rootViewController = nil }
+        position.followLatest()
+        scroll.contentSize.height = 2_400
+        scroll.frame.size.height = 300
+        await waitUntilSettled(follower)
+        XCTAssertTrue(position.isFollowingLatest, "Content and viewport changes do not end following")
+        follower.userBeganScrolling()
+        XCTAssertFalse(position.isFollowingLatest, "A user scroll ends following")
+        scroll.contentSize.height = 2_000
+        scroll.contentOffset.y = 1_000
+        follower.userScrollDidComeToRest()
+        XCTAssertFalse(position.isFollowingLatest, "Coming to rest in history does not follow")
+        scroll.contentOffset.y = 1_700 - 8
+        follower.userScrollDidComeToRest()
+        XCTAssertTrue(position.isFollowingLatest, "Coming to rest within 12 pt of the latest message follows it again")
+        position.stopFollowingLatest()
+        XCTAssertFalse(position.isFollowingLatest, "Navigation ends following")
+    }
+
+    func testAJumpIntoHistoryWithoutADragEndsFollowing() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        let (position, follower) = followLatestRow(in: scroll)
+        defer { follower.stop(); window.isHidden = true; window.rootViewController = nil }
+        position.followLatest()
+        scroll.contentOffset.y = 1_392
+        await settle()
+        XCTAssertTrue(position.isFollowingLatest, "A correction inside the 12 pt latest rule keeps following")
+        // A tap on the status bar or an accessibility scroll moves without a drag.
+        scroll.contentOffset.y = 1_150
+        await settle()
+        XCTAssertFalse(position.isFollowingLatest)
+    }
+
+    func testContentGrowthQueuedBeforeAMoveIntoHistoryDoesNotFollow() async throws {
+        let scroll = scrollView()
+        let window = try mount(scroll)
+        scroll.contentOffset.y = 100
+        let follower = ConversationContentResizeFollower()
+        defer { follower.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        var follows = 0
+        var isFollowing = true
+        follower.isEnabled = true
+        follower.isFollowingLatest = { isFollowing }
+        follower.connect(to: scroll) { follows += 1 }
+        scroll.contentSize.height = 1500
+        // The move's own check ends following before the queued follow runs.
+        isFollowing = false
+        await settle()
+        XCTAssertEqual(follows, 0, "Reading history must not be pulled back to latest")
+    }
+
+    func testRevealedChatAPointAboveItsEndIsPinnedToTheEnd() async throws {
+        let scroll = scrollView(contentHeight: 2_000)
+        let window = try mount(scroll)
+        let (position, follower) = followLatestRow(in: scroll)
+        defer { follower.stop(); window.isHidden = true; window.rootViewController = nil }
+        follower.preservesReadingPosition = false
+        position.followLatest()
+        // Opening accepts a position within a point of the end.
+        scroll.contentOffset.y = 1_399.2
+        follower.preservesReadingPosition = true
+        await waitUntilSettled(follower)
+        XCTAssertEqual(scroll.contentOffset.y, 1_400, accuracy: 0.01,
+            "An exact end lets SwiftUI's own bottom anchor follow the next resize too")
+    }
+
+    func testContentGrowthFollowsWhileTheChatFollowsItsLatestMessage() async throws {
+        let scroll = scrollView()
+        let window = try mount(scroll)
+        // A resize has already moved the content end far below the viewport.
+        scroll.contentOffset.y = 100
+        let follower = ConversationContentResizeFollower()
+        defer { follower.disconnect(); window.isHidden = true; window.rootViewController = nil }
+        var follows = 0
+        follower.isEnabled = true
+        follower.isFollowingLatest = { true }
+        follower.connect(to: scroll) { follows += 1 }
+        scroll.contentSize.height = 1500
+        await settle()
+        XCTAssertEqual(follows, 1)
+    }
+
+    func testOpeningLooksTowardTheEndWhenEarlierRowsFillTheViewport() async throws {
+        let scroll = scrollView(contentHeight: 3_000)
+        let window = try mount(scroll)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let earlier = UIView(frame: CGRect(x: 0, y: 1_200, width: 320, height: 200))
+        scroll.addSubview(earlier)
+        let position = ConversationScrollPosition()
+        position.attach(to: scroll)
+        position.register(earlier, messageID: "earlier")
+        scroll.contentOffset.y = 1_000
+        XCTAssertFalse(position.positionAtLatest(requiredMessageID: "latest", trailingSpace: 15))
+        XCTAssertEqual(scroll.contentOffset.y, 1_600, accuracy: 0.5,
+            "The stack must create the rows after the drawn ones")
+        earlier.frame.origin.y = 2_300
+        scroll.contentOffset.y = 2_200
+        XCTAssertFalse(position.positionAtLatest(requiredMessageID: "latest", trailingSpace: 15))
+        XCTAssertEqual(scroll.contentOffset.y, 2_400, accuracy: 0.5, "Never past the content end")
+    }
+
     func testStableIntermediateGeometryCannotRevealDuringKeyboardTransition() async throws {
         let scroll = scrollView()
         let window = try mount(scroll)

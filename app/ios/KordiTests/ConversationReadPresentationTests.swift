@@ -2524,3 +2524,197 @@ final class ConversationReadPresentationTests: XCTestCase {
         )
     }
 }
+
+@MainActor
+private final class KeyboardFollowFrameDriver: NSObject {
+    private let tick: () -> Void
+    private var link: CADisplayLink?
+
+    init(_ tick: @escaping () -> Void) {
+        self.tick = tick
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step() { tick() }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+    }
+}
+
+/// A chat that follows its latest message keeps it above the keyboard, however
+/// soon after the chat appears the keyboard opens.
+@MainActor
+final class ConversationKeyboardFollowTests: XCTestCase {
+    func testKeyboardOnTheFirstRevealedFrameKeepsTheLatestMessageVisible() async throws {
+        try await assertKeyboardKeepsTheLatestMessageVisible(focusingBeforeReveal: false)
+    }
+
+    func testKeyboardDuringInitialPositioningKeepsTheLatestMessageVisible() async throws {
+        try await assertKeyboardKeepsTheLatestMessageVisible(focusingBeforeReveal: true)
+    }
+
+    private func assertKeyboardKeepsTheLatestMessageVisible(focusingBeforeReveal: Bool) async throws {
+        ConversationMotionProbeRegistry.enabled = true
+        ConversationMotionProbeRegistry.views = [:]
+        defer {
+            ConversationMotionProbeRegistry.enabled = false
+            ConversationMotionProbeRegistry.views = [:]
+        }
+        // In the full plan an earlier test has already opened the keyboard, so it
+        // reports its frame within a few frames instead of after its first launch.
+        try await warmUpKeyboard()
+        let store = try LocalMessageStore(inMemory: true)
+        let model = AppModel(cache: store, previewMode: true)
+        let conversation = ConversationSummary(
+            id: "person:keyboard-follow", kind: .person, peerAccountId: "keyboard-peer", agentId: nil,
+            ownerDisplayName: "Tester", displayName: "Keyboard follow",
+            lastMessage: "Message 39", lastActivityAt: Date(), unreadCount: 0,
+            avatarSource: nil, agentActivity: nil, sessionId: "keyboard-follow"
+        )
+        let accountID = try XCTUnwrap(model.account?.accountId)
+        let messages = (0..<40).map { index in
+            ChatMessage(
+                id: "keyboard-follow-\(index)", conversationId: conversation.id,
+                author: index.isMultiple(of: 2) ? .me : .person,
+                authorName: "Keyboard tester",
+                text: index == 37
+                    ? String(repeating: "A tall history message that must stay above the keyboard.\n", count: 8)
+                    : "Message \(index): checking the visible conversation.",
+                createdAt: Date(timeIntervalSince1970: Double(1_000 + index)),
+                cloudMessageVersion: 1, deliveryState: .read, errorMessage: nil, requestMessageId: nil
+            )
+        }
+        store.saveMessages(messages, conversationId: conversation.id, accountId: accountID, hasEarlier: false)
+        let controller = UIHostingController(rootView:
+            MainTabView(initialPath: [.conversation(conversation)])
+                .environmentObject(model)
+                .environmentObject(KordiCallCoordinator())
+                .environmentObject(KordiNotificationCoordinator())
+                .environment(\.kordiChatTheme, .sand)
+                .preferredColorScheme(.light)
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousWindow = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.endEditing(true)
+            window.isHidden = true
+            window.rootViewController = nil
+            previousWindow?.makeKeyAndVisible()
+        }
+        func descendants(_ view: UIView) -> [UIView] {
+            var result = [view]
+            for subview in view.subviews { result += descendants(subview) }
+            return result
+        }
+        let latestID = model.timelineIdentity(for: messages[39])
+        var scroll: UIScrollView?
+        var editor: UITextView?
+        var closedHeight: CGFloat?
+        // Focus on a display frame, before SwiftUI or the lazy stack can settle
+        // anything further.
+        let driver = KeyboardFollowFrameDriver {
+            if scroll == nil {
+                scroll = descendants(controller.view).compactMap { $0 as? UIScrollView }
+                    .filter { !($0 is UITextView) && $0.contentSize.height > 0 }
+                    .max { $0.contentSize.height < $1.contentSize.height }
+            }
+            if editor == nil { editor = descendants(controller.view).compactMap { $0 as? UITextView }.first }
+            guard closedHeight == nil, let scroll, let editor else { return }
+            let revealed = ConversationMotionProbeRegistry.frame(for: latestID, in: window) != nil
+            let endOffset = ConversationTailScrollAnimator.targetOffset(in: scroll)
+            if focusingBeforeReveal {
+                // The latest row is laid out at the end while the chat is still hidden.
+                guard !revealed, ConversationMotionProbeRegistry.views[latestID]?.value?.window === window,
+                      abs(scroll.contentOffset.y - endOffset) <= 1 else { return }
+                // Opening accepts a position within a point of the end.
+                scroll.contentOffset.y = endOffset - 0.8
+            } else {
+                guard revealed else { return }
+                // A chat that follows its latest message is not always exactly at
+                // the content end: a lazy stack re-estimates rows it has not
+                // measured. Six points is inside the 12 pt rule for the latest
+                // message, but outside SwiftUI's own bottom anchor.
+                scroll.contentOffset.y = endOffset - 6
+            }
+            closedHeight = scroll.bounds.height
+            XCTAssertTrue(editor.becomeFirstResponder())
+        }
+        defer { driver.stop() }
+        for _ in 0..<500 where closedHeight == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        driver.stop()
+        let scrollView = try XCTUnwrap(scroll)
+        let openedHeight = try XCTUnwrap(closedHeight, "The chat must open with its latest message laid out")
+        // Wait for the keyboard's transcript size and the revealed chat, then for
+        // still geometry on screen: the follow can animate with the keyboard.
+        var previous: [CGFloat] = []
+        var stableFrames = 0
+        for _ in 0..<600 {
+            try await Task.sleep(for: .milliseconds(16))
+            controller.view.layoutIfNeeded()
+            let bounds = scrollView.layer.presentation()?.bounds ?? scrollView.bounds
+            let geometry = [bounds.height, bounds.minY, scrollView.bounds.height,
+                            scrollView.contentOffset.y, scrollView.contentSize.height]
+            let isReady = scrollView.bounds.height < openedHeight - 100
+                && ConversationMotionProbeRegistry.frame(for: latestID, in: window) != nil
+            stableFrames = isReady && geometry == previous ? stableFrames + 1 : 0
+            previous = geometry
+            if stableFrames >= 6 { break }
+        }
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = focusingBeforeReveal ? "Keyboard opened while the chat was positioning" : "Keyboard opened on the first revealed frame"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        XCTAssertLessThan(scrollView.bounds.height, openedHeight - 100, "The real keyboard must resize the transcript")
+        let latest = try XCTUnwrap(ConversationMotionProbeRegistry.frame(for: latestID, in: window),
+                                   "The chat must reveal its latest message")
+        let viewportBottom = scrollView.convert(scrollView.bounds, to: window).maxY - scrollView.adjustedContentInset.bottom
+        XCTAssertEqual(latest.maxY, viewportBottom - 15, accuracy: 1,
+                       "The latest message must end just above the composer, over the bottom anchor")
+        let gap = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom
+            - scrollView.contentOffset.y - scrollView.bounds.height
+        XCTAssertLessThanOrEqual(abs(gap), 1, "A chat that follows its latest message must stay at its end")
+        XCTAssertNil(ConversationMotionProbeRegistry.frame(for: "latest-message-button", in: window),
+                     "Go to latest must not appear")
+    }
+
+    private func warmUpKeyboard() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        let field = UITextField(frame: CGRect(x: 20, y: 100, width: 200, height: 40))
+        controller.view.addSubview(field)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        var shown = false
+        var hidden = false
+        let showObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+        ) { _ in shown = true }
+        let hideObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main
+        ) { _ in hidden = true }
+        defer {
+            NotificationCenter.default.removeObserver(showObserver)
+            NotificationCenter.default.removeObserver(hideObserver)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        XCTAssertTrue(field.becomeFirstResponder())
+        for _ in 0..<500 where !shown { try await Task.sleep(for: .milliseconds(20)) }
+        field.resignFirstResponder()
+        for _ in 0..<500 where !hidden { try await Task.sleep(for: .milliseconds(20)) }
+    }
+}
