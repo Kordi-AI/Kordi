@@ -6,7 +6,30 @@ test.use({ viewport: { width: 1480, height: 900 } });
 
 type ListGeometry = Record<string, number>;
 
+declare global {
+  interface Window {
+    scrollGutterStart(element: Element): number;
+  }
+}
+
+/**
+ * Classic scrollbars reserve a gutter on both edges of the shared scroll area (overlay scrollbars
+ * reserve none), so content positions are measured from inside that gutter.
+ */
+function installScrollGutterStart() {
+  window.scrollGutterStart = (element) => {
+    for (let node = element.parentElement; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      if (!/auto|scroll/.test(style.overflowY)) continue;
+      if (!style.scrollbarGutter.includes('both-edges')) return 0;
+      return (node.offsetWidth - node.clientWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)) / 2;
+    }
+    return 0;
+  };
+}
+
 async function openApp(page: Page) {
+  await page.addInitScript(installScrollGutterStart);
   await page.goto('/tests/visual/pageAlignment.html?mode=light');
   await expect(page.locator('[data-chat-channel="contact"] .app-participant-space-row-shell').first()).toBeVisible();
 }
@@ -72,13 +95,14 @@ function bandGeometry(page: Page, selectors: { band: string; first: string; acti
     const bandElement = document.querySelector(band)!;
     const bandBox = box(band);
     const contentBox = box(content);
+    const contentGutter = window.scrollGutterStart(document.querySelector(content)!);
     return {
       height: Math.round(bandBox.height),
       border: getComputedStyle(bandElement).borderBottomColor,
       firstX: Math.round(box(first).left - left),
       // The last action in the band or titlebar ends at the right inset.
       actionInset: action ? Math.round(main.right - [...document.querySelectorAll(action)].at(-1)!.getBoundingClientRect().right) : null,
-      contentX: Math.round(contentBox.left - left),
+      contentX: Math.round(contentBox.left - left - contentGutter),
       contentGap: Math.round(contentBox.top - bandBox.bottom),
     };
   }, selectors);
@@ -190,7 +214,7 @@ test('the Settings section list uses the sidebar grid and its content the Chats 
       labelX: Math.round(box('.app-settings-nav-item span').left - rail.left),
       bandHeight: Math.round(header.height),
       closeInset: Math.round(page.right - close.right),
-      contentX: Math.round(section.left - page.left),
+      contentX: Math.round(section.left - page.left - window.scrollGutterStart(element.querySelector('.app-cloud-account-settings-page h2')!)),
       contentGap: Math.round(section.top - header.bottom),
     };
   });
