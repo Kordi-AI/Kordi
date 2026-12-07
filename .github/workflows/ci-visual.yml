@@ -50,7 +50,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.visual == 'true'
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -72,8 +72,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install visual-test browser
-        run: pnpm --dir app/desktop exec playwright install chromium
+      - name: Install visual-test browsers
+        run: pnpm --dir app/desktop exec playwright install chromium webkit
 
       - name: Install ffmpeg
         shell: bash
@@ -85,7 +85,7 @@ jobs:
           which ffmpeg
           ffmpeg -version | head -n 1
 
-      - name: Run visual checks
+      - name: Run visual checks (Chromium and WebKit)
         run: pnpm check:visual
 
       - name: Upload Playwright failure artifacts

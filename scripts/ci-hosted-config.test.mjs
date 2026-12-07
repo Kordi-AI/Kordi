@@ -179,21 +179,23 @@ test("workspace tests install the pinned OMP Bun worker before running", async (
   assert.ok(deps >= 0 && deps < tests, "workspace job must install OMP dependencies before cargo tests");
 });
 
-test("visual baselines use Chromium and transcript history also runs in WebKit", async () => {
+test("visual checks run in Chromium and WebKit and transcript history also runs in WebKit", async () => {
   const workflows = await parsedWorkflows();
   const visualWorkflow = workflows.get("ci-visual.yml").source;
   const packageJson = JSON.parse(await readFile(packagePath, "utf8"));
   const visual = packageJson.scripts["check:visual"];
   const browser = packageJson.scripts["check:browser"];
 
-  assert.match(visualWorkflow, /pnpm --dir app\/desktop exec playwright install chromium/);
-  assert.match(visual, /test:visual --project chromium/);
+  assert.match(visual, /test:visual --project chromium --project 'webkit-\*'/);
   assert.match(browser, /playwright\.production\.config\.ts --project chromium/);
   assert.match(browser, /playwright\.trajectory\.config\.ts --project chromium/);
   assert.match(browser, /playwright\.history\.config\.ts(?:\s*&&|$)/);
   assert.match(visualWorkflow, /pnpm --dir app\/desktop exec playwright install webkit/);
   const visualJob = workflows.get("ci-visual.yml").document.jobs.visual;
-  assert.doesNotMatch(JSON.stringify(visualJob), /firefox|webkit/i, "screenshot baselines stay Chromium-only");
+  const installs = jobSteps(visualJob).map((step) => step.run ?? "").filter((run) => run.includes("playwright install"));
+  assert.deepEqual(installs, ["pnpm --dir app/desktop exec playwright install chromium webkit"],
+    "the visual job installs exactly the browsers its baselines use");
+  assert.doesNotMatch(JSON.stringify(visualJob), /firefox/i);
 });
 
 test("the retired self-hosted runner artifacts are absent", () => {

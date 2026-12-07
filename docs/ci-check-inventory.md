@@ -16,7 +16,7 @@ consume. The runner is [`scripts/ci/run-check.mjs`](../scripts/ci/run-check.mjs)
 | Group | Workflow | Command | Runner | Prerequisites | Timeout | Outputs |
 | --- | --- | --- | --- | --- | --- | --- |
 | `frontend` | `ci-frontend.yml` | `pnpm check:frontend` | `ubuntu-latest` | node, pnpm | 30 min | unit tests, typecheck, lint, web build |
-| `visual` | `ci-visual.yml` | `pnpm check:visual` | `macos-15` | node, pnpm, Playwright Chromium | 30 min | Chromium screenshot comparison |
+| `visual` | `ci-visual.yml` | `pnpm check:visual` | `macos-15` | node, pnpm, Playwright Chromium and WebKit | 40 min | Chromium screenshot comparison, WebKit layout, focus and screenshot checks |
 | `browser` | `ci-visual.yml` | `pnpm check:browser` | `macos-15` | node, pnpm, Playwright Chromium | 30 min | production entrypoint checks, transcript trajectory checks |
 | `server` | `ci-rust.yml` | `pnpm check:server` | `ubuntu-latest` | cargo | 60 min | rustfmt, clippy, session/provider/tools/cloud-agent-runner/CLI/desktop-runtime/cloud-server tests |
 | `migrations` | `ci-rust.yml` | `pnpm check:migrations` | `ubuntu-latest` | cargo, pinned PostgreSQL | 45 min | database upgrade matrix, cloud agent runtime e2e, chat sync e2e |
@@ -35,7 +35,9 @@ path filter (`always: true`) run for every change.
 - `visual` and `desktop` use the `macos-15` reference runner. `visual`
   requires the validated macOS environment because snapshot names
   include the platform (`-darwin.png`). Do not move screenshot comparison to
-  Linux without reviewing and regenerating baselines.
+  Linux without reviewing and regenerating baselines. Its `webkit-*` projects
+  need macOS WebKit in particular: Linux WebKit focuses a clicked button and
+  uses other fonts, so it misses bugs the Mac app's WKWebView shows.
 - `ios` uses the `xcode-27` image with Xcode 27.0 selected explicitly, matching
   the reference toolchain the iOS app is developed and released with. The image
   is a GitHub preview and may queue; move to the stable label once it is

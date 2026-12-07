@@ -77,7 +77,10 @@ export function PinnedMessageBar({
           <span className="app-pin-stack-preview" key={itemKey(activeItem)}>{pinnedMessagePreview(activeItem.message)}</span>
         </span>
       </button>
-      <button type="button" className="app-pin-stack-list-button" onClick={() => {
+      <button type="button" className="app-pin-stack-list-button" onClick={(event) => {
+        // Closing returns focus to whatever had it at showModal, and WebKit
+        // does not focus a clicked button, so give this button focus first.
+        event.currentTarget.focus({ preventScroll: true });
         // Focus the dialog itself so opening it does not draw a focus ring on the close button.
         listRef.current?.showModal();
         listRef.current?.focus();

@@ -19,7 +19,7 @@ credentials.
 | pnpm | 10.29.3 | Matches `packageManager`; workflows pin the same version. |
 | Rust | stable | `rustfmt` and `clippy` components are installed for server checks. |
 | PostgreSQL | 16.14 | Migration checks use the pinned `postgres:16.14-alpine` container, or the pinned source build from `scripts/prepare-ci-postgres.sh` when containers are unavailable. |
-| Playwright Chromium | `@playwright/test` 1.61.1 from `app/desktop` | Installed per visual and browser job. |
+| Playwright Chromium and WebKit | `@playwright/test` 1.61.1 from `app/desktop` | Installed per visual and browser job. |
 | macOS reference | `macos-15` | Visual baselines and Tauri compilation. |
 | iOS toolchain | `xcode-27` image with Xcode 27.0 pinned by path | Unsigned iOS simulator compilation and the `KordiUnit` test plan on an iPhone 17 Pro simulator created per run. The image is a GitHub preview and may queue; move to the stable label at GA. No signing or distribution credentials exist in these jobs. |
 
@@ -37,7 +37,7 @@ also runnable directly:
 | Group | Command | Runner | Scope |
 | --- | --- | --- | --- |
 | `frontend` | `pnpm check:frontend` | `ubuntu-latest` | Frontend unit tests, applicable catalog/generated checks, typecheck, lint, and web build. |
-| `visual` | `pnpm check:visual` | `macos-15` reference | Screenshot comparison against the documented reference environment. |
+| `visual` | `pnpm check:visual` | `macos-15` reference | Chromium screenshot comparison and the WebKit (`webkit-*`) projects against the documented reference environment. |
 | `browser` | `pnpm check:browser` | `macos-15` reference initially | Production-entrypoint and transcript-trajectory browser suites. |
 | `server` | `pnpm check:server` | `ubuntu-latest` | Portable fmt/lint/core/server Rust checks with the same features and test concurrency as CI. |
 | `migrations` | `pnpm check:migrations` | `ubuntu-latest` | Synthetic database upgrade matrix in the pinned PostgreSQL test environment. |
@@ -146,12 +146,19 @@ Run `node scripts/check-ci-results.mjs help` for the full interface.
 
 Visual snapshots are platform-specific (`snapshotPathTemplate` includes
 `{platform}`) and are only generated in the documented reference environment
-(`macos-15`, pinned Playwright, pinned browser, image fonts). Regenerate
-baselines with:
+(`macos-15`, pinned Playwright, pinned browser, image fonts).
+`pnpm check:visual` compares Chromium and every `webkit-*` project in one run,
+because the Mac app renders in WebKit. Regenerate the baselines of both engines
+together:
 
 ```bash
-pnpm --dir app/desktop exec playwright test -c playwright.visual.config.ts --project chromium --update-snapshots
+pnpm --dir app/desktop exec playwright test -c playwright.visual.config.ts --project chromium --project 'webkit-*' --update-snapshots=changed
 ```
+
+When a UI change affects snapshots in both engines, update both baselines in the
+same pull request. If a WebKit baseline made on a newer macOS differs on
+`macos-15`, use the `-actual.png` from the failed job's artifact, which was
+rendered on the reference runner.
 
 Review every changed image before committing it, explain the toolchain or
 rendering change in the PR, and never accept all changed screenshots

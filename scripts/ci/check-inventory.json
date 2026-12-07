@@ -30,7 +30,7 @@
       "workflow": "ci-visual.yml",
       "command": "pnpm check:visual",
       "runner": "macos-15",
-      "prerequisites": ["node", "pnpm", "playwright-chromium"],
+      "prerequisites": ["node", "pnpm", "playwright-chromium", "playwright-webkit"],
       "paths": [
         "app/desktop/src/**",
         "app/web/**",
@@ -47,8 +47,8 @@
       ],
       "always": false,
       "serial": false,
-      "timeoutMinutes": 30,
-      "outputs": ["chromium screenshot comparison"]
+      "timeoutMinutes": 40,
+      "outputs": ["chromium screenshot comparison", "webkit layout, focus and screenshot checks"]
     },
     {
       "id": "browser",

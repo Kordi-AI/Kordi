@@ -9,7 +9,8 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: process.env.CI ? 1 : 0,
-  reporter: 'line',
+  // On CI each failure is also a GitHub annotation that names its project, such as [webkit-focus].
+  reporter: process.env.CI ? [['line'], ['github']] : 'line',
   snapshotPathTemplate: '{testDir}/__screenshots__/{arg}-{projectName}-{platform}{ext}',
   expect: {
     toHaveScreenshot: {
@@ -41,6 +42,11 @@ export default defineConfig({
     // The desktop app runs in WebKit, so the focus contract is checked there too.
     { name: 'webkit-focus', testMatch: '**/focusRing.spec.ts', use: { ...devices['Desktop Safari'] } },
     { name: 'webkit-onboarding', testMatch: ['**/helpHub.spec.ts', '**/helpTourPlacement.spec.ts', '**/helpTourSections.spec.ts'], use: { ...devices['Desktop Safari'] } },
+    // WebKit does not focus a clicked button, so these menus must give it focus to return to.
+    { name: 'webkit-start-chat', testMatch: '**/startChatMenu.spec.ts', use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit-pinned-stack', testMatch: '**/pinnedMessageStack.spec.ts', use: { ...devices['Desktop Safari'] } },
+    // WebKit's line layout must not move the group Info rows when the title becomes the rename field.
+    { name: 'webkit-group-info', testMatch: '**/groupInfoPanel.spec.ts', use: { ...devices['Desktop Safari'] } },
     {
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
