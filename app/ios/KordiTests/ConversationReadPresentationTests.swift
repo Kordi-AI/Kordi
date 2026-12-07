@@ -107,14 +107,16 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
             .filter { !($0 is UITextView) }.max { $0.contentSize.height < $1.contentSize.height })
         // Keyboard and input changes finish on the keyboard's schedule, which a
         // busy CI simulator stretches to seconds. Wait for the transcript size
-        // each step expects, then for still geometry.
+        // each step expects, then for still geometry on screen: the reading
+        // position follows the keyboard with an animated offset.
         func settle(until isReady: () -> Bool = { true }) async throws {
             var previous: [CGFloat] = []
             var stableFrames = 0
             for _ in 0..<600 {
                 try await Task.sleep(for: .milliseconds(16))
                 controller.view.layoutIfNeeded()
-                let geometry = [scroll.bounds.height, scroll.contentOffset.y, scroll.contentSize.height]
+                let bounds = scroll.layer.presentation()?.bounds ?? scroll.bounds
+                let geometry = [bounds.height, bounds.minY, scroll.bounds.height, scroll.contentOffset.y, scroll.contentSize.height]
                 stableFrames = isReady() && geometry == previous ? stableFrames + 1 : 0
                 previous = geometry
                 if stableFrames >= 6 { return }
