@@ -29,6 +29,7 @@ import { GroupNameInline } from '@/pages/GroupNameInline';
 import { GroupProfileHeader } from '@/pages/GroupProfileHeader';
 import { GroupInvitationSharePanel } from '@/pages/GroupInvitationSharePanel';
 import { GroupAddPeopleList } from '@/pages/GroupAddPeopleList';
+import { GroupAddPeopleTabs, type GroupAddPeopleMode } from '@/pages/GroupAddPeopleTabs';
 import { useGroupGroundingPeople } from '@/pages/groupGroundingPeople';
 import {
   COLLAPSED_MEMBER_GRID_ITEMS,
@@ -113,7 +114,7 @@ export function GroupDetailsDialog({
   const [addQuery, setAddQuery] = useState('');
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedContactIds, setSelectedContactIds] = useState<string[]>([]);
-  const [addPeopleMode, setAddPeopleMode] = useState<'contacts' | 'link'>('contacts');
+  const [addPeopleMode, setAddPeopleMode] = useState<GroupAddPeopleMode>('contacts');
   const [isEditingName, setIsEditingName] = useState(false);
   const [confirmingRemovalId, setConfirmingRemovalId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
@@ -429,21 +430,10 @@ export function GroupDetailsDialog({
           )}>
             <GroupMenuHeading title="Add people" disabled={Boolean(pendingAction)} onBack={() => stepBackRef.current()} />
             <div className={cn('app-transient-divider border-t', showingPeople && 'app-group-add-people-content')}>
-              <div className="app-group-management-add-tabs" role="tablist" aria-label="Ways to add people">
-                {(['contacts', 'link'] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="tab"
-                    aria-selected={addPeopleMode === mode}
-                    onClick={(event) => {
-                      if (mode !== addPeopleMode) navigateGroupMenu(event, () => { setAddPeopleMode(mode); setActionError(null); });
-                    }}
-                  >
-                    {mode === 'contacts' ? 'People' : 'Invite link'}
-                  </button>
-                ))}
-              </div>
+              <GroupAddPeopleTabs mode={addPeopleMode} onSelect={(mode) => {
+                setAddPeopleMode(mode);
+                setActionError(null);
+              }} />
 
               {showingPeople ? (
                 <GroupAddPeopleList
