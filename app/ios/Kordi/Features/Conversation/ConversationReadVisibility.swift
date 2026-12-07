@@ -270,17 +270,75 @@ final class ConversationScrollPosition {
         return frame.intersects(viewport) && frame.maxY > viewport.minY && frame.maxY <= viewport.maxY + 1
     }
 
-    func positionAtLatest(requiredMessageID: String? = nil) -> Bool {
+    /// The row's frame in the scroll view while the stack draws it. A native lazy
+    /// stack can keep a hidden cell with a stale frame for a row it no longer draws.
+    private func drawnFrame(of messageID: String?) -> CGRect? {
+        guard let scrollView, let row = messageID.flatMap({ rows[$0]?.view }),
+              row.window != nil, row.window === scrollView.window, row.bounds.height > 0 else { return nil }
+        var view = row
+        while view !== scrollView {
+            guard !view.isHidden, let superview = view.superview else { return nil }
+            view = superview
+        }
+        return row.convert(row.bounds, to: scrollView)
+    }
+
+    /// The row's end is drawn in the viewport.
+    func isMessageDisplayedAtBottom(_ messageID: String?) -> Bool {
+        isMessageBottomVisible(messageID) && drawnFrame(of: messageID) != nil
+    }
+
+    /// The offset that ends the viewport at a drawn row plus `trailingSpace`, the
+    /// timeline content below it. A lazy stack estimates unmeasured rows from
+    /// measured ones, so after a tall row its contentSize can run far past the
+    /// latest row. Nil unless that estimate would leave more than half the viewport
+    /// empty; the stack corrects a smaller one once the content end is in view.
+    func latestRowOffsetY(_ messageID: String?, trailingSpace: CGFloat) -> CGFloat? {
+        guard let scrollView, let frame = drawnFrame(of: messageID) else { return nil }
+        let inset = scrollView.adjustedContentInset
+        let offsetY = max(-inset.top, frame.maxY + trailingSpace - scrollView.bounds.height + inset.bottom)
+        let visibleHeight = scrollView.bounds.height - inset.top - inset.bottom
+        return ConversationTailScrollAnimator.targetOffset(in: scrollView) - offsetY > visibleHeight / 2 ? offsetY : nil
+    }
+
+    /// A lazy stack can settle at an estimated end where it draws no rows and never
+    /// creates the latest one. Bring rows into that empty viewport so the stack
+    /// creates and measures the rows after them: center the last drawn row when it
+    /// lies above, or look `step` viewports higher when no row is drawn at all.
+    func revealRowsInEmptyViewport(step: Int) {
+        guard let scrollView, scrollView.window != nil else { return }
+        let inset = scrollView.adjustedContentInset
+        let viewport = scrollView.bounds.inset(by: inset)
+        let frames = rows.keys.compactMap { drawnFrame(of: $0) }
+        guard !frames.contains(where: { $0.intersects(viewport) }) else { return }
+        let offsetY: CGFloat
+        if let last = frames.max(by: { $0.maxY < $1.maxY }) {
+            guard last.maxY < viewport.minY else { return }
+            offsetY = last.maxY - inset.top - viewport.height / 2
+        } else {
+            offsetY = scrollView.contentOffset.y - viewport.height * CGFloat(step)
+        }
+        scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: max(-inset.top, offsetY)), animated: false)
+    }
+
+    /// `trailingSpace` is the timeline content below the required row.
+    func positionAtLatest(requiredMessageID: String? = nil, trailingSpace: CGFloat = 0) -> Bool {
         guard let scrollView, scrollView.window != nil,
               !scrollView.isTracking, !scrollView.isDragging,
               scrollView.bounds.height > 0, scrollView.contentSize.height > 0 else { return false }
         scrollView.layoutIfNeeded()
+        var target = ConversationTailScrollAnimator.targetOffset(in: scrollView)
         if let requiredMessageID {
             guard let row = rows[requiredMessageID]?.view,
                   row.window === scrollView.window, row.isDescendant(of: scrollView),
-                  row.bounds.height > 0 else { return false }
+                  row.bounds.height > 0 else {
+                revealRowsInEmptyViewport(step: 1)
+                return false
+            }
+            if let rowTarget = latestRowOffsetY(requiredMessageID, trailingSpace: trailingSpace) {
+                target = min(target, rowTarget)
+            }
         }
-        let target = ConversationTailScrollAnimator.targetOffset(in: scrollView)
         guard abs(scrollView.contentOffset.y - target) > 1 else { return true }
         scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: target), animated: false)
         return false
@@ -314,6 +372,7 @@ final class ConversationInitialPositioner: NSObject {
     private var completion: ((Bool) -> Void)?
     private var deadline: CFTimeInterval = 0
     private var stableFrames = 0
+    private var frames = 0
 
     init(position: @escaping () -> Bool) {
         self.position = position
@@ -337,9 +396,12 @@ final class ConversationInitialPositioner: NSObject {
     func cancel() { finish(false) }
 
     @objc private func beforeDisplay() {
+        frames += 1
         stableFrames = position() ? stableFrames + 1 : 0
         if stableFrames >= 2 { finish(true) }
-        else if CACurrentMediaTime() >= deadline { finish(false) }
+        // A stalled main thread can deliver only a frame or two before the
+        // deadline. Give up only after layout has had several frames to settle.
+        else if CACurrentMediaTime() >= deadline, frames >= 30 { finish(false) }
     }
 
     private func finish(_ positioned: Bool) {

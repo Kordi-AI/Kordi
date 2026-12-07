@@ -170,8 +170,7 @@ test('check:ios:test runs the KordiUnit plan of the Kordi Beta scheme unsigned o
   const hosted = [
     'CachedAgentHistoryViewportTests/testKeyboardKeepsLatestMessageVisibleAndPreservesHistoryPosition()',
     'ConversationAgentSendIntegrationTests/testAgentMentionDuringInitialLoadDoesNotNeedNavigationToReveal()',
-    'ConversationHistoryLayoutIntegrationTests/testLongMessageCannotDrawIntoHeaderWhileScrolling()',
-    'ConversationHistoryLayoutIntegrationTests/testVisibleNavigationDoesNotClipMessagesBelowHeader()',
+    'ConversationScrollNavigationTests/testGoToLatestAfterFarHistoryJumpsShowsTheLatestRows()',
     'ConversationSendMotionIntegrationTests/testShortChatSendDoesNotReverseDirection()',
   ];
   assert.deepEqual(testTarget('KordiUnit').skippedTests, hosted);

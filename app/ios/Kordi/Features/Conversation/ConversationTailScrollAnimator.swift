@@ -1,5 +1,17 @@
 import UIKit
 
+/// The rows a long tail jump lands on. Scroll geometry alone cannot tell whether
+/// a lazy stack draws them.
+@MainActor
+protocol ConversationTailRows: AnyObject {
+    /// The latest row's end is drawn in the viewport.
+    var isLatestRowDisplayed: Bool { get }
+    /// Ends the viewport at the drawn latest row; nil while it is not drawn.
+    var latestRowOffsetY: CGFloat? { get }
+    /// Brings rows into an empty viewport. `step` counts attempts in one jump.
+    func revealRowsInEmptyViewport(step: Int)
+}
+
 /// Scroll native content directly. For a virtualized history jump, hold the
 /// current viewport until the destination is measured, then reveal it locally.
 @MainActor
@@ -35,7 +47,12 @@ final class ConversationTailScrollAnimator: NSObject {
     private var messageJumpTargetY: (() -> CGFloat?)?
     private var messageJumpCompletion: (() -> Void)?
     private var jumpRevealTranslation: CGFloat = -12
+    private var isVerifyingInstantJump = false
+    private var tailRecoverySteps = 0
+    private var tailRecoveryFrames = 0
     var onTransitionVisibilityChange: (() -> Void)?
+    /// Without rows, a long tail jump trusts settled scroll geometry alone.
+    weak var tailRows: ConversationTailRows?
     var isTransitionCoveringContent: Bool { jumpCover != nil }
 
     var isAnimating: Bool { nativeDisplayLink != nil }
@@ -195,6 +212,16 @@ final class ConversationTailScrollAnimator: NSObject {
         if !shouldAnimate {
             finishNativeAnimation()
             scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+            // Reduce Motion has no cover, but a far jump can still land on an
+            // estimated end that draws no rows. Settle and verify it the same way.
+            if reduceMotion, tailRows != nil, abs(targetY - previousY) > scrollView.bounds.height {
+                isVerifyingInstantJump = true
+                nativeTargetY = targetY
+                nativeStartedAt = CACurrentMediaTime()
+                let link = CADisplayLink(target: self, selector: #selector(observeNativeAnimation))
+                nativeDisplayLink = link
+                link.add(to: .main, forMode: .common)
+            }
             return
         }
         // Only an undersized bottom-aligned stack needs origin compensation.
@@ -328,35 +355,18 @@ final class ConversationTailScrollAnimator: NSObject {
             observeMessageJump(in: scrollView, resolveTargetY: messageJumpTargetY)
             return
         }
-        let targetY = Self.targetOffset(in: scrollView)
+        var targetY = Self.targetOffset(in: scrollView)
+        let settlesTail = jumpCover != nil || isVerifyingInstantJump
+        // The estimated content of a lazy stack can run past its latest row.
+        if settlesTail, let rowTargetY = tailRows?.latestRowOffsetY { targetY = min(targetY, rowTargetY) }
         // Bound settling if repeated lazy measurements keep changing the target.
         if CACurrentMediaTime() - nativeStartedAt > 2 {
             scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
             finishNativeAnimation()
             return
         }
-        if let cover = jumpCover {
-            guard let window = scrollView.window else { finishNativeAnimation(); return }
-            cover.frame = visibleViewport(in: scrollView, window: window)
-            nativeTargetY = targetY
-            if abs(scrollView.contentOffset.y - targetY) > 0.5 {
-                scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
-                nativePreviousGeometry = nil; settledJumpFrames = 0
-                return
-            }
-            guard CACurrentMediaTime() >= keyboardAnimationDeadline else {
-                nativePreviousGeometry = nil; settledJumpFrames = 0
-                return
-            }
-            let geometry = positionedGeometry(in: scrollView)
-            let stable = nativePreviousGeometry.map {
-                $0.contentSize == geometry.contentSize && $0.viewportSize == geometry.viewportSize
-                    && $0.insets == geometry.insets && $0.contentBounds == geometry.contentBounds
-                    && abs($0.targetY - geometry.targetY) < 0.5
-            } ?? false
-            settledJumpFrames = stable ? settledJumpFrames + 1 : 0
-            nativePreviousGeometry = geometry
-            if settledJumpFrames >= 4 { revealJumpDestination() }
+        if settlesTail {
+            settleTailJump(in: scrollView, targetY: targetY)
             return
         }
         if abs(nativeTargetY - targetY) > 0.5 {
@@ -382,6 +392,51 @@ final class ConversationTailScrollAnimator: NSObject {
         let geometry = positionedGeometry(in: scrollView)
         if nativePreviousGeometry == geometry { finishNativeAnimation() }
         else { nativePreviousGeometry = geometry }
+    }
+
+    /// Stable geometry is not enough to reveal a long tail jump: a lazy stack can
+    /// settle on an estimated end that draws no rows. Hold until the latest row is
+    /// drawn, bring rows into view to recover, and let the bound reveal otherwise.
+    private func settleTailJump(in scrollView: UIScrollView, targetY: CGFloat) {
+        if let cover = jumpCover {
+            guard let window = scrollView.window else { finishNativeAnimation(); return }
+            cover.frame = visibleViewport(in: scrollView, window: window)
+        }
+        nativeTargetY = targetY
+        if tailRecoveryFrames > 0 {
+            // Let the stack lay out the revealed rows before pinning the end again.
+            tailRecoveryFrames -= 1
+            nativePreviousGeometry = nil; settledJumpFrames = 0
+            return
+        }
+        if abs(scrollView.contentOffset.y - targetY) > 0.5 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.contentOffset.x, y: targetY), animated: false)
+            nativePreviousGeometry = nil; settledJumpFrames = 0
+            return
+        }
+        guard CACurrentMediaTime() >= keyboardAnimationDeadline else {
+            nativePreviousGeometry = nil; settledJumpFrames = 0
+            return
+        }
+        let geometry = positionedGeometry(in: scrollView, targetY: targetY)
+        let stable = nativePreviousGeometry.map {
+            $0.contentSize == geometry.contentSize && $0.viewportSize == geometry.viewportSize
+                && $0.insets == geometry.insets && $0.contentBounds == geometry.contentBounds
+                && abs($0.targetY - geometry.targetY) < 0.5
+        } ?? false
+        settledJumpFrames = stable ? settledJumpFrames + 1 : 0
+        nativePreviousGeometry = geometry
+        guard settledJumpFrames >= 4 else { return }
+        if isFadingJumpCover || tailRows?.isLatestRowDisplayed ?? true {
+            if jumpCover != nil { revealJumpDestination() } else { finishNativeAnimation() }
+        } else if tailRecoverySteps < 6, let tailRows {
+            // Once the stack lays out the revealed rows it corrects its estimate,
+            // and the next pin follows the measured end.
+            tailRecoverySteps += 1
+            tailRows.revealRowsInEmptyViewport(step: tailRecoverySteps)
+            tailRecoveryFrames = 3
+            nativePreviousGeometry = nil; settledJumpFrames = 0
+        }
     }
 
     private func observeMessageJump(in scrollView: UIScrollView, resolveTargetY: () -> CGFloat?) {
@@ -429,6 +484,7 @@ final class ConversationTailScrollAnimator: NSObject {
         jumpCover = nil; jumpImage = nil
         pendingResizeSnapshot = nil
         isFadingJumpCover = false; settledJumpFrames = 0
+        isVerifyingInstantJump = false; tailRecoverySteps = 0; tailRecoveryFrames = 0
         jumpRevealTranslation = -12
         messageJumpTargetY = nil
         if wasCovered { onTransitionVisibilityChange?() }
