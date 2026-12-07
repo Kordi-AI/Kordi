@@ -185,17 +185,25 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         // Reading history must not be mistaken for following the latest message.
         scroll.setContentOffset(CGPoint(x: 0, y: max(0, scroll.contentOffset.y - 250)), animated: false)
         try await settle()
-        let historyOffset = scroll.contentOffset.y
         let historyViewportHeight = scroll.bounds.height
         XCTAssertGreaterThan(bottomGap(scroll), 100)
+        // The reading position is the row at the bottom of the viewport. Lazy
+        // layout can refine offscreen rows above it during resizing, which moves
+        // the content offset but not the row, so follow the row itself.
+        func distanceAboveViewportBottom(of id: String) -> CGFloat? {
+            guard let frame = ConversationMotionProbeRegistry.frame(for: id, in: window) else { return nil }
+            return scroll.convert(scroll.bounds, to: window).maxY - scroll.adjustedContentInset.bottom - frame.minY
+        }
+        let readingRow = try XCTUnwrap(messages.compactMap { message -> (id: String, distance: CGFloat)? in
+            let id = model.timelineIdentity(for: message)
+            guard let distance = distanceAboveViewportBottom(of: id), distance > 0 else { return nil }
+            return (id, distance)
+        }.min { $0.distance < $1.distance }, "A history row must sit at the bottom of the viewport")
         XCTAssertTrue(editor.becomeFirstResponder())
         try await settle { scroll.bounds.height < historyViewportHeight - 100 }
-        let raisedHistoryOffset = historyOffset + historyViewportHeight - scroll.bounds.height
-        XCTAssertEqual(scroll.contentOffset.y, raisedHistoryOffset, accuracy: 14,
+        let raisedDistance = try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id))
+        XCTAssertEqual(raisedDistance, readingRow.distance, accuracy: 14,
             "The bottom visible history must move above the composer with the keyboard")
-        // Lazy layout can refine the height of offscreen rows during resizing.
-        // The exact offset assertion above protects the reading position; this
-        // check only verifies that the reader has not returned to latest.
         XCTAssertGreaterThan(bottomGap(scroll), 14, "Reading history must remain outside the latest-message tolerance")
         let didEdit = await model.editMessage(
             messages[39],
@@ -204,7 +212,8 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         )
         XCTAssertTrue(didEdit)
         try await settle()
-        XCTAssertEqual(scroll.contentOffset.y, raisedHistoryOffset, accuracy: 14, "Content growth must not pull the reader to latest")
+        XCTAssertEqual(try XCTUnwrap(distanceAboveViewportBottom(of: readingRow.id)), raisedDistance, accuracy: 14,
+            "Content growth must not pull the reader to latest")
         editor.resignFirstResponder()
         try await settle()
     }
