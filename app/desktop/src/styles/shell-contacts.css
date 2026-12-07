@@ -53,60 +53,73 @@
   background: color-mix(in oklab, var(--utility-foreground) 5%, transparent);
 }
 
-/* Sections: a quiet heading row, then a block of rows. */
+/* Sections: a heading on the list edge (sidebar-list.css), then a block of rows. */
 .app-contacts-section {
-  margin-top: 12px;
+  margin-top: 10px;
+}
+
+.app-contacts-pinned + .app-contacts-section {
+  margin-top: 6px;
 }
 
 .app-contacts-list-body > .app-contacts-section:first-child {
   margin-top: 2px;
 }
 
-.app-contacts-list-divider {
-  height: 1px;
-  margin: 8px 8px 0;
-  background: var(--app-divider);
+/* Contact rows use the Chats row (SidebarListRow); its type label follows the name. */
+.app-contact-row-type {
+  margin-left: 6px;
+  color: var(--app-sidebar-time-text);
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
-.app-contacts-group-row {
-  min-height: 28px;
-  border: 0;
-  border-radius: 6px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--utility-muted-text);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
+.app-group-people {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
 }
 
-.app-contacts-group-row:hover {
-  color: var(--utility-foreground);
-}
-
-.app-contacts-group-chevron {
-  opacity: 0.7;
-}
-
-.app-contacts-group-count {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  opacity: 0.8;
-}
-
-/* Contact rows */
-/* Every list row (pinned, request, contact) matches a Chats row: 44px tall, 36px avatar, 10px inset. */
-:is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-list-item,
+/* Request and invitation rows: the Chats row with a trailing control. The select button
+ * covers the row; the trailing pill sits above it. */
 :is(.app-contacts-page, .app-contacts-list-column) .app-contact-request-row {
-  min-height: 44px;
-  border: 0;
-  color: var(--utility-foreground);
-  box-shadow: none;
-  transition: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 3.125rem;
+  padding: 0.375rem 0;
+  color: var(--app-sidebar-title-text);
 }
 
 :is(.app-contacts-page, .app-contacts-list-column) .app-contact-request-row:hover {
-  background: var(--app-quiet-control-hover-bg);
+  background: var(--sidebar-list-hover);
+}
+
+:is(.app-contacts-page, .app-contacts-list-column) .app-contact-request-row::after {
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 1px solid var(--sidebar-list-divider);
+  content: '';
+  pointer-events: none;
+}
+
+.app-contact-request-row.app-contact-row-selected .app-sidebar-list-row-title {
+  --app-sidebar-title-text: var(--sidebar-list-selected-title);
+  color: var(--sidebar-list-selected-title);
+  font-weight: 650;
+}
+
+.app-contact-request-row > .app-contact-request-select {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  grid-template-columns: var(--sidebar-list-avatar-size) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--sidebar-list-avatar-gap);
+  text-align: left;
 }
 
 .app-contact-request-select {
@@ -119,17 +132,11 @@
 .app-contact-request-select::after {
   position: absolute;
   inset: 0;
-  border-radius: 10px;
   content: '';
 }
 
 .app-contact-request-select:focus-visible {
   outline: none;
-}
-
-.kordi-app :is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-contact-row-selected,
-.kordi-app :is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-contact-row-selected:hover {
-  background: var(--app-sidebar-selected-bg);
 }
 
 /* Action tiles: equal width (grid columns), icon over label, on a subtle surface. */
@@ -188,11 +195,6 @@
   color: var(--app-transient-text);
 }
 
-/* The detail pane sits on the plain page surface so the list column reads as a sidebar. */
-.app-contacts-page:not(.is-narrow) .app-contacts-detail-pane {
-  background: color-mix(in oklab, var(--utility-card) 70%, transparent);
-}
-
 /* Rows span the same edges as the search field: no gutter reserved on both sides of the list. */
 .app-contacts-list-scroll.app-scroll-area {
   scrollbar-gutter: auto;
@@ -203,8 +205,10 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* Pinned Common ground row: a Grounding pink tint (the glyph in pink on a faint pink wash), with a red dot when a room invitation waits. */
+/* Pinned Common ground row: a Grounding pink tint (the glyph in pink on a faint pink wash) in the
+ * avatar's rounded square, with a red dot when a room invitation waits. */
 .app-common-ground-tile {
+  border-radius: 17%;
   background: oklch(0.66 0.19 350 / 0.16);
   color: oklch(0.55 0.19 350);
 }
@@ -222,32 +226,6 @@
   border-radius: 999px;
   background: oklch(62.8% 0.233 27.5);
   box-shadow: 0 0 0 2px var(--app-main-bg);
-}
-
-/* Group rows stay flat on pointer hover; keyboard focus remains visible. */
-
-:is(.app-contacts-page, .app-contacts-list-column) .app-contact-row.app-group-row {
-  min-height: 46px;
-  border: 0;
-  background: transparent;
-  color: var(--utility-foreground);
-  box-shadow: none;
-}
-
-
-.app-group-show-all {
-  padding: 4px 10px 4px 50px;
-  border: 0;
-  background: transparent;
-  color: var(--utility-muted-text);
-}
-
-.app-group-show-all:hover {
-  color: var(--utility-foreground);
-}
-
-.app-group-show-all:focus-visible {
-  border-radius: 8px;
 }
 
 .app-contacts-leading-detail {

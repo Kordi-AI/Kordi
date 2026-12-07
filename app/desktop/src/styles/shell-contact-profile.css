@@ -1,39 +1,111 @@
-/* Contact profile (issue #1945): tinted header, shared counts, common ground chips, and the
+/* Contact profile (issue #1945): the split-view frame, shared counts, common ground chips, and the
  * share and group popovers. Colors come from the shared theme tokens. */
 
-.app-contacts-detail-wash {
-  left: 50%;
-  width: 100vw;
-  height: 340px;
-  transform: translateX(-50%);
-  background: radial-gradient(
-    90% 100% at 50% 0%,
-    color-mix(in oklab, var(--app-accent) 18%, transparent) 0%,
-    color-mix(in oklab, var(--app-accent) 8%, transparent) 38%,
-    transparent 78%
-  );
-}
-
-/* The wash sits in the centered profile column but spans the whole pane (100cqw), so it starts
- * flush against the list divider at any window width. */
-.app-contacts-page:not(.is-narrow) .app-contacts-detail-pane {
-  overflow-x: hidden;
-  container-type: inline-size;
-}
-
-.app-contacts-page:not(.is-narrow) .app-contacts-detail-wash {
-  width: 100cqw;
-}
-
-.app-contact-detail-dialog .app-contacts-detail-wash {
-  left: 0;
-  width: 100%;
-  border-radius: 18px 18px 0 0;
-  transform: none;
-}
-
-.app-contacts-detail-content > :not(.app-contacts-detail-wash) {
+/* Split view: the Chats frame. The actions are the band at the top of the pane (icon and label,
+ * like the Chats tabs), the header is a person row like the Chats Info tab, and the cards sit in
+ * the Info tab's 592px column, 16px from the left and 20px below the band. */
+.app-contacts-detail-content > * {
   position: relative;
+}
+
+.app-contacts-detail-content > .app-contacts-detail-band {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  gap: 2px;
+  margin: 0;
+  padding: 0 12px 0 6px;
+}
+
+.app-contacts-detail-band .app-contacts-tile.app-contacts-band-action {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--utility-muted-text);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.app-contacts-detail-band .app-contacts-tile.app-contacts-band-action:hover {
+  background: transparent;
+  color: var(--utility-foreground);
+}
+
+.app-contacts-detail-band .app-contacts-tile.app-contacts-band-action.is-primary {
+  color: var(--app-accent);
+}
+
+.app-contacts-detail-band .app-contacts-tile.app-contacts-band-action.is-danger {
+  color: var(--app-transient-danger-text);
+}
+
+.app-contacts-detail-band .app-contacts-band-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+.app-contacts-detail-band :is(.app-contacts-menu, .app-contact-share) {
+  top: 38px;
+}
+
+.app-contacts-detail-column {
+  max-width: calc(592px + 28px);
+  margin-inline: auto;
+  padding: 20px 12px 40px 16px;
+}
+
+.app-contacts-detail-header.is-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 12px;
+  min-height: 56px;
+  padding: 10px 14px 10px 16px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--utility-foreground) 5%, transparent);
+  text-align: left;
+}
+
+.app-contacts-detail-header.is-row .app-contacts-detail-avatar {
+  grid-row: 1 / span 2;
+  width: 40px;
+  height: 40px;
+}
+
+.app-contacts-detail-name {
+  overflow: hidden;
+  min-width: 0;
+  align-self: end;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-contacts-detail-name:last-child {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+.app-contacts-detail-header.is-row .app-contacts-detail-presence {
+  overflow: hidden;
+  min-width: 0;
+  align-self: start;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-contacts-detail-column > .app-contacts-muted:not(.app-section-label) {
+  text-align: left;
 }
 
 .app-contacts-detail-content > .app-contacts-detail-close {

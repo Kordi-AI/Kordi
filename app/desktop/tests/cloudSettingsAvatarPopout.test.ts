@@ -144,7 +144,8 @@ test('profile editor groups identity controls without resizing the settings dial
   assert.match(modal, /generatedAvatarPreviewUrl/);
   assert.doesNotMatch(modal, /generatedAvatarMarker/);
   assert.match(avatarEditor, /<Dice5 className="h-3\.5 w-3\.5"/);
-  assert.match(avatarEditor, /flex w-7 shrink-0 flex-col overflow-hidden rounded-full/);
+  // The stacked controls beside the avatar; the Factory agent band lays the same controls out in a row.
+  assert.match(avatarEditor, /flex shrink-0 overflow-hidden rounded-full[^']*', inline \? 'h-6' : 'w-7 flex-col'/);
   assert.match(modal, /app-cloud-account-settings-dialog[^\n]*h-\[min\(680px,/);
   assert.doesNotMatch(modal, /h-\[min\(440px,|>\s*(?:Upload avatar|Change|Generate another|Use generated)\s*</);
 });

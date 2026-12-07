@@ -314,7 +314,7 @@
   height: 100%;
   border: 0;
   border-radius: 0;
-  padding-inline: var(--chat-text-inset) 0;
+  padding-inline: var(--sidebar-list-text-inset) 0;
   background: transparent;
   box-shadow: none;
 }

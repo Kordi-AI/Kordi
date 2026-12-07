@@ -67,9 +67,10 @@ html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel
   border-radius: var(--app-surface-radius) 0 0 var(--app-surface-radius);
   box-shadow: none;
 }
-/* Apply the inset once to the list, including lists portaled into the session slot. */
+/* Apply the inset once to the list, including lists portaled into the session slot.
+ * Every list uses the Chats inset, so rows and the search field start 7px from the panel edge. */
 html:is(.kordi-native-shell, .kordi-browser-shell) .kordi-app .app-session-panel .app-sidebar-list-content {
-  padding: 12px 14px 10px;
+  padding: 12px 7px 10px;
 }
 html:is(.kordi-native-shell, .kordi-browser-shell) body[data-kordi-chat-theme='classic'] .kordi-app.theme-light .app-workspace-sidebar {
   --app-sidebar-selected-bg: rgb(0 0 0 / .055);

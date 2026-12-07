@@ -191,8 +191,8 @@ test('CloudContactsAdapter shows one human row and removes other people agent gr
 
   // Only the human group remains, shown under a single "Contacts" section header.
   assert.match(markup, /aria-label="Search contacts"/);
-  assert.equal((markup.match(/app-contacts-group-row/g) ?? []).length, 1);
-  assert.match(markup, /app-contacts-group-row[^>]*>.*Contacts/);
+  assert.equal((markup.match(/app-sidebar-list-heading"/g) ?? []).length, 1);
+  assert.match(markup, /app-sidebar-list-heading"[^>]*>.*Contacts/);
   assert.doesNotMatch(markup, /Other users&#x27; agents|Other users' agents/);
   assert.doesNotMatch(markup, /Owner of Maya/);
 });

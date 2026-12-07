@@ -88,12 +88,12 @@ export function DigestAgenda({ day, events, candidates, sources, people, evidenc
   const available=candidates.filter(item=>calendarProposalAvailable(item,events));
   return <aside className="digest-agenda" aria-label="Schedule and calendar suggestions" tabIndex={0}>
     <section>
-      <h2>{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</h2>
+      <h2 className="app-section-label">{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</h2>
       <p className="digest-meta">{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
       {calendarStatus ?? (scheduled.length ? scheduled.map(event => <div key={event.id}><button className="digest-agenda-event" onClick={() => onEvent(event)}><span>{event.allDay ? 'All day' : new Date(event.startAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</span><strong>{event.title}</strong></button><DigestRelatedLinks links={digestEventLinks(event,sources)}/></div>) : <p className="digest-muted">No events scheduled for this day.</p>)}
     </section>
     <section className="digest-proposals">
-      <h2>From your chats</h2>
+      <h2 className="app-section-label">From your chats</h2>
       <p className="digest-muted">Review proposed additions, changes and cancellations.</p>
       {available.map(item => <article className={`digest-proposal${item.calendarAction==='delete'?' digest-cancellation':''}`} key={item.id}>
         <div className="digest-proposal-label">{item.calendarAction==='delete'?'Cancellation to review':isPendingCalendarProposal(item,events)?'To review':'Scheduled'}</div>
@@ -106,7 +106,7 @@ export function DigestAgenda({ day, events, candidates, sources, people, evidenc
       {digestStatus ?? (!available.length && <p className="digest-muted">New arrangements will appear here.</p>)}
     </section>
     <section className="digest-calendar-connections">
-      <h2>Your calendars</h2>
+      <h2 className="app-section-label">Your calendars</h2>
       <CalendarSyncLine sync={sync} onAllow={onAllowCalendar} onOpenPrivacy={onOpenPrivacy} onRetry={onRetrySync}/>
       {sync.phase!=='unavailable'&&<button onClick={onCalendarSettings}><Settings2 size={16} strokeWidth={1.6} aria-hidden="true"/> Calendar settings</button>}
       <button onClick={onImport}><FileUp size={16} strokeWidth={1.6} aria-hidden="true"/> Import ICS</button>

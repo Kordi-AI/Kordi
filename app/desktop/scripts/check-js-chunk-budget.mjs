@@ -154,7 +154,10 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // One time per period for transcript events (a single time pass over messages and pin rows, and pin
 // notices that show only the labels they are given) adds about 1 kB (6082.8 kB with the CI build
 // settings), so it moves to 6.084 MB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_084_000;
+// The Chats list grid on every rail page (shared list rows and headings, the main-pane band and section
+// labels, Settings and Grounding spacing) adds about 1.7 kB (6085.7 kB measured locally), so it moves to
+// 6.087 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_087_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
@@ -234,7 +237,9 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // The same split pane header styles add 1.1 kB there (6133.9 kB with the CI build settings), so it moves to 6.136 MB.
 // The same one time per period for transcript events adds about 1 kB there (6135.5 kB with the CI build
 // settings), so it moves to 6.137 MB.
-const MAX_WEB_APP_DIST_BYTES = 6_137_000;
+// The same Chats list grid on every rail page adds about 1.4 kB there (6138.3 kB measured locally), so it moves
+// to 6.140 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_140_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;

@@ -5,6 +5,7 @@ import { ErrorLine } from '@/components/ui/ErrorLine';
 import { formatKordiHandle } from '@/features/cloud/kordiId';
 import { useContactSafetyMenuItems } from '@/features/safety/contactSafetyMenuItems';
 import { defaultAgentDisplayName } from '@/lib/identityLabels';
+import { cn } from '@/lib/utils';
 import { formatDesktopContactRequestTimeLabel } from '@/lib/time';
 import { IdentityAvatar } from '../components/IdentityAvatar';
 import {
@@ -18,7 +19,8 @@ import {
   isOutgoingContactRequest,
 } from '../contactPresentation';
 import type { Contact, ContactRequest } from '../types';
-import { CopyButton, DetailHeader, DetailTile, DetailTiles, InfoCard, type InfoCardRow } from './ContactDetailParts';
+import { CopyButton, DetailFrame, DetailHeader, DetailTile, InfoCard, type InfoCardRow } from './ContactDetailParts';
+import { DetailLayoutContext, type DetailLayout } from './contactDetailLayout';
 import { CommonGroundCard } from './ContactCommonGround';
 import { ContactPermissionsCard } from './ContactPermissionsSection';
 import { DeleteContactCard, SharedWithYouCard, SharedWithYouLoading } from './ContactProfileCards';
@@ -163,39 +165,43 @@ function ContactDetailBody({
   if (shared.page) return shared.page;
 
   return (
-    <>
-      {rich ? <div className="app-contacts-detail-wash pointer-events-none absolute top-0" aria-hidden="true" /> : null}
-      <DetailHeader
-        avatar={(
-          <IdentityAvatar
-            kind={isAgent ? 'agent' : 'human'}
-            seed={contact.avatarSeed ?? contact.sourceParticipantId ?? contact.id}
-            name={contact.name}
-            imageUrl={contact.profileImageUrl}
-            presenceStatus={presenceStatus}
-            presenceLabel={presenceStatus ? `${contact.name} is ${presenceStatus}` : undefined}
-            cornerRadius="50%"
-            className={DETAIL_AVATAR_CLASS}
-          />
-        )}
-        name={contact.name}
-        line={headerLine}
-        lineAccent={secondaryLine.online && headerLine === secondaryLine.text}
-      />
-      <DetailTiles>
-        <DetailTile
-          icon={<MessageCircle className="h-5 w-5" aria-hidden="true" />}
-          label="Message"
-          onClick={() => onMessageContact?.(contact)}
-          disabled={!canMessage}
+    <DetailFrame
+      header={(
+        <DetailHeader
+          avatar={(
+            <IdentityAvatar
+              kind={isAgent ? 'agent' : 'human'}
+              seed={contact.avatarSeed ?? contact.sourceParticipantId ?? contact.id}
+              name={contact.name}
+              imageUrl={contact.profileImageUrl}
+              presenceStatus={presenceStatus}
+              presenceLabel={presenceStatus ? `${contact.name} is ${presenceStatus}` : undefined}
+              cornerRadius="50%"
+              className={DETAIL_AVATAR_CLASS}
+            />
+          )}
+          name={contact.name}
+          line={headerLine}
+          lineAccent={secondaryLine.online && headerLine === secondaryLine.text}
         />
-        {rich && kind === 'person' ? (
-          <MuteTile muted={muted} onToggle={contactMute && muted !== null ? () => { void contactMute.setMuted(contact, !muted); } : undefined} />
-        ) : null}
-        {rich && kind === 'own-agent' ? <SettingsTile onOpen={onOpenAgentSettings} /> : null}
-        {rich && (kind === 'person' || kind === 'agent') ? <ShareTile handle={handle} /> : null}
-        {showMenu ? <MenuTile items={menuItems} /> : null}
-      </DetailTiles>
+      )}
+      actions={(
+        <>
+          <DetailTile
+            icon={<MessageCircle className="h-5 w-5" aria-hidden="true" />}
+            label="Message"
+            onClick={() => onMessageContact?.(contact)}
+            disabled={!canMessage}
+          />
+          {rich && kind === 'person' ? (
+            <MuteTile muted={muted} onToggle={contactMute && muted !== null ? () => { void contactMute.setMuted(contact, !muted); } : undefined} />
+          ) : null}
+          {rich && kind === 'own-agent' ? <SettingsTile onOpen={onOpenAgentSettings} /> : null}
+          {rich && (kind === 'person' || kind === 'agent') ? <ShareTile handle={handle} /> : null}
+          {showMenu ? <MenuTile items={menuItems} /> : null}
+        </>
+      )}
+    >
       <InfoCard rows={rows} />
       {showShared && state.status === 'loading' ? <SharedWithYouLoading /> : null}
       {showShared && profile ? (
@@ -225,7 +231,7 @@ function ContactDetailBody({
           onDelete={() => { void submitRemoveContact(); }}
         />
       ) : null}
-    </>
+    </DetailFrame>
   );
 }
 
@@ -264,48 +270,49 @@ function ContactRequestDetailBody({ request, requestActions }: { request: Contac
   if (note) rows.push({ key: 'note', value: note, caption: 'Note' });
 
   return (
-    <>
-      <DetailHeader
-        avatar={(
-          <IdentityAvatar
-            kind={isAgent ? 'agent' : 'human'}
-            seed={request.avatarSeed ?? request.targetNodeId ?? request.id}
-            name={name}
-            imageUrl={request.profileImageUrl}
-            cornerRadius="50%"
-            className={DETAIL_AVATAR_CLASS}
-          />
-        )}
-        name={name}
-        line={outgoing ? 'Awaiting approval' : 'Wants to connect'}
-      />
-      {outgoing ? null : (
+    <DetailFrame
+      header={(
+        <DetailHeader
+          avatar={(
+            <IdentityAvatar
+              kind={isAgent ? 'agent' : 'human'}
+              seed={request.avatarSeed ?? request.targetNodeId ?? request.id}
+              name={name}
+              imageUrl={request.profileImageUrl}
+              cornerRadius="50%"
+              className={DETAIL_AVATAR_CLASS}
+            />
+          )}
+          name={name}
+          line={outgoing ? 'Awaiting approval' : 'Wants to connect'}
+        />
+      )}
+      actions={outgoing ? null : (
         <>
-          <DetailTiles>
-            <DetailTile
-              tone="primary"
-              icon={state === 'accepting'
-                ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
-                : <Check className="h-5 w-5" aria-hidden="true" />}
-              label={state === 'accepting' ? 'Accepting…' : 'Accept'}
-              onClick={() => { void requestActions.submit(request, 'accept'); }}
-              disabled={requestActions.busy || !requestActions.canAccept}
-            />
-            <DetailTile
-              tone="danger"
-              icon={state === 'rejecting'
-                ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
-                : <X className="h-5 w-5" aria-hidden="true" />}
-              label={state === 'rejecting' ? 'Rejecting…' : 'Reject'}
-              onClick={() => { void requestActions.submit(request, 'reject'); }}
-              disabled={requestActions.busy || !requestActions.canReject}
-            />
-          </DetailTiles>
-          <RequestActionStatus state={state} error={requestActions.error} />
+          <DetailTile
+            tone="primary"
+            icon={state === 'accepting'
+              ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
+              : <Check className="h-5 w-5" aria-hidden="true" />}
+            label={state === 'accepting' ? 'Accepting…' : 'Accept'}
+            onClick={() => { void requestActions.submit(request, 'accept'); }}
+            disabled={requestActions.busy || !requestActions.canAccept}
+          />
+          <DetailTile
+            tone="danger"
+            icon={state === 'rejecting'
+              ? <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden="true" />
+              : <X className="h-5 w-5" aria-hidden="true" />}
+            label={state === 'rejecting' ? 'Rejecting…' : 'Reject'}
+            onClick={() => { void requestActions.submit(request, 'reject'); }}
+            disabled={requestActions.busy || !requestActions.canReject}
+          />
         </>
       )}
+      after={outgoing ? null : <RequestActionStatus state={state} error={requestActions.error} />}
+    >
       <InfoCard rows={rows} />
-    </>
+    </DetailFrame>
   );
 }
 
@@ -323,10 +330,12 @@ export function ContactDetailContent({
   sharedConversationFor,
   groupSpaces,
   requestActions,
-}: ContactDetailPaneProps) {
+  layout = 'dialog',
+}: ContactDetailPaneProps & { layout?: DetailLayout }) {
   if (mode === 'request' && !activeContactRequest) return null;
   return (
-    <div className="app-contacts-detail-content relative mx-auto w-full max-w-[420px] px-6 pb-10 pt-10">
+    <DetailLayoutContext.Provider value={layout}>
+    <div className={cn('app-contacts-detail-content relative w-full', layout === 'pane' ? 'is-pane' : 'mx-auto max-w-[420px] px-6 pb-10 pt-10')}>
       <button
         type="button"
         onClick={onCloseOverlay}
@@ -354,6 +363,7 @@ export function ContactDetailContent({
         <ContactRequestDetailBody request={activeContactRequest} requestActions={requestActions} />
       ) : null}
     </div>
+    </DetailLayoutContext.Provider>
   );
 }
 
@@ -367,7 +377,7 @@ export function ContactDetailPane(props: ContactDetailPaneProps) {
       aria-label={contactDetailLabel(props.mode, props.activeContact)}
       className="app-contacts-detail-pane relative min-h-0 min-w-0 flex-1 overflow-y-auto"
     >
-      <ContactDetailContent {...props} />
+      <ContactDetailContent {...props} layout="pane" />
     </section>
   );
 }

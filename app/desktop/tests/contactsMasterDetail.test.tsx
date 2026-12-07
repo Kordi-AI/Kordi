@@ -33,26 +33,31 @@ test('contacts page is a master-detail layout with themed list controls', () => 
   assert.match(listSource, /label="Add contact"/);
   assert.match(listSource, /icon={UserPlus}/);
   assert.match(listSource, /<ContactsListSection/);
-  assert.match(listSource, /app-contacts-list-divider/);
+  // Rows carry their own Chats dividers, so no separate rule follows the pinned rows.
+  assert.doesNotMatch(listSource, /app-contacts-list-divider/);
   assert.doesNotMatch(listSource, /getContactSortLetter|uppercase/);
   assert.match(activitySource, /app-contacts-request-activity/);
   assert.match(activitySource, /<ContactsListSection/);
   assert.match(activitySource, /label="Requests"/);
   assert.doesNotMatch(activitySource, /isSentInvitesOpen|New requests|Sent invites|app-contacts-status-chip|No pending|None sent/);
   assert.match(shellCss, /\.app-contacts-list-column\.is-standalone\s*\{[^}]*border-right:\s*1px solid var\(--app-divider\);/s);
-  assert.match(shellCss, /\.app-contacts-group-row\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*font-size:\s*12px;[^}]*font-weight:\s*600;/s);
-  assert.match(shellCss, /:is\(\.app-contacts-page, \.app-contacts-list-column\) \.app-contact-row\.app-list-item,\s*:is\(\.app-contacts-page, \.app-contacts-list-column\) \.app-contact-request-row\s*\{[^}]*min-height:\s*44px;/s);
+  // Section headings, rows and selection come from the shared list grid, as in Chats.
+  assert.match(shellCss, /\.app-sidebar-list-heading\s*\{[^}]*border:\s*0;[^}]*background:\s*transparent;[^}]*font-size:\s*12px;[^}]*font-weight:\s*600;/s);
+  assert.match(shellCss, /\.app-sidebar-list-row\s*\{[^}]*min-height:\s*3\.125rem;[^}]*padding:\s*0\.375rem 0;/s);
+  assert.match(shellCss, /:is\(\.app-contacts-page, \.app-contacts-list-column\) \.app-contact-request-row\s*\{[^}]*min-height:\s*3\.125rem;/s);
   assert.match(shellCss, /\.app-contacts-accept-pill,\s*\.app-contacts-tile\.is-primary\s*\{[^}]*background:\s*var\(--app-accent\);[^}]*color:\s*var\(--app-palette-accent-ink\);/s);
   assert.doesNotMatch(shellCss, /\.app-contacts-add-form\s*\{[^}]*background:/s, 'the Kordi ID search has no panel of its own');
-  assert.match(shellCss, /\.app-contact-row\.app-contact-row-selected[\s\S]*?background:\s*var\(--app-sidebar-selected-bg\)/);
+  assert.match(shellCss, /\.app-sidebar-list-row:is\(\[aria-current='true'\], \[aria-current='page'\]\) \.app-sidebar-list-row-title\s*\{[^}]*color:\s*var\(--sidebar-list-selected-title\);/s);
+  assert.doesNotMatch(shellCss, /\.app-contact-row\.app-contact-row-selected[\s\S]*?background:\s*var\(--app-sidebar-selected-bg\)/, 'selection colors the title, as in Chats');
   const contactsCss = readFileSync(new URL('../src/styles/shell-contacts.css', import.meta.url), 'utf8');
   assert.doesNotMatch(contactsCss, /#[0-9a-f]{3,8}\b|rgb\(/i, 'contacts styles should only use theme tokens');
   const contactRowStart = componentSource.indexOf('export function ContactRow');
   const contactRowEnd = componentSource.indexOf('export function ContactRequestRow', contactRowStart + 1);
   assert.ok(contactRowStart >= 0, 'ContactRow source block should be present');
   const contactRowBlock = componentSource.slice(contactRowStart, contactRowEnd > contactRowStart ? contactRowEnd : undefined);
-  assert.match(contactRowBlock, /app-contact-row app-list-item/);
-  assert.match(contactRowBlock, /cornerRadius="50%"/);
+  assert.match(contactRowBlock, /<SidebarListRow/);
+  assert.match(contactRowBlock, /'app-contact-row'/);
+  assert.doesNotMatch(contactRowBlock, /cornerRadius="50%"|app-list-item/, 'avatars are the Chats rounded squares');
   assert.doesNotMatch(contactRowBlock, /app-list-item-active|text-white|ChevronRight/);
 });
 
@@ -84,7 +89,7 @@ test('wide contacts page shows the selected contact in a detail pane, not a moda
   assert.doesNotMatch(markup, />Status</);
 });
 
-test('contact detail is a centered profile with tiles, an info card, and a delete row', () => {
+test('contact detail uses the Chats frame: an action band, a person row, an info card, and a delete row', () => {
   const markup = renderContactsPage([], {
     contactOverlayMode: 'contact',
     activeContact: contact({
@@ -101,11 +106,14 @@ test('contact detail is a centered profile with tiles, an info card, and a delet
     onRemoveContact: () => undefined,
   });
 
-  assert.match(markup, /app-contacts-detail-content[^"]*max-w-\[420px\]/);
-  assert.match(markup, /app-contacts-detail-header flex flex-col items-center text-center/);
-  assert.match(markup, /app-contacts-detail-avatar h-24 w-24/);
+  assert.match(markup, /app-contacts-detail-content[^"]*is-pane/);
+  assert.match(markup, /app-contacts-tiles app-contacts-detail-band app-main-band/);
+  assert.match(markup, /app-contacts-detail-column/);
+  assert.match(markup, /app-contacts-detail-header is-row/);
   assert.match(markup, /app-contacts-muted[^"]*">last seen 9 minutes ago</);
-  assert.ok(markup.indexOf('app-contacts-tiles') < markup.indexOf('app-contacts-card'), 'tiles sit above the info card');
+  assert.doesNotMatch(markup, /app-contacts-detail-wash/);
+  assert.ok(markup.indexOf('app-contacts-detail-band') < markup.indexOf('app-contacts-detail-header'), 'the action band sits above the person row');
+  assert.ok(markup.indexOf('app-contacts-tiles') < markup.indexOf('app-contacts-card'), 'the actions sit above the info card');
   assert.match(markup, /app-contacts-card-value[^"]*is-accent[^"]*">@193847562</);
   assert.match(markup, />Kordi ID</);
   assert.match(markup, /aria-label="Copy Kordi ID"/);
@@ -160,6 +168,9 @@ test('narrow-window detail dialog keeps the shared popup shell for contacts and 
   assert.match(markup, /app-transient-surface/);
   assert.match(markup, /app-contact-detail-dialog/);
   assert.match(markup, /aria-label="More actions"/);
+  // The narrow dialog keeps the centered profile with tiles under it; only the split view uses the band.
+  assert.match(markup, /app-contacts-detail-header flex flex-col items-center text-center/);
+  assert.doesNotMatch(markup, /app-contacts-detail-band|app-contacts-detail-column/);
   assert.match(requestMarkup, /aria-label="Contact request review"/);
   assert.match(requestMarkup, />Testuser</);
   assert.match(requestMarkup, />Requested</);
@@ -177,9 +188,9 @@ test('every contact group gets a sentence-case section header that collapses', (
     ],
     expandedContactGroups: { 'my-agents': false, 'other-users-agents': false, 'other-users': true },
   });
-  assert.match(single, /app-contacts-group-row/);
+  assert.match(single, /app-sidebar-list-heading"/);
   assert.match(single, />Contacts</);
-  assert.match(single, /app-contacts-group-count">2</);
+  assert.match(single, /app-sidebar-list-heading-count">2</);
   assert.match(single, />Maya Chen</);
   assert.match(single, />Hana Sato</);
   assert.doesNotMatch(single, /uppercase/);
@@ -206,8 +217,7 @@ test('contacts list renders optional leading items above the request inbox', () 
 
   assert.ok(markup.indexOf('Pinned row') >= 0);
   assert.ok(markup.indexOf('Pinned row') < markup.indexOf('>Requests<'));
-  assert.ok(markup.indexOf('Pinned row') < markup.indexOf('app-contacts-list-divider'));
-  assert.ok(markup.indexOf('app-contacts-list-divider') < markup.indexOf('>Requests<'));
+  assert.doesNotMatch(markup, /app-contacts-list-divider/);
   assert.match(markup, /aria-label="Add contact"/);
 });
 

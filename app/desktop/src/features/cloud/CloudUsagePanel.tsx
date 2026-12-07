@@ -108,7 +108,7 @@ export function CloudUsagePanel({
   return (
     <div className="app-cloud-account-settings-section max-w-[680px] py-1">
       <div className="flex items-center justify-between gap-3">
-        <h2 className={cn('m-0', settingsType.heading)}>Usage</h2>
+        <h2 className={cn('m-0', settingsType.section)}>Usage</h2>
         <Button
           variant="quiet"
           size="icon"

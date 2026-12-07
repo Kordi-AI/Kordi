@@ -47,10 +47,12 @@ test('contacts page shows a Groups section with people count and activity time',
   const markup = renderContactsPage([], { groupSpaces: [space()], onOpenGroup: () => undefined });
   assert.match(markup, /aria-label="Groups"/);
   assert.match(markup, />Poster session</);
-  assert.match(markup, />2 people · 09:41</);
+  // As in Chats: the people count under the name, the time in the time column beside it.
+  assert.match(markup, />2 people</);
+  assert.match(markup, /app-sidebar-list-row-meta">09:41</);
   assert.doesNotMatch(markup, /title="Poster session"/);
   const solo = space({ participants: [{ id: 'me', name: 'Me', kind: 'human', role: 'self' }] as ParticipantSpaceViewModel['participants'] });
-  assert.match(renderContactsPage([], { groupSpaces: [solo], onOpenGroup: () => undefined }), />1 person · 09:41</);
+  assert.match(renderContactsPage([], { groupSpaces: [solo], onOpenGroup: () => undefined }), />1 person</);
 });
 
 test('group rows show the human members\' avatars, not agents', () => {

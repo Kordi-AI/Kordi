@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { Bird, Camera, Dice5 } from 'lucide-react';
 import { ErrorLine } from '@/components/ui/ErrorLine';
+import { cn } from '@/lib/utils';
 import { AgentAvatarPicker } from './AgentAvatarPicker';
 import { fileToAvatarDataUrl, setAvatarOverride } from './avatarOverrides';
 import { resolveLocalAgentAvatarSeed } from '@/features/canonical/localAgentAvatar';
@@ -15,6 +16,8 @@ type EditableIdentityAvatarProps = IdentityAvatarProps & {
   /** Agents only: opens the bird picker instead of the dice; called with the chosen seed. */
   onPick?: (seed: string) => Promise<void> | void;
   currentSeed?: string | null;
+  /** `inline` puts the picture controls in a row after the avatar, for a 35px header band. */
+  layout?: 'stacked' | 'inline';
 };
 
 export function EditableIdentityAvatar({
@@ -24,6 +27,7 @@ export function EditableIdentityAvatar({
   generateLabel = 'Random avatar',
   onPick,
   currentSeed,
+  layout = 'stacked',
   ...avatarProps
 }: EditableIdentityAvatarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -77,11 +81,15 @@ export function EditableIdentityAvatar({
       .finally(() => setIsSaving(false));
   };
 
-  const topButtonClassName = 'grid min-h-6 flex-1 place-items-center border-b border-[var(--app-cloud-login-inner-border)] transition hover:bg-[var(--app-cloud-login-sunk-bg)] focus-visible:outline-none disabled:opacity-50';
+  const inline = layout === 'inline';
+  const topButtonClassName = cn(
+    'grid min-h-6 flex-1 place-items-center border-[var(--app-cloud-login-inner-border)] transition hover:bg-[var(--app-cloud-login-sunk-bg)] focus-visible:outline-none disabled:opacity-50',
+    inline ? 'w-6 border-r' : 'border-b',
+  );
 
   return (
-    <div className="grid gap-1.5">
-      <div ref={controlRef} className="flex items-stretch gap-1">
+    <div className={inline ? 'flex items-center gap-1.5' : 'grid gap-1.5'}>
+      <div ref={controlRef} className={cn('flex gap-1', inline ? 'items-center' : 'items-stretch')}>
         <IdentityAvatar {...avatarProps} avatarKey={avatarKey} />
         <input
           ref={inputRef}
@@ -90,7 +98,7 @@ export function EditableIdentityAvatar({
           className="sr-only"
           onChange={(event) => handleFileChange(event.currentTarget.files?.[0])}
         />
-        <div className="flex w-7 shrink-0 flex-col overflow-hidden rounded-full border border-[var(--app-cloud-login-inner-border)] bg-[var(--app-cloud-login-raised-bg)] text-muted-foreground">
+        <div className={cn('flex shrink-0 overflow-hidden rounded-full border border-[var(--app-cloud-login-inner-border)] bg-[var(--app-cloud-login-raised-bg)] text-muted-foreground', inline ? 'h-6' : 'w-7 flex-col')}>
           {onPick ? (
             <button
               ref={pickerTriggerRef}
@@ -119,7 +127,7 @@ export function EditableIdentityAvatar({
           <button
             type="button"
             onClick={() => inputRef.current?.click()}
-            className="grid min-h-6 flex-1 place-items-center transition hover:bg-[var(--app-cloud-login-sunk-bg)] focus-visible:outline-none disabled:opacity-50"
+            className={cn('grid min-h-6 flex-1 place-items-center transition hover:bg-[var(--app-cloud-login-sunk-bg)] focus-visible:outline-none disabled:opacity-50', inline && 'w-6')}
             disabled={isSaving}
             aria-label={`Upload ${label.toLowerCase()}`}
             title={`Upload ${label.toLowerCase()}`}

@@ -1,21 +1,15 @@
-.app-agent-studio-agent-row.is-compact {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 12px;
-  min-height: 40px;
-  margin: 0;
-  padding-block: 0;
-  border: 0;
-}
-
-.app-agent-studio-agent-row.is-compact strong {
-  font-size: var(--agent-studio-type-secondary);
-  font-weight: 600;
-}
-
+/* Factory rail on the shared list grid: the state or kind sits in the Chats time column. */
 .app-agent-studio-agent-row.is-compact .app-agent-studio-agent-state {
   max-width: 78px;
-  font-size: var(--agent-studio-type-caption);
+  color: var(--app-sidebar-time-text, var(--utility-muted-text));
+  font-size: 10px;
   text-align: right;
+}
+
+.app-agent-studio-agent-row .app-sidebar-list-row-meta .app-agent-studio-agent-state {
+  display: block;
+  color: inherit;
+  font-size: inherit;
 }
 
 .app-agent-studio-agent-state.is-warning {
@@ -31,28 +25,4 @@
 .app-agent-studio-rail.is-in-sidebar {
   --agent-studio-type-body: 12px;
   --agent-studio-type-caption: 10.5px;
-}
-
-.app-agent-studio-rail.is-in-sidebar .app-agent-studio-agent-row:not(.is-compact) {
-  min-height: 48px;
-  margin-bottom: 1px;
-  padding-block: 6px;
-}
-
-.app-agent-studio-rail.is-in-sidebar .app-agent-studio-agent-row strong {
-  line-height: 18px;
-}
-
-.app-agent-studio-rail.is-in-sidebar .app-agent-studio-agent-row small {
-  margin-top: 1px;
-  line-height: 16px;
-}
-
-.app-agent-studio-rail.is-in-sidebar .app-agent-studio-agent-state {
-  line-height: 16px;
-}
-
-.app-agent-studio-rail.is-in-sidebar .app-factory-rail-switch button {
-  min-height: 26px;
-  line-height: 16px;
 }

@@ -168,10 +168,9 @@
   margin: 0;
 }
 
+/* Section titles use the Chats Info labels (.app-section-label). */
 .app-factory-overview h3 {
   margin-bottom: 8px;
-  font-size: var(--agent-studio-type-body);
-  font-weight: 600;
 }
 
 .app-factory-overview p {

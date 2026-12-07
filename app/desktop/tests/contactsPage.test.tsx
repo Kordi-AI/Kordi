@@ -38,7 +38,7 @@ test('incoming requests are single compact rows: name, handle, and an Accept pil
   assert.match(markup, /app-contacts-request-activity/);
   assert.match(markup, /aria-label="Requests"/);
   assert.match(markup, />Requests</);
-  assert.match(markup, /app-contacts-group-count">1</);
+  assert.match(markup, /app-sidebar-list-heading-count">1</);
   assert.match(markup, />Testuser</);
   assert.doesNotMatch(markup, />Testuser wants to connect</);
   assert.match(markup, />@305918274</);
@@ -57,7 +57,7 @@ test('request rows fall back to a state line when no handle is known', () => {
   assert.match(markup, />Maya Chen</);
   assert.match(markup, />Awaiting approval</);
   assert.match(markup, />Pending</);
-  assert.match(markup, /app-contacts-group-count">2</);
+  assert.match(markup, /app-sidebar-list-heading-count">2</);
   assert.equal((markup.match(/app-contacts-accept-pill/g) ?? []).length, 1, 'only incoming rows can be accepted');
   assert.doesNotMatch(markup, /acct_maya_123/);
   assert.doesNotMatch(markup, />Request sent to Maya Chen</);
@@ -171,15 +171,15 @@ test('the locked Kordi Support contact routes reporting through its chat', () =>
   assert.doesNotMatch(markup, /aria-label="More actions"/);
 });
 
-test('active contact rows use the soft selection tint instead of the raised list-item style', () => {
+test('active contact rows use the Chats selection on the shared row instead of the raised list-item style', () => {
   const markup = renderToStaticMarkup(createElement(ContactRow, {
     contact: contact({ id: 'cloud:acct_peer', name: 'Maya Chen', subtitle: 'acct_33bb4b1b5c8349ad8f26467854f3f18e' }),
     active: true,
     onSelect: () => undefined,
   }));
 
-  assert.match(markup, /app-contact-row/);
-  assert.match(markup, /app-list-item/);
+  assert.match(markup, /app-sidebar-list-row app-contact-row/);
+  assert.doesNotMatch(markup, /app-list-item/);
   assert.match(markup, /app-contact-row-selected/);
   assert.match(markup, /aria-current="true"/);
   assert.doesNotMatch(markup, /app-list-item-active/);

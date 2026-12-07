@@ -4,7 +4,7 @@ import {
 } from 'react';
 
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { estimatedChatSidebarRowSize, type ChatSidebarRow } from './chatSidebarRows';
+import { estimatedChatSidebarRowSize, PROJECT_SIDEBAR_ROW_HEIGHT, type ChatSidebarRow } from './chatSidebarRows';
 import type { Virtualizer } from '@tanstack/react-virtual';
 import {
   CHANNEL_HEIGHT, HEADER_HEIGHT,
@@ -55,7 +55,7 @@ function ParticipantSpaceBlockView({ block, top, scrollTop, viewportHeight, rend
     if (offsets[middle] < target) low = middle + 1; else high = middle;
   }
   const start = compactChannels ? Math.max(0, Math.min(channels.length, low) - 5) : range.start;
-  const end = compactChannels ? Math.min(channels.length, start + Math.ceil(viewportHeight / 26) + 10) : range.end;
+  const end = compactChannels ? Math.min(channels.length, start + Math.ceil(viewportHeight / PROJECT_SIDEBAR_ROW_HEIGHT) + 10) : range.end;
   return (
     <>
       {block.header ? <div data-chat-sidebar-row={block.header.key}>{renderRow(block.header)}</div> : null}

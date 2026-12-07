@@ -82,7 +82,7 @@ function ContactGroupList({
               />
             ))
           ) : (
-            <div className="app-contacts-muted px-2 py-2 text-[12.5px]">No contacts match this search.</div>
+            <div className="app-contacts-muted app-sidebar-list-more">No contacts match this search.</div>
           )}
         </ContactsListSection>
       ))}
@@ -153,12 +153,7 @@ export function ContactsListColumn({
 
       <ScrollArea className="app-contacts-list-scroll min-h-0 flex-1">
         <div className="app-contacts-list-body grid pb-3">
-          {leadingListItems ? (
-            <>
-              <div className="app-contacts-pinned grid gap-px">{leadingListItems}</div>
-              <div className="app-contacts-list-divider" role="separator" />
-            </>
-          ) : null}
+          {leadingListItems ? <div className="app-contacts-pinned grid">{leadingListItems}</div> : null}
           <ContactsRequestActivity
             incomingContactRequests={requests.incoming}
             outgoingContactRequests={requests.outgoing}

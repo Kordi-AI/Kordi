@@ -168,12 +168,12 @@ export function FactoryOverview({ about, notice, details }: {
     <div className="app-factory-file-view app-scroll-area">
       <div className="app-factory-overview">
         <section>
-          <h3>About</h3>
+          <h3 className="app-section-label">About</h3>
           <p>{about || 'No description.'}</p>
           {notice ? <div className="app-factory-security-notice" role="note"><ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" /><span>{notice}</span></div> : null}
         </section>
         <section>
-          <h3>Details</h3>
+          <h3 className="app-section-label">Details</h3>
           <dl>
             {details.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
