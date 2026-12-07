@@ -12,7 +12,7 @@ import { usePopover } from './contactProfileHooks';
 import type { ContactSharedCounts } from './useContactSharedPages';
 
 export function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="app-contacts-muted app-contacts-section-label mx-1 mb-1.5 mt-5 text-[12px] leading-4">{children}</div>;
+  return <div className="app-section-label app-contacts-section-label mx-1 mb-1.5 mt-5">{children}</div>;
 }
 
 function SharedRow({

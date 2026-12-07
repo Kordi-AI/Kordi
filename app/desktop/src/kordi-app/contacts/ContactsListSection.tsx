@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
-import { ChevronDown, ChevronRight } from 'lucide-react';
 
+import { SidebarListSection } from '@/components/SidebarListChrome';
 import { cn } from '@/lib/utils';
 
-/** A titled, collapsible block of rows in the Contacts list column. */
+/** A titled, collapsible block of rows in the Contacts list column, on the shared list grid. */
 export function ContactsListSection({
   label,
   count,
@@ -19,21 +19,15 @@ export function ContactsListSection({
   className?: string;
   children: ReactNode;
 }) {
-  const Chevron = expanded ? ChevronDown : ChevronRight;
   return (
-    <section aria-label={label} className={cn('app-contacts-section', className)}>
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="app-contacts-group-row flex w-full items-center gap-1 text-left"
-      >
-        <span className="min-w-0 truncate">{label}</span>
-        <Chevron className="app-contacts-group-chevron h-3 w-3 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1" />
-        {count !== undefined ? <span className="app-contacts-group-count">{count}</span> : null}
-      </button>
-      {expanded ? <div className="grid gap-px">{children}</div> : null}
-    </section>
+    <SidebarListSection
+      label={label}
+      count={count}
+      expanded={expanded}
+      onToggle={onToggle}
+      className={cn('app-contacts-section', className)}
+    >
+      {children}
+    </SidebarListSection>
   );
 }

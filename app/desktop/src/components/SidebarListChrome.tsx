@@ -1,5 +1,5 @@
-import type { ComponentType, ReactNode } from 'react';
-import { Search } from 'lucide-react';
+import type { ButtonHTMLAttributes, ComponentType, ReactNode } from 'react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 
@@ -83,5 +83,51 @@ export function SidebarSearchField({ value, onChange, placeholder, label, classN
       {field}
       {trailing}
     </div>
+  );
+}
+
+/**
+ * A two-line row on the shared list grid (sidebar-list.css), as in Chats: avatar, title over a
+ * second line, and a time or state beside the second line. Selection colors the title.
+ */
+export function SidebarListRow({ avatar, title, subtitle, meta, selected = false, className, subtitleClassName, ...props }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'title'> & {
+  avatar: ReactNode;
+  title: ReactNode;
+  subtitle?: ReactNode;
+  meta?: ReactNode;
+  selected?: boolean;
+  subtitleClassName?: string;
+}) {
+  return (
+    <button type="button" aria-current={selected ? 'true' : undefined} className={cn('app-sidebar-list-row', className)} {...props}>
+      <span className="app-sidebar-list-row-avatar">{avatar}</span>
+      <span className="app-sidebar-list-row-text">
+        <span className="app-sidebar-list-row-title">{title}</span>
+        {subtitle ? <span className={cn('app-sidebar-list-row-subtitle', subtitleClassName)}>{subtitle}</span> : null}
+      </span>
+      {meta ? <span className="app-sidebar-list-row-meta">{meta}</span> : null}
+    </button>
+  );
+}
+
+/** A collapsible section of list rows with a heading on the list edge and an optional count. */
+export function SidebarListSection({ label, count, expanded, onToggle, className, children }: {
+  label: string;
+  count?: number;
+  expanded: boolean;
+  onToggle: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  const Chevron = expanded ? ChevronDown : ChevronRight;
+  return (
+    <section aria-label={label} className={cn('app-sidebar-list-section', className)}>
+      <button type="button" onClick={onToggle} aria-expanded={expanded} className="app-sidebar-list-heading">
+        <span className="min-w-0 truncate">{label}</span>
+        <Chevron className="app-sidebar-list-heading-chevron" aria-hidden="true" />
+        {count !== undefined ? <span className="app-sidebar-list-heading-count">{count}</span> : null}
+      </button>
+      {expanded ? <div className="app-sidebar-list-rows grid">{children}</div> : null}
+    </section>
   );
 }

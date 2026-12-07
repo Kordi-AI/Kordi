@@ -403,7 +403,7 @@ test('Skill detail puts the name, source and version in the header and files in 
   assert.match(html, /aria-label="More"/);
   assert.match(html, />Copy path</);
   assert.match(html, />Remove</);
-  assert.match(html, /<h3>About<\/h3>/);
+  assert.match(html, /<h3 class="app-section-label">About<\/h3>/);
   assert.match(html, /<dt>Used by<\/dt><dd>Research Agent<\/dd>/);
   assert.doesNotMatch(html, /Settings:External|My skills|Community|File preview|Read only/);
   assert.doesNotMatch(css, /\.app-factory-skill-mode|\.app-factory-library-detail|\.app-skill-community/);

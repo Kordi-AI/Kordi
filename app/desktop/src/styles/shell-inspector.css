@@ -237,6 +237,27 @@
   letter-spacing: 0.02em;
 }
 
+/* Section titles in every main pane use the Chats Info labels above (Overview, Participants). */
+.app-section-label {
+  color: var(--utility-muted-text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 16.5px;
+}
+
+/* Main panes outside Chats (contact profile, Factory agent, Digest, Settings, Grounding) start
+ * with the Chats tab row: a 35px band over the Chats divider. Content then starts 16px from the
+ * left, ends 12px from the right and begins 20px below the band. */
+.app-main-band {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-height: 35px;
+  border-bottom: 1px solid var(--app-workspace-seam);
+  background: var(--app-main-bg);
+}
+
 .app-inspector-heading {
   font-size: 13px;
   font-weight: 600;

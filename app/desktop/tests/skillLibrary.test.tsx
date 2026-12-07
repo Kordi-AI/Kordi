@@ -247,21 +247,24 @@ test('Factory plus menu dismisses outside and restores trigger focus on Escape',
   }
 });
 
-test('Factory agent selection uses rounded sidebar rows with matching content insets', () => {
+test('Factory agents use the Chats rows of the shared list grid', () => {
   const html = renderToStaticMarkup(
     <AgentStudioRail {...railProps({ agents: [agent()], activeAgentId: 'agent:kordi', section: 'agents' })} />,
   );
   const css = readDesktopShellCss();
 
   assert.match(html, /app-agent-studio-agent-list app-scroll-area is-agent-list/);
-  assert.match(html, /app-agent-studio-agent-row app-session-row-active/);
+  // Selection colors the title, as in Chats; no filled row.
+  assert.match(html, /aria-current="true" class="app-sidebar-list-row app-agent-studio-agent-row"/);
+  assert.doesNotMatch(html, /app-session-row-active/);
+  assert.match(html, /app-sidebar-list-row-meta"><span class="app-agent-studio-agent-state">/);
   assert.match(
     css,
     /\.app-agent-studio-agent-list\.is-agent-list\s*\{[^}]*padding-inline:\s*0;/s,
   );
   assert.match(
     css,
-    /\.app-agent-studio-agent-list\.is-agent-list \.app-agent-studio-agent-row\s*\{[^}]*padding-inline:\s*10px;[^}]*border:\s*0;[^}]*border-radius:\s*10px;/s,
+    /\.app-agent-studio-agent-row:is\(\.is-compact, \.is-community\)\s*\{[^}]*padding:\s*0 0 0 var\(--sidebar-list-text-inset\);[^}]*border-radius:\s*0;/s,
   );
 });
 
@@ -288,7 +291,7 @@ test('Library search carries one filter menu for scope and type, and rows say on
   assert.match(html, /<span>ClawHub<\/span>/);
   assert.match(html, /<span>skills\.sh<\/span>/);
   assert.doesNotMatch(html, /app-factory-library-switch|text-transform/);
-  assert.match(html, /aria-current="true" class="app-agent-studio-agent-row is-compact app-session-row-active"><strong>repository-review<\/strong><\/button>/);
+  assert.match(html, /aria-current="true" class="app-agent-studio-agent-row is-compact"><strong>repository-review<\/strong><\/button>/);
   assert.match(html, /<strong>adapt<\/strong><span class="app-agent-studio-agent-state">Disabled<\/span>/);
   assert.doesNotMatch(html, /Enabled/);
 });

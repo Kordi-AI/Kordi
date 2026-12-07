@@ -35,6 +35,7 @@ export default defineConfig({
     { name: 'webkit-live-photo', testMatch: '**/livePhoto.spec.ts', use: { ...devices['Desktop Safari'] } },
     { name: 'webkit-pinned-list', testMatch: '**/pinnedMessageList.spec.ts', use: { ...devices['Desktop Safari'] } },
     { name: 'webkit-event-times', testMatch: '**/transcriptEventTimes.spec.ts', use: { ...devices['Desktop Safari'] } },
+    { name: 'webkit-page-alignment', testMatch: '**/pageAlignment.spec.ts', use: { ...devices['Desktop Safari'] } },
     { name: 'webkit-emoji-picker', testMatch: ['**/emojiPickerOffline.spec.ts', '**/expressivePickerLayering.spec.ts'], use: { ...devices['Desktop Safari'] } },
     // The desktop app runs in WebKit, so the focus contract is checked there too.
     { name: 'webkit-focus', testMatch: '**/focusRing.spec.ts', use: { ...devices['Desktop Safari'] } },

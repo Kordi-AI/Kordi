@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 
+import { SidebarListRow } from '@/components/SidebarListChrome';
 import { CommonGroundHugIcon } from '@/features/commonGround/CommonGroundHugIcon';
 import type { ParticipantSpaceViewModel } from '../types';
 import { ContactsListSection } from './ContactsListSection';
@@ -15,30 +16,30 @@ function peopleLabel(space: ParticipantSpaceViewModel) {
 /** The group's own picture, else its human members' avatars (agents left out). */
 function GroupTile({ space }: { space: ParticipantSpaceViewModel }) {
   const humans = space.avatarStack.filter((avatar) => avatar.kind === 'human');
-  return <GroupAvatar avatars={humans.length ? humans : space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} className="h-[30px] w-[30px] rounded-[8px]" />;
+  return <GroupAvatar avatars={humans.length ? humans : space.avatarStack} imageUrl={space.groupAvatar?.imageUrl} name={space.title} />;
 }
 
+/** A group on the Chats row grid: the people count under the name and the last activity in the time column. */
 function ContactsGroupRow({ space, onOpen }: { space: ParticipantSpaceViewModel; onOpen: () => void }) {
-  const meta = [peopleLabel(space), space.updatedAtLabel].filter(Boolean).join(' · ');
   return (
-    <button
-      type="button"
+    <SidebarListRow
       onClick={onOpen}
-      className="app-contact-row app-group-row flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-1 text-left transition-none"
-    >
-      <GroupTile space={space} />
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-[12px] font-semibold leading-4">{space.title}</div>
-        <div className="app-contact-row-meta mt-0.5 flex min-w-0 items-center gap-1 text-[10.5px] leading-4">
+      className="app-contact-row app-group-row"
+      avatar={<GroupTile space={space} />}
+      title={space.title}
+      subtitle={(
+        <span className="app-group-people">
           {isGroundingGroupSpace(space) ? (
             <span className="inline-flex shrink-0" role="img" aria-label="Grounding">
               <CommonGroundHugIcon className="h-[11px] w-[11px]" />
             </span>
           ) : null}
-          <span className="min-w-0 truncate">{meta}</span>
-        </div>
-      </div>
-    </button>
+          <span className="min-w-0 truncate">{peopleLabel(space)}</span>
+        </span>
+      )}
+      subtitleClassName="app-contact-row-meta"
+      meta={space.updatedAtLabel || undefined}
+    />
   );
 }
 
@@ -64,7 +65,7 @@ export function ContactsGroupsSection({
         <ContactsGroupRow key={space.id} space={space} onOpen={() => onOpenGroup(space)} />
       ))}
       {canToggle ? (
-        <button type="button" className="app-group-show-all text-left text-[11px] leading-4" onClick={() => setShowAll((all) => !all)}>
+        <button type="button" className="app-group-show-all app-sidebar-list-more" onClick={() => setShowAll((all) => !all)}>
           {showAll ? 'Show less' : `Show all ${rows.length}`}
         </button>
       ) : null}

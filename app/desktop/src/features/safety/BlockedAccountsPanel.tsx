@@ -24,7 +24,7 @@ export function BlockedAccountsPanel() {
 
   return (
     <div className="app-cloud-account-settings-section max-w-[680px] py-1">
-      <h2 className={cn('m-0', settingsType.heading)}>Blocked</h2>
+      <h2 className={cn('m-0', settingsType.section)}>Blocked</h2>
       {safety.blocksError && blocks.length === 0 ? (
         <ErrorLine className="mt-4" action={{ label: 'Try again', onClick: () => { void refreshBlocks(); } }}>
           {withoutTryAgain(safety.blocksError)}

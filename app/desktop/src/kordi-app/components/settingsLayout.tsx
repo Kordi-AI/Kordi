@@ -33,7 +33,7 @@ export function SettingsSection({ title, ariaLabel, description, size = 'default
       {title ? (
         <h2
           id={headingId}
-          className={size === 'compact' ? cn('m-0 pb-1', settingsType.label) : cn('m-0 pb-2', settingsType.heading)}
+          className={size === 'compact' ? cn('m-0 pb-1', settingsType.label) : cn('m-0 pb-2', settingsType.section)}
         >
           {title}
         </h2>
@@ -177,20 +177,22 @@ export function SettingsNav<T extends string>({ groups, activeId, onSelect, clas
 
   return (
     <nav aria-label="Settings" className={cn('app-settings-nav flex min-h-0 flex-col', className)}>
+      {/* The section list uses the sidebar list grid: the search icon and the section icons on the
+          avatar column, every label on the title column, as in Chats. */}
       <label className="relative block">
-        <Search aria-hidden="true" className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+        <Search aria-hidden="true" className="absolute left-[11.5px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
         <input
           aria-label="Search settings"
           placeholder="Search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          className="app-input-shell app-flat-input h-9 w-full rounded-lg pl-8 pr-2.5 text-[13px] text-white outline-none placeholder:text-slate-500"
+          className="app-input-shell app-flat-input h-[33.5px] w-full rounded-lg pl-[46px] pr-2.5 text-[13px] text-white outline-none placeholder:text-slate-500"
         />
       </label>
       {visibleGroups.map((group) => (
-        <div key={group.label} className="pt-5">
-          <div className={cn('px-2.5 pb-1.5', settingsType.label)}>{group.label}</div>
-          <div className="grid gap-0.5">
+        <div key={group.label} className="pt-2.5">
+          <div className="app-sidebar-list-heading">{group.label}</div>
+          <div className="grid">
             {group.items.map((item) => {
               const Icon = item.icon;
               const active = item.id === activeId;
@@ -201,12 +203,9 @@ export function SettingsNav<T extends string>({ groups, activeId, onSelect, clas
                   data-help-target={`settings-${item.id}`}
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onSelect(item.id)}
-                  className={cn(
-                    'app-settings-nav-item flex w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[13px] text-slate-300',
-                    active && 'app-settings-nav-item-active font-medium text-white',
-                  )}
+                  className={cn('app-settings-nav-item app-sidebar-list-line', active && 'app-settings-nav-item-active')}
                 >
-                  <Icon aria-hidden="true" className={cn('h-4 w-4 shrink-0', active ? 'text-white' : 'text-slate-400')} />
+                  <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
                   <span className="truncate">{item.label}</span>
                 </button>
               );
@@ -214,7 +213,7 @@ export function SettingsNav<T extends string>({ groups, activeId, onSelect, clas
           </div>
         </div>
       ))}
-      {visibleGroups.length === 0 ? <p className="px-2.5 pt-5 text-[12px] text-slate-500">No settings match.</p> : null}
+      {visibleGroups.length === 0 ? <p className="pl-[46px] pt-2.5 text-[12px] text-slate-500">No settings match.</p> : null}
     </nav>
   );
 }

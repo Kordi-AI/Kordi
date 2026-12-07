@@ -86,9 +86,10 @@ test('full workspace groups sessions, preserves drafts and moves a session betwe
   await expect(page.locator('[data-session-sidebar-section="pinned"]')).toHaveCount(2);
   await expect(projectRows).toHaveCount(7);
   await expect(recentRows).toHaveCount(1);
-  await expect(page.locator('[data-agent-session-row="chat-8"][data-session-sidebar-section="recent"]')).toHaveCSS('padding-left', '12px');
+  // Every session label sits on the Chats title column, in or out of a project.
+  await expect(page.locator('[data-agent-session-row="chat-8"][data-session-sidebar-section="recent"]')).toHaveCSS('padding-left', '46px');
   await expect(page.locator('[data-agent-session-row="chat-2"][data-session-sidebar-section="recent"]')).toHaveCount(0);
-  await expect(page.locator('[data-agent-session-row="chat-2"][data-session-sidebar-section="project"]')).toHaveCSS('padding-left', '28px');
+  await expect(page.locator('[data-agent-session-row="chat-2"][data-session-sidebar-section="project"]')).toHaveCSS('padding-left', '46px');
   await recents.click();
   await expect(recentRows).toHaveCount(0);
   await recents.click();
@@ -165,7 +166,7 @@ for (const theme of ['light', 'dark']) {
     await expect(headings.nth(1)).toContainText('Projects');
     await expect(headings.nth(2)).toContainText('Recents');
     const row = page.locator('[data-agent-session-row="chat-2"][data-session-sidebar-section="project"]');
-    await expect(row).toHaveCSS('height', '26px');
+    await expect(row).toHaveCSS('height', '32px');
     await expect(row.locator('.app-agent-session-preview')).toBeHidden();
     await expect(page.getByText(introductoryMessage, { exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`sidebar-${theme}.png`) });
@@ -272,7 +273,7 @@ test.describe('project folder motion', () => {
     await page.goto(preview);
     const group = page.locator('.chat-project-group').filter({ hasText: 'kordi' });
     const reveal = page.locator('[data-participant-space-block]').filter({ has: group }).locator('.app-participant-channel-reveal');
-    await expect(reveal).toHaveCSS('height', '156px');
+    await expect(reveal).toHaveCSS('height', '192px');
     await expect(reveal).toHaveCSS('transition-duration', '0.2s');
     const recording = reveal.evaluate(async (element) => {
       const heights: number[] = [];
@@ -284,10 +285,10 @@ test.describe('project folder motion', () => {
     });
     await group.click();
     const heights = await recording;
-    expect(heights.some((height) => height > 0 && height < 155)).toBe(true);
+    expect(heights.some((height) => height > 0 && height < 191)).toBe(true);
     await expect(reveal).toHaveCSS('height', '0px');
     await group.click();
-    await expect(reveal).toHaveCSS('height', '156px');
+    await expect(reveal).toHaveCSS('height', '192px');
     const row = page.locator('[data-agent-session-row="chat-2"][data-session-sidebar-section="project"]');
     await row.evaluate((element) => { element.setAttribute('data-motion-identity', 'preserved'); });
     // Reverse within one browser frame; runner round trips can outlast the transition.
@@ -300,6 +301,6 @@ test.describe('project folder motion', () => {
     });
     expect(collapsedBeforeReversal).toBe('false');
     await expect(row).toHaveAttribute('data-motion-identity', 'preserved');
-    await expect(reveal).toHaveCSS('height', '156px');
+    await expect(reveal).toHaveCSS('height', '192px');
   });
 });

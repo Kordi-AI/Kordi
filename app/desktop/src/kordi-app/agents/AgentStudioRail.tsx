@@ -4,7 +4,7 @@ import { Blocks, Bot, Check, Hammer, LoaderCircle, Plus, Puzzle, Wrench } from '
 
 import { SessionPanelPortal } from '@/app/SessionPanelPortal';
 import { useSessionPanelSlot } from '@/app/sessionPanelSlot';
-import { SidebarListHeader, SidebarSearchField } from '@/components/SidebarListChrome';
+import { SidebarListHeader, SidebarListRow, SidebarSearchField } from '@/components/SidebarListChrome';
 import { ErrorLine } from '@/components/ui/ErrorLine';
 import { cn } from '@/lib/utils';
 import type { DesktopSkillLibraryEntry } from '@/lib/desktop';
@@ -194,7 +194,7 @@ export function AgentStudioRail({
         onScroll={(event) => { scrollPositionsRef.current[viewKey] = event.currentTarget.scrollTop; }}
       >
         {section === 'build' ? filteredBuilds.map((build) => (
-          <button key={build.sessionId} type="button" aria-current={activeBuildSessionId === build.sessionId ? 'true' : undefined} className={cn('app-agent-studio-agent-row is-compact', activeBuildSessionId === build.sessionId && 'app-session-row-active')} onClick={() => onOpenBuild(build)}>
+          <button key={build.sessionId} type="button" aria-current={activeBuildSessionId === build.sessionId ? 'true' : undefined} className="app-agent-studio-agent-row is-compact" onClick={() => onOpenBuild(build)}>
             <strong>{build.name}</strong>
             <span className={cn('app-agent-studio-agent-state', !build.available && 'is-warning')}>{build.available ? artifactLabel(build.artifactKind) : 'Recover'}</span>
           </button>
@@ -202,11 +202,16 @@ export function AgentStudioRail({
         {section === 'agents' ? filteredAgents.map((agent) => {
           const capabilityCount = agent.loadedSkills.length + agent.loadedTools.length + agent.loadedPlugins.length;
           return (
-            <button key={agent.id} type="button" aria-current={agent.id === activeAgentId ? 'true' : undefined} className={cn('app-agent-studio-agent-row', agent.id === activeAgentId && 'app-session-row-active')} onClick={() => onOpenAgent(agent.id)}>
-              <IdentityAvatar kind="agent" seed={agent.avatarSeed ?? agent.id} name={agent.name} imageUrl={agent.profileImageUrl} className="h-9 w-9" />
-              <span className="min-w-0"><strong>{agent.name}</strong><small>{agent.role} · {capabilityCount} capabilities</small></span>
-              <span className="app-agent-studio-agent-state">{agent.status}</span>
-            </button>
+            <SidebarListRow
+              key={agent.id}
+              selected={agent.id === activeAgentId}
+              className="app-agent-studio-agent-row"
+              onClick={() => onOpenAgent(agent.id)}
+              avatar={<IdentityAvatar kind="agent" seed={agent.avatarSeed ?? agent.id} name={agent.name} imageUrl={agent.profileImageUrl} className="h-9 w-9" />}
+              title={agent.name}
+              subtitle={`${agent.role} · ${capabilityCount} capabilities`}
+              meta={<span className="app-agent-studio-agent-state">{agent.status}</span>}
+            />
           );
         }) : null}
         {showingCommunity ? (
@@ -216,7 +221,7 @@ export function AgentStudioRail({
               const active = community.selected?.id === result.id;
               const installed = result.installed || Boolean(installedCommunityMatch(skills, result));
               return (
-                <button key={result.id} type="button" aria-current={active ? 'true' : undefined} className={cn('app-agent-studio-agent-row is-community', active && 'app-session-row-active')} onClick={() => community.select(result.id)}>
+                <button key={result.id} type="button" aria-current={active ? 'true' : undefined} className="app-agent-studio-agent-row is-community" onClick={() => community.select(result.id)}>
                   <span className="min-w-0"><strong>{result.name}</strong><small>{result.owner ? `${result.owner} · ` : ''}{formatInstallCount(result.downloads)} installs</small></span>
                   {installed ? <Check className="app-factory-rail-installed h-3.5 w-3.5" aria-label="Installed" /> : null}
                 </button>
@@ -228,7 +233,7 @@ export function AgentStudioRail({
           </>
         ) : null}
         {section === 'library' && !showingCommunity ? filteredLibrary.map((artifact) => (
-          <button key={artifact.id} type="button" aria-current={artifact.id === selectedLibraryId ? 'true' : undefined} className={cn('app-agent-studio-agent-row is-compact', artifact.id === selectedLibraryId && 'app-session-row-active', artifact.kind === 'skill' && artifact.status === 'Disabled' && 'is-disabled')} onClick={() => onOpenLibraryArtifact(artifact.kind, artifact.id)}>
+          <button key={artifact.id} type="button" aria-current={artifact.id === selectedLibraryId ? 'true' : undefined} className={cn('app-agent-studio-agent-row is-compact', artifact.kind === 'skill' && artifact.status === 'Disabled' && 'is-disabled')} onClick={() => onOpenLibraryArtifact(artifact.kind, artifact.id)}>
             <strong>{artifact.name}</strong>
             {artifact.kind === 'skill' && artifact.status === 'Disabled' ? <span className="app-agent-studio-agent-state">Disabled</span> : null}
           </button>

@@ -157,14 +157,6 @@
     padding-block: 4px;
   }
 
-  .app-agent-studio-agent-row {
-    min-height: 48px;
-  }
-
-  .app-agent-studio-agent-row.is-compact {
-    min-height: 40px;
-  }
-
   .app-agent-studio-header {
     min-height: 62px;
     padding: 9px 12px;

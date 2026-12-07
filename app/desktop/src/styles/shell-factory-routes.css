@@ -74,16 +74,70 @@
   min-height: 0;
 }
 
-.app-factory-inspect-scroll {
+/* The agent header is the Chats band: the avatar and name from 16px, Edit in Build ending 12px
+ * from the edge. Sections start 16px from the left and 20px below the band. */
+.app-agent-studio-header.app-factory-agent-header {
+  min-height: 35px;
+  padding: 0 12px 0 16px;
+  border-bottom-color: var(--app-workspace-seam);
+}
+
+.app-factory-inspect-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.app-factory-inspect-title {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.app-agent-studio-header.app-factory-agent-header h2 {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+
+.app-agent-studio-header.app-factory-agent-header p {
+  margin: 0;
+  font-weight: 500;
+}
+
+.app-factory-inspect-edit {
+  flex: 0 0 auto;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--app-control-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--utility-foreground);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.app-factory-inspect-edit:hover {
+  background: var(--app-quiet-control-hover-bg);
+}
+
+.app-factory-inspect-main > .app-factory-inspect-scroll {
   min-height: 0;
   overflow-y: auto;
-  padding: 18px clamp(18px, 3vw, 36px) 40px;
+  padding: 0 12px 40px 16px;
 }
 
 .app-factory-inspect-section {
   max-width: 920px;
   padding: 18px 0 22px;
   border-top: 1px solid color-mix(in oklab, var(--app-divider) 68%, transparent);
+}
+
+.app-factory-inspect-scroll > .app-factory-inspect-section:first-child {
+  padding-top: 20px;
+  border-top: 0;
 }
 
 .app-factory-inspect-section > header {
@@ -96,8 +150,6 @@
 
 .app-factory-inspect-section h3 {
   margin: 0;
-  font-size: var(--agent-studio-type-subheading);
-  font-weight: 600;
 }
 
 .app-factory-inspect-section > header button {

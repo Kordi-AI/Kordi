@@ -114,11 +114,11 @@
   }
 }
 
+/* Section list rows are sidebar list lines (sidebar-list.css): a full-row hover tint, and the
+ * Chats selection, which colors the open section instead of filling it. */
 .app-settings-nav-item {
   position: relative;
-  min-height: 34px;
   border: 0;
-  background: transparent;
   box-shadow: none;
   outline: none;
   transition: none;
@@ -126,16 +126,14 @@
 
 @media (hover: hover) and (pointer: fine) {
   .app-settings-nav-item:hover {
-    background: var(--app-quiet-control-hover-bg);
-    color: var(--app-quiet-control-hover-text);
+    background: var(--sidebar-list-hover);
   }
 }
 
-/* The active item is a soft filled pill, matching native settings windows. */
 .app-settings-nav-item-active,
 .app-settings-nav-item-active:hover {
-  background: var(--app-quiet-control-selected-bg);
-  color: var(--utility-foreground);
+  background: transparent;
+  color: var(--sidebar-list-selected-title);
 }
 
 @media (forced-colors: active) {
@@ -408,11 +406,6 @@
 
 .app-agent-code-panel {
   background: var(--app-code-bg);
-}
-
-.app-cloud-account-settings-header {
-  border-bottom: 1px solid var(--app-divider);
-  background: var(--app-main-bg);
 }
 
 .kordi-app.theme-light .app-cloud-account-settings-rail {

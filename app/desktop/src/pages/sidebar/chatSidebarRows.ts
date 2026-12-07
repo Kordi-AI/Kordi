@@ -22,10 +22,13 @@ export type ChatSidebarSessionInput = {
   parentSessionId?: string | null;
 };
 
+/** One-line Agent Chats rows (projects, pinned and recent sessions): the Chats channel row, 2rem in agentProjectSidebar.css. */
+export const PROJECT_SIDEBAR_ROW_HEIGHT = 32;
+
 export function estimatedChatSidebarRowSize(row?: ChatSidebarRow) {
   if (row?.estimatedHeight !== undefined) return row.estimatedHeight;
-  if (row?.key.startsWith('project-group:') || row?.key.startsWith('project-more:')) return 26;
-  if (row?.kind === 'session' && /^(project:|pinned:|recent:)/.test(row.key)) return 26;
+  if (row?.key.startsWith('project-group:') || row?.key.startsWith('project-more:')) return PROJECT_SIDEBAR_ROW_HEIGHT;
+  if (row?.kind === 'session' && /^(project:|pinned:|recent:)/.test(row.key)) return PROJECT_SIDEBAR_ROW_HEIGHT;
   return row?.kind === 'session' ? 46 : 64;
 }
 

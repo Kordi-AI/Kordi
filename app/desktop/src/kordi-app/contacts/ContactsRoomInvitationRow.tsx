@@ -23,7 +23,7 @@ export function ContactsRoomInvitationRow({
   return (
     <div
       className={cn(
-        'app-contact-row app-contact-request-row app-contact-room-invitation-row relative flex w-full items-center gap-2 rounded-[10px] px-2.5 py-1 transition-none',
+        'app-contact-row app-contact-request-row app-contact-room-invitation-row',
         active && 'app-contact-row-selected',
       )}
     >
@@ -31,19 +31,18 @@ export function ContactsRoomInvitationRow({
         type="button"
         onClick={onOpen}
         aria-current={active ? 'true' : undefined}
-        className="app-contact-request-select flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        className="app-contact-request-select"
       >
         <IdentityAvatar
           kind="human"
           seed={invitation.from.accountId}
           name={invitation.from.name}
           imageUrl={invitation.from.avatarUrl}
-          cornerRadius="50%"
           className="app-contacts-avatar h-9 w-9"
         />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[12px] font-semibold leading-4">{invitation.from.name}</span>
-          <span className="app-contact-row-meta mt-0.5 block truncate text-[10.5px] leading-4">Invited you to {invitation.name}</span>
+        <span className="app-sidebar-list-row-text">
+          <span className="app-sidebar-list-row-title">{invitation.from.name}</span>
+          <span className="app-contact-row-meta app-sidebar-list-row-subtitle">Invited you to {invitation.name}</span>
         </span>
       </button>
       <button

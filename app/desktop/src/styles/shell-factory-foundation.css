@@ -72,7 +72,7 @@
 
 .app-agent-studio-rail.is-in-sidebar .app-agent-studio-rail-head {
   gap: 0;
-  padding: 0 0 8px;
+  padding: 0;
   border-bottom: 0;
 }
 
@@ -222,46 +222,31 @@
   background: color-mix(in oklab, var(--utility-muted-text) 28%, transparent);
 }
 
-.app-agent-studio-agent-row {
+/* Rail rows. Agents use the shared two-line row (SidebarListRow); builds, library items and
+ * community skills are one-line rows on the same grid, with the label on the title column. */
+.app-agent-studio-agent-row:is(.is-compact, .is-community) {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   width: 100%;
-  min-height: 54px;
-  margin: 0 0 3px;
-  padding: 9px 8px;
-  border: 1px solid transparent;
-  border-radius: 13px;
-  text-align: left;
-  color: var(--utility-foreground);
-  transition:
-    border-color var(--app-motion-fast) var(--app-motion-ease),
-    background var(--app-motion-fast) var(--app-motion-ease);
-}
-
-.app-agent-studio-agent-list.is-agent-list .app-agent-studio-agent-row {
-  padding-inline: 10px;
+  min-height: 2rem;
+  margin: 0;
+  padding: 0 0 0 var(--sidebar-list-text-inset);
   border: 0;
-  border-radius: 10px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--app-sidebar-title-text, var(--utility-foreground));
+  text-align: left;
 }
 
-
-.app-agent-studio-agent-row:not(.app-session-row-active):hover {
-  background: color-mix(in oklab, var(--app-sidebar-selected-bg) 72%, transparent);
+.app-agent-studio-agent-row:is(.is-compact, .is-community):hover {
+  background: var(--sidebar-list-hover);
 }
 
-.app-agent-studio-agent-row.is-skill {
-  grid-template-columns: minmax(0, 1fr);
-  min-height: 40px;
-  margin-bottom: 2px;
-  padding: 0 12px;
-  border-radius: 10px;
-}
-
-.app-agent-studio-agent-row.is-skill strong {
-  font-weight: 600;
-  line-height: 1.25;
+.app-agent-studio-agent-row:is(.is-compact, .is-community)[aria-current='true'] {
+  --app-sidebar-title-text: var(--sidebar-list-selected-title);
+  color: var(--sidebar-list-selected-title);
 }
 
 .app-agent-studio-agent-row strong,
@@ -273,14 +258,14 @@
 }
 
 .app-agent-studio-agent-row strong {
-  font-size: var(--agent-studio-type-body);
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .app-agent-studio-agent-row small {
-  margin-top: 3px;
-  color: var(--utility-muted-text);
-  font-size: var(--agent-studio-type-caption);
+  margin-top: 1px;
+  color: var(--app-sidebar-preview-text, var(--utility-muted-text));
+  font-size: 10.5px;
 }
 
 .app-agent-studio-agent-state {
@@ -393,28 +378,34 @@
   font-size: var(--agent-studio-type-caption);
 }
 
+/* Build, Agents and Library: neutral tabs with a text-color underline, like the conversation tabs. */
 .app-factory-rail-switch {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid color-mix(in oklab, var(--app-control-border) 62%, transparent);
-  border-radius: 10px;
-  background: color-mix(in oklab, var(--app-control-bg) 34%, transparent);
+  display: flex;
+  gap: 16px;
+  height: 2rem;
+  border-bottom: 1px solid var(--sidebar-list-divider, var(--app-divider));
 }
-
 
 .app-factory-rail-switch button {
-  min-height: 32px;
-  border-radius: 7px;
+  position: relative;
+  padding: 0;
   color: var(--utility-muted-text);
-  font-size: var(--agent-studio-type-secondary);
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
 }
 
+.app-factory-rail-switch button:hover,
 .app-factory-rail-switch button.is-active {
-  background: color-mix(in oklab, var(--app-control-active) 72%, transparent);
   color: var(--utility-foreground);
+}
+
+.app-factory-rail-switch button.is-active::after {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: currentColor;
+  content: '';
 }
 
 .app-factory-rail-switch button span {

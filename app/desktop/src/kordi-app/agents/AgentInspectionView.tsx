@@ -16,7 +16,7 @@ function ReadOnlySection({
   return (
     <section className="app-factory-inspect-section">
       <header>
-        <h3>{title}</h3>
+        <h3 className="app-section-label">{title}</h3>
         {action ? <button type="button" onClick={action.onClick}>{action.label}<ChevronRight className="h-3.5 w-3.5" /></button> : null}
       </header>
       {children}
@@ -52,20 +52,21 @@ export function AgentInspectionView({
 
   return (
     <main className="app-agent-studio-main app-factory-inspect-main">
-      <header className="app-agent-studio-header">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="app-agent-studio-header app-factory-agent-header app-main-band">
+        <div className="app-factory-inspect-identity">
           <EditableIdentityAvatar
             kind="agent"
             seed={agent.avatarSeed ?? agent.id}
             name={agent.name}
             imageUrl={agent.profileImageUrl}
             label={`${agent.name} avatar`}
-            className="h-12 w-12"
+            className="h-6 w-6"
+            layout="inline"
             {...inspectionAvatarControls(agent, onUpdateCloudAgent, onUpdateLocalAgentAvatar)}
           />
-          <div className="min-w-0"><h2>{agent.name}</h2><p>{agent.role || 'Kordi agent'}</p></div>
+          <div className="app-factory-inspect-title"><h2>{agent.name}</h2><p>{agent.role || 'Kordi agent'}</p></div>
         </div>
-        <button type="button" className="app-button-quiet app-agent-studio-button is-primary" onClick={() => onEditInBuild(agent)}>Edit in Build</button>
+        <button type="button" className="app-factory-inspect-edit" onClick={() => onEditInBuild(agent)}>Edit in Build</button>
       </header>
       <div className="app-factory-inspect-scroll app-scroll-area">
         <ReadOnlySection title="Profile">

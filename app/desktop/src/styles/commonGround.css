@@ -23,7 +23,7 @@
 }
 
 .cg-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.cg-body { max-width: 560px; margin: 0 auto; padding: 16px 20px 32px; }
+.cg-body { max-width: 560px; margin: 0 auto; padding: 20px 12px 32px 16px; }
 
 .cg-back {
   display: inline-flex; align-items: center; gap: 2px; margin: 0 0 4px -6px; padding: 4px 8px 4px 4px;

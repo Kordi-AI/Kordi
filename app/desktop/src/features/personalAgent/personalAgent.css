@@ -1,39 +1,14 @@
 /* The Personal agent entry under New in Agent Chats, its agent rows, its page, and the personal session header. */
-.app-personal-agent-entry-row { flex-shrink: 0; padding: 0 4px 6px; }
-.app-personal-agent-entry {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 44px;
-  padding: 6px 10px;
-  border: 1px solid var(--app-control-border);
-  border-radius: 10px;
-  color: var(--app-sidebar-title-text);
-  text-align: left;
-}
-.app-personal-agent-entry:hover { background: var(--app-control-hover); }
-.app-personal-agent-entry.is-active { border-color: transparent; background: var(--app-sidebar-selected-bg); }
+/* The entry is a row on the shared list grid (SidebarListRow); its icon fills the avatar column. */
+.app-personal-agent-entry-row { flex-shrink: 0; padding: 0; }
 .app-personal-agent-entry-icon {
   display: grid;
-  flex: none;
   place-items: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  border-radius: 17%;
   background: var(--app-control-bg);
   color: var(--app-sidebar-time-text);
 }
 .app-personal-agent-entry-icon.is-live { color: rgb(52 199 89); }
-.app-personal-agent-entry-main { display: flex; flex: 1; flex-direction: column; min-width: 0; line-height: 16px; }
-.app-personal-agent-entry-title { font-size: 12.5px; font-weight: 600; }
-.app-personal-agent-entry-status {
-  overflow: hidden;
-  color: var(--app-sidebar-preview-text);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 .app-personal-agent-page { display: flex; flex: 1; flex-direction: column; min-width: 0; height: 100%; min-height: 0; }
 .app-personal-agent-page-header {

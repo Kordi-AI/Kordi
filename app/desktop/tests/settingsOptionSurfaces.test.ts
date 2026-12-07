@@ -26,15 +26,16 @@ test('settings pages render titled sections of divided rows without card shells'
   assert.doesNotMatch(cloudSettings, /app-cloud-account-settings-divider border-t/);
   assert.doesNotMatch(cloudSettings, /app-cloud-account-settings-meta-row[^\n]*border-t/);
 
-  // One heading per section, rows separated by thin dividers, no nested cards.
-  assert.match(layout, /<h2[\s\S]*?settingsType\.heading/);
-  assert.match(readSource('kordi-app/components/settingsType.ts'), /heading: '[^']*font-semibold/);
+  // One heading per section in the Chats Info label style, rows separated by thin dividers, no nested cards.
+  assert.match(layout, /<h2[\s\S]*?settingsType\.section/);
+  assert.match(readSource('kordi-app/components/settingsType.ts'), /section: 'app-section-label'/);
+  assert.match(shellCss, /\.app-section-label\s*\{[^}]*font-size:\s*11px;[^}]*font-weight:\s*600;[^}]*letter-spacing:\s*0\.02em;/s);
   assert.match(layout, /app-settings-rows divide-y divide-\[color:var\(--app-divider\)\]/);
   assert.doesNotMatch(layout, /app-settings-section[^\n]*(?:rounded-|bg-white|shadow-)/);
   assert.match(shellCss, /\.app-settings-option-row,\s*\.app-settings-section\s*\{[\s\S]*?border:\s*0;[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;/);
 });
 
-test('settings navigation is one shared searchable rail with grouped items and a filled active pill', () => {
+test('settings navigation is one shared searchable rail on the sidebar list grid with the Chats selection', () => {
   const settingsPage = readSource('pages/SettingsPage.tsx');
   const cloudSettings = readSource('pages/CloudAccountSettingsDialog.tsx');
   const cloudSettingsNav = readSource('pages/cloudAccountSettingsNav.ts');
@@ -52,10 +53,13 @@ test('settings navigation is one shared searchable rail with grouped items and a
   assert.match(layout, /aria-current=\{active \? 'page' : undefined\}/);
   assert.doesNotMatch(layout, /\buppercase\b/);
 
-  assert.match(shellCss, /\.app-settings-nav-item\s*\{[\s\S]*?border:\s*0;[\s\S]*?background:\s*transparent;[\s\S]*?box-shadow:\s*none;[\s\S]*?transition:\s*none;/);
-  assert.match(shellCss, /\.app-settings-nav-item:hover\s*\{[\s\S]*?background:\s*var\(--app-quiet-control-hover-bg\)/);
+  assert.match(layout, /app-settings-nav-item app-sidebar-list-line/);
+  assert.match(layout, /className="app-sidebar-list-heading"/);
+  assert.match(shellCss, /\.app-settings-nav-item\s*\{[\s\S]*?border:\s*0;[\s\S]*?box-shadow:\s*none;[\s\S]*?transition:\s*none;/);
+  assert.match(shellCss, /\.app-settings-nav-item:hover\s*\{[\s\S]*?background:\s*var\(--sidebar-list-hover\)/);
   assert.doesNotMatch(shellCss, /\.app-settings-nav-item:focus-visible\s*\{[^}]*outline:\s*\d/);
-  assert.match(shellCss, /\.app-settings-nav-item-active,[\s\S]*?\{[\s\S]*?background:\s*var\(--app-quiet-control-selected-bg\)/);
+  // The open section is colored, as in Chats, instead of a filled pill.
+  assert.match(shellCss, /\.app-settings-nav-item-active,[\s\S]*?\{[\s\S]*?background:\s*transparent;[\s\S]*?color:\s*var\(--sidebar-list-selected-title\)/);
 });
 
 test('setting controls are compact right-hand selects, switches and buttons', () => {

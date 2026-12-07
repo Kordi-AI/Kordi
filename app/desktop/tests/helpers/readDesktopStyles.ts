@@ -41,6 +41,7 @@ const SHELL_STYLE_FILES = [
   '../../src/styles/transient-surfaces.css',
   '../../src/styles/dense-menu.css',
   '../../src/styles/shell-compact.css',
+  '../../src/styles/sidebar-list.css',
   '../../src/styles/chat-list-layout.css',
 ] as const;
 

@@ -1,10 +1,43 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { Check, ChevronRight, Copy } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { useCopyValue } from './contactProfileHooks';
+import { DetailLayoutContext } from './contactDetailLayout';
 
-/** Centered avatar, name, and one quiet line, like a messaging-app profile. */
+/** Header, actions and cards of a contact or request, laid out for the pane or the dialog. */
+export function DetailFrame({ header, actions, after, children }: {
+  header: ReactNode;
+  /** Action tiles; none for an outgoing request. */
+  actions?: ReactNode;
+  /** A status line under the header. */
+  after?: ReactNode;
+  children?: ReactNode;
+}) {
+  const layout = useContext(DetailLayoutContext);
+  if (layout === 'pane') {
+    return (
+      <>
+        {actions ? <div className="app-contacts-tiles app-contacts-detail-band app-main-band">{actions}</div> : null}
+        <div className="app-contacts-detail-column">
+          {header}
+          {after}
+          {children}
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      {header}
+      {actions ? <DetailTiles>{actions}</DetailTiles> : null}
+      {after}
+      {children}
+    </>
+  );
+}
+
+/** The person: a row like the Chats Info tab in the pane, a centered profile header in the dialog. */
 export function DetailHeader({
   avatar,
   name,
@@ -16,12 +49,13 @@ export function DetailHeader({
   line?: string;
   lineAccent?: boolean;
 }) {
+  const row = useContext(DetailLayoutContext) === 'pane';
   return (
-    <div className="app-contacts-detail-header flex flex-col items-center text-center">
+    <div className={cn('app-contacts-detail-header', row ? 'is-row' : 'flex flex-col items-center text-center')}>
       {avatar}
-      <h2 className="mt-3 max-w-full truncate text-[19px] font-semibold leading-7 tracking-[-0.01em]">{name}</h2>
+      <h2 className={row ? 'app-contacts-detail-name' : 'mt-3 max-w-full truncate text-[19px] font-semibold leading-7 tracking-[-0.01em]'}>{name}</h2>
       {line ? (
-        <div className={cn('app-contacts-detail-presence max-w-full truncate text-[13px] leading-5', lineAccent ? 'app-contacts-presence-online' : 'app-contacts-muted')}>
+        <div className={cn('app-contacts-detail-presence', !row && 'max-w-full truncate text-[13px] leading-5', lineAccent ? 'app-contacts-presence-online' : 'app-contacts-muted')}>
           {line}
         </div>
       ) : null}
@@ -29,7 +63,7 @@ export function DetailHeader({
   );
 }
 
-/** Equal-width row of action tiles under the header. */
+/** Equal-width row of action tiles under the header (dialog layout). */
 export function DetailTiles({ children }: { children: ReactNode }) {
   return <div className="app-contacts-tiles mt-6 grid grid-flow-col auto-cols-fr gap-2">{children}</div>;
 }
@@ -53,6 +87,7 @@ export function DetailTile({
   ariaHasPopup?: 'menu' | 'dialog';
   ariaExpanded?: boolean;
 }) {
+  const band = useContext(DetailLayoutContext) === 'pane';
   return (
     <button
       type="button"
@@ -62,7 +97,10 @@ export function DetailTile({
       aria-haspopup={ariaHasPopup}
       aria-expanded={ariaExpanded}
       className={cn(
-        'app-contacts-tile inline-flex h-[62px] w-full flex-col items-center justify-center gap-1 rounded-[12px] px-2 text-[12.5px] font-medium leading-4 disabled:pointer-events-none disabled:opacity-50',
+        'app-contacts-tile disabled:pointer-events-none disabled:opacity-50',
+        band
+          ? 'app-contacts-band-action'
+          : 'inline-flex h-[62px] w-full flex-col items-center justify-center gap-1 rounded-[12px] px-2 text-[12.5px] font-medium leading-4',
         tone === 'primary' && 'is-primary',
         tone === 'danger' && 'is-danger',
       )}

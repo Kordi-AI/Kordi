@@ -4,8 +4,10 @@
  * matches on every settings tab.
  */
 export const settingsType = {
-  /** Page and section headings. */
+  /** Page headings, such as a connector or provider page. */
   heading: 'text-[15px] font-semibold tracking-[-0.01em] text-[color:var(--utility-foreground)]',
+  /** Section titles: the Chats Info labels (.app-section-label), like every main pane. */
+  section: 'app-section-label',
   /** Small muted group labels in dense lists and the settings rail. */
   label: 'text-[12px] font-medium leading-[18px] text-[color:var(--utility-meta-text)]',
   rowTitle: 'text-[13px] font-medium leading-5 text-[color:var(--utility-foreground)]',

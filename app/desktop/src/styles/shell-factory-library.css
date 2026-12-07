@@ -109,29 +109,20 @@
 }
 
 .app-factory-rail-label {
-  padding: 6px 10px 4px;
+  padding: 6px 0 4px;
   color: var(--utility-muted-text);
   font-size: var(--agent-studio-type-caption);
   font-weight: 600;
 }
 
 .app-agent-studio-agent-row.is-compact.is-disabled strong {
-  color: var(--utility-muted-text);
-  font-weight: 500;
+  color: var(--app-sidebar-time-text, var(--utility-muted-text));
 }
 
+/* Community skills keep their owner and install count under the name. */
 .app-agent-studio-agent-row.is-community {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  min-height: 44px;
-  margin: 0;
-  padding-block: 5px;
-  border: 0;
-}
-
-.app-agent-studio-agent-row.is-community strong {
-  font-size: var(--agent-studio-type-secondary);
-  font-weight: 600;
+  min-height: 3.125rem;
+  padding-block: 0.375rem;
 }
 
 .app-factory-rail-installed {
