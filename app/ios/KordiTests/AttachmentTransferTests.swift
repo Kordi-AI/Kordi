@@ -853,8 +853,16 @@ extension AttachmentTransferTests {
 }
 
 private final class LivePhotoPlaybackObserver: NSObject, PHLivePhotoViewDelegate {
+    let began: XCTestExpectation
     let ended: XCTestExpectation
-    init(ended: XCTestExpectation) { self.ended = ended }
+    init(began: XCTestExpectation, ended: XCTestExpectation) {
+        self.began = began
+        self.ended = ended
+        began.assertForOverFulfill = false
+    }
+    func livePhotoView(_ livePhotoView: PHLivePhotoView, willBeginPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
+        began.fulfill()
+    }
     func livePhotoView(_ livePhotoView: PHLivePhotoView, didEndPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
         ended.fulfill()
     }
@@ -883,10 +891,15 @@ extension AttachmentTransferTests {
         XCTAssertLessThanOrEqual(native.bounds.width, window.bounds.width)
         XCTAssertLessThanOrEqual(native.bounds.height, window.bounds.height)
         XCTAssertEqual(native.contentMode, .scaleAspectFit)
+        // The request is made before the view has a window. Playback usually begins
+        // within 1.6 s and plays the 1 s clip for about 1.6 s, but a busy CI runner
+        // took more than 4 s in all, and a throttled simulator's media service has
+        // stalled for more than 15 s before it began.
+        let began = expectation(description: "The first playback request begins after presentation")
         let ended = expectation(description: "Initial playback finishes without a second tap")
-        let observer = LivePhotoPlaybackObserver(ended: ended)
+        let observer = LivePhotoPlaybackObserver(began: began, ended: ended)
         native.delegate = observer
-        await fulfillment(of: [ended], timeout: 4)
+        await fulfillment(of: [began, ended], timeout: 60, enforceOrder: true)
         withExtendedLifetime(observer) {}
     }
 }

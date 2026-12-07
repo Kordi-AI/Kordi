@@ -6,9 +6,11 @@ import UIKit
 
 @MainActor
 struct DigestWarmupTests {
+    /// A warmup runs at utility priority on the main actor, so on a busy CI
+    /// runner it can wait behind other suites' main-actor work for seconds.
     private func settle(until condition: () -> Bool) async throws {
-        for _ in 0..<200 {
-            if condition() { return }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(5))
         }
         try #require(condition())
