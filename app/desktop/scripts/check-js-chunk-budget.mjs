@@ -157,7 +157,8 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // The Chats list grid on every rail page (shared list rows and headings, the main-pane band and section
 // labels, Settings and Grounding spacing) adds about 1.7 kB (6085.7 kB measured locally), so it moves to
 // 6.087 MB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_087_000;
+// Keeping Add people steady while Grounding loads measures 6087.01 kB in the browser test build.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_088_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.

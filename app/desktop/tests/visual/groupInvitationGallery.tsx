@@ -25,6 +25,7 @@ const mode = requestedMode === 'recipient'
   : 'admin';
 // ?mode=contact&match=1: the popover's Common ground section with a Grounding match.
 const withMatch = new URLSearchParams(window.location.search).get('match') === '1';
+const withDeferredGrounding = new URLSearchParams(window.location.search).get('grounding') === 'deferred';
 const matchProfile = normalizeContactProfile({
   accountId: 'acct_maya',
   kind: 'person',
@@ -191,7 +192,20 @@ createRoot(document.querySelector('#root')!).render(
         onUpdateAvatar={(_ids, image) => {
           document.body.dataset.avatarUpdated = image ? 'uploaded' : 'removed';
         }}
-        anchorRect={{ left: 220, top: 140, width: 260, height: 56 }}
+        anchorRect={{ left: 220, top: withDeferredGrounding ? window.innerHeight - 420 : 140, width: 260, height: 56 }}
+        onListGroundingPeople={withDeferredGrounding ? () => new Promise((resolve) => {
+          document.addEventListener('visual-grounding-ready', () => {
+            resolve(Array.from({ length: 12 }, (_, index) => ({
+              accountId: `grounding-${index + 1}`,
+              name: `Grounding person ${index + 1}`,
+              handle: null,
+              avatarUrl: null,
+              source: 'Research room',
+              invited: false,
+            })));
+          }, { once: true });
+          document.body.dataset.groundingRequested = 'true';
+        }) : undefined}
         onCreateGroupInvitation={async () => ({
           invitationId: 'groupinv_visual',
           inviteUrl: `https://kordi.ai/g/kordi_gi_${'a'.repeat(43)}`,

@@ -368,7 +368,7 @@
   background: transparent;
   color: var(--app-transient-text);
   content-visibility: auto;
-  contain-intrinsic-size: 40px 300px;
+  contain-intrinsic-block-size: auto 31px;
 }
 
 .app-group-management-contact-row:hover,
