@@ -41,7 +41,7 @@ const TEXT_RULES = [
     // case-sensitive and ignores ordinary URL paths such as "/settings/users/...".
     id: 'local-home-path',
     description: 'developer home-directory path',
-    pattern: /\/Users\/(?!example(?:[\/\s<"'`]|$)|Shared(?:[\/\s<"'`]|$)|runner(?:[\/\s<"'`]|$)|alice(?:[\/\s<"'`]|$)|owner(?:[\/\s<"'`]|$)|you(?:[\/\s<"'`]|$)|\.\.\.(?:[\/\s<"'`]|$)|\*(?:[\/\s<"'`]|$)|\$\{RUNNER_ACCOUNT\}(?:[\/\s<"'`]|$))[^/\s<"'`]+/,
+    pattern: /\/Users\/(?!example(?:[\/\s<"'`]|$)|Shared(?:[\/\s<"'`]|$)|runner(?:[\/\s<"'`]|$)|alice(?:[\/\s<"'`]|$)|owner(?:[\/\s<"'`]|$)|you(?:[\/\s<"'`]|$)|me(?:[\/\s<"'`]|$)|\.\.\.(?:[\/\s<"'`]|$)|\*(?:[\/\s<"'`]|$)|\$\{RUNNER_ACCOUNT\}(?:[\/\s<"'`]|$))[^/\s<"'`]+/,
   },
   {
     // Windows paths are case-insensitive, so a lowercase "c:\users\<name>" is still a home directory.
