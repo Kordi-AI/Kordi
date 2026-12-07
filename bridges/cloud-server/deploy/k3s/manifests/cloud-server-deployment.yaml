@@ -64,12 +64,10 @@ spec:
               containerPort: 17081
               protocol: TCP
           env:
-            - name: KORDI_RELEASE_VERSION
-              value: "0.0.1-beta.12"
-            - name: KORDI_RELEASE_CHANGELOG_URL
-              value: "https://kordi.ai/updates/releases/0.0.1-beta.12/Kordi_0.0.1-beta.12_aarch64.dmg"
-            - name: KORDI_RELEASE_INSTALL_COMMAND
-              value: "Download the Kordi beta.12 test build from kordi.ai and drag it to Applications once."
+            - name: KORDI_BROWSER_APP_URL
+              # kordi.ai serves the browser app at /app/ from its site host,
+              # so invitation pages offer "Continue on the web".
+              value: "/app/"
             - name: PG_PASSWORD
               valueFrom:
                 secretKeyRef:

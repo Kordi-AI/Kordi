@@ -3,12 +3,25 @@ use crate::web_pages::WebPagesDir;
 /// Where invitation pages send people who continue on the web.
 pub(in crate::auth::routes) const BROWSER_APP_PATH: &str = "/app/";
 
-/// The browser application's path when this server serves it, including the
+/// Set to [`BROWSER_APP_PATH`] when another host serves the browser
+/// application on this origin, as kordi.ai's site host does. Any other value
+/// is ignored, so a claim still continues only to that fixed path.
+const BROWSER_APP_URL_ENV: &str = "KORDI_BROWSER_APP_URL";
+
+/// The browser application's path when it is served on this origin: by
+/// another host, as [`BROWSER_APP_URL_ENV`] says, or by this server, with the
 /// static server's symlink and size guards. Pages offer "Continue on the
 /// web" only then.
 pub(in crate::auth::routes) async fn configured_browser_app_url() -> Option<&'static str> {
+    if served_elsewhere(std::env::var(BROWSER_APP_URL_ENV).ok().as_deref()) {
+        return Some(BROWSER_APP_PATH);
+    }
     let pages = WebPagesDir::from_env().ok().flatten()?;
     browser_app_url(&pages).await
+}
+
+fn served_elsewhere(setting: Option<&str>) -> bool {
+    setting.map(str::trim) == Some(BROWSER_APP_PATH)
 }
 
 async fn browser_app_url(pages: &WebPagesDir) -> Option<&'static str> {
@@ -25,6 +38,22 @@ async fn browser_app_url(pages: &WebPagesDir) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_browser_app_path_says_it_is_served_elsewhere() {
+        assert!(served_elsewhere(Some("/app/")));
+        assert!(served_elsewhere(Some(" /app/\n")));
+        for setting in [
+            None,
+            Some(""),
+            Some("/app"),
+            Some("/elsewhere/"),
+            Some("https://evil.example.test/app/"),
+            Some("//evil.example.test/app/"),
+        ] {
+            assert!(!served_elsewhere(setting), "{setting:?}");
+        }
+    }
 
     #[tokio::test]
     async fn browser_app_is_offered_only_when_it_is_served() {

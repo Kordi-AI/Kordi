@@ -3,12 +3,8 @@
 use super::*;
 
 #[cfg(test)]
-pub(super) fn invitation_landing_document(
-    title: &str,
-    message: &str,
-    release_download_url: Option<&str>,
-) -> String {
-    invitation_landing_document_with_open_action(title, message, None, release_download_url)
+pub(super) fn invitation_landing_document(title: &str, message: &str, device: Device) -> String {
+    invitation_landing_document_with_open_action(title, message, None, device)
 }
 
 #[cfg(test)]
@@ -16,15 +12,9 @@ pub(super) fn invitation_landing_document_with_open_action(
     title: &str,
     message: &str,
     open_action: Option<(&str, &str)>,
-    release_download_url: Option<&str>,
+    device: Device,
 ) -> String {
-    invitation_landing_document_with_actions(
-        title,
-        message,
-        open_action,
-        None,
-        release_download_url,
-    )
+    invitation_landing_document_with_actions(title, message, open_action, None, device)
 }
 
 pub(super) fn invitation_landing_document_with_actions(
@@ -32,11 +22,10 @@ pub(super) fn invitation_landing_document_with_actions(
     message: &str,
     open_action: Option<(&str, &str)>,
     browser_url: Option<&str>,
-    release_download_url: Option<&str>,
+    device: Device,
 ) -> String {
     let escaped_title = escape_html(title);
     let escaped_message = escape_html(message);
-    let download_url = safe_release_download_url(release_download_url);
     let open_action = open_action
         .map(|(label, url)| {
             format!(
@@ -67,19 +56,30 @@ pub(super) fn invitation_landing_document_with_actions(
             )
         })
         .unwrap_or_default();
-    let download_action = download_url
-        .as_deref()
-        .map(|url| {
-            format!(
-                r#"<a class="{}" href="{}">
+    // A Mac page carries both offers for an iPad that reports a Mac; only
+    // one shows, so they share a place in the order.
+    let get_class = (device != Device::Other).then(&mut next_class);
+    let get_action = |shown_on: &str, url: &str, label: &str| {
+        let class = format!("{} {shown_on}", get_class.unwrap_or_default());
+        format!(
+            r#"<a class="{}" href="{}">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10m0 0 4-4m-4 4L6 8M3 15v2h14v-2"></path></svg>
-          Download Kordi for Mac
+          {label}
         </a>"#,
-                next_class(),
-                escape_html(url)
-            )
-        })
-        .unwrap_or_default();
+            class.trim_end(),
+            escape_html(url)
+        )
+    };
+    let iphone_action = |shown_on| get_action(shown_on, IPHONE_BETA_URL, "Get Kordi for iPhone");
+    let download_action = match device {
+        Device::Mac => format!(
+            "{}{}",
+            get_action("on-mouse", &mac_download_url(), "Download Kordi for Mac"),
+            iphone_action("on-touch")
+        ),
+        Device::IPhone => iphone_action(""),
+        Device::Other => String::new(),
+    };
     let learn_more_class = next_class();
 
     let homepage = escape_html(&homepage_url());
@@ -102,8 +102,7 @@ pub(super) fn invitation_landing_document_with_actions(
       .content p {{ font-size: 1.0625rem; }}
       .actions {{ display: grid; }}
       .button {{ width: 100%; }}
-    }}
-  </style>
+    }}{DEVICE_CSS}  </style>
 </head>
 <body>
   {header}
@@ -133,16 +132,9 @@ pub(super) fn invitation_landing_html(
     status: StatusCode,
     title: &str,
     message: &str,
-    release_download_url: Option<&str>,
+    device: Device,
 ) -> Response {
-    invitation_landing_html_with_browser_action(
-        status,
-        title,
-        message,
-        None,
-        None,
-        release_download_url,
-    )
+    invitation_landing_html_with_browser_action(status, title, message, None, None, device)
 }
 
 pub(super) fn invitation_landing_html_with_browser_action(
@@ -151,17 +143,11 @@ pub(super) fn invitation_landing_html_with_browser_action(
     message: &str,
     open_action: Option<(&str, &str)>,
     browser_url: Option<&str>,
-    release_download_url: Option<&str>,
+    device: Device,
 ) -> Response {
     invitation_landing_response(
         status,
-        invitation_landing_document_with_actions(
-            title,
-            message,
-            open_action,
-            browser_url,
-            release_download_url,
-        ),
+        invitation_landing_document_with_actions(title, message, open_action, browser_url, device),
     )
 }
 

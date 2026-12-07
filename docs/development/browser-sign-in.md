@@ -173,6 +173,13 @@ In the Docker development stack, set `KORDI_DEBUG_WEB_PAGES_DIR` in
 `KORDI_WEB_PAGES_DIR`. Unset, an empty volume is mounted and no pages are
 served.
 
+Invitation pages (`/g/<token>` and `/i/<token>`) offer "Continue on the web"
+only when the browser application is served on this origin: from
+`app/index.html` in `KORDI_WEB_PAGES_DIR`, or by another host on the same
+origin when `KORDI_BROWSER_APP_URL` is `/app/`, as kordi.ai's site host serves
+it. Any other `KORDI_BROWSER_APP_URL` value is ignored, so a claim continues
+only to `/app/`.
+
 The `__Host-` cookies are `Secure`. Browsers accept them on `https` and treat
 `http://127.0.0.1`, `http://[::1]` and `http://localhost` as secure origins
 too, so a loopback development stack works. Check the target browser before

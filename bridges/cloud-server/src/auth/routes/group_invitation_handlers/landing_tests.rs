@@ -1,6 +1,5 @@
-use super::landing::{
-    claim_redirect_target, landing_document, landing_response, LandingView, SIGN_IN_RETURN_PARAM,
-};
+use super::landing::{claim_redirect_target, group_invitation_not_found, landing_response};
+use super::landing_view::{landing_document, LandingView, SIGN_IN_RETURN_PARAM};
 use super::*;
 
 const TOKEN: &str = "kordi_gi_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -12,6 +11,7 @@ fn signed_out_page_names_inviter_group_and_count_and_returns_after_sign_in() {
         group: "Reading group".to_string(),
         member_count: 3,
         token: TOKEN.to_string(),
+        device: Device::Mac,
     });
     assert!(page.contains("Maya &lt;Chen&gt; invited you to Reading group"));
     assert!(!page.contains("<Chen>"));
@@ -52,13 +52,14 @@ fn every_view() -> Vec<LandingView> {
             group: "Reading group".to_string(),
             member_count: 1,
             token: TOKEN.to_string(),
+            device: Device::Other,
         },
         LandingView::SignedIn {
             group: "Reading group".to_string(),
             viewer: None,
             token: TOKEN.to_string(),
             csrf: "csrf-value".to_string(),
-            download_url: None,
+            device: Device::Mac,
             web: true,
         },
         LandingView::Member {
@@ -67,6 +68,8 @@ fn every_view() -> Vec<LandingView> {
             web: false,
         },
         LandingView::Expired,
+        LandingView::Invalid,
+        LandingView::Full,
         LandingView::TooManyPending {
             token: TOKEN.to_string(),
             web: false,
@@ -113,7 +116,7 @@ fn signed_in_page_claims_only_through_a_form_with_the_csrf_token() {
         viewer: Some("Ana Silva".to_string()),
         token: TOKEN.to_string(),
         csrf: "csrf-value".to_string(),
-        download_url: Some("https://example.test/download.dmg".to_string()),
+        device: Device::Mac,
         web: false,
     });
     assert!(page.contains("Open Kordi to join"));
@@ -122,7 +125,8 @@ fn signed_in_page_claims_only_through_a_form_with_the_csrf_token() {
     assert!(page.contains(r#"name="csrf" value="csrf-value""#));
     assert!(page.contains(r#"name="continue" value="app">Open Kordi</button>"#));
     assert!(!page.contains("Continue on the web"));
-    assert!(page.contains("Download for Mac"));
+    assert!(page
+        .contains(r#"Need the app? <a href="https://kordi.ai/download/mac">Download for Mac</a>"#));
     assert!(page.contains(">AS</span><span>Ana Silva</span>"));
     assert!(!page.contains("Sign up"));
     assert!(!page.contains("<script"));
@@ -135,7 +139,7 @@ fn signed_in_page_offers_the_app_and_the_web_from_one_claim_form() {
         viewer: Some("Ana Silva".to_string()),
         token: TOKEN.to_string(),
         csrf: "csrf-value".to_string(),
-        download_url: None,
+        device: Device::IPhone,
         web: true,
     });
     assert!(page.contains("<h1>Join Reading &lt;group&gt;</h1>"));
@@ -150,6 +154,9 @@ fn signed_in_page_offers_the_app_and_the_web_from_one_claim_form() {
         .find(r#"<button class="button button-secondary" type="submit" name="continue" value="web">Continue on the web</button>"#)
         .expect("secondary Continue on the web");
     assert!(open < web);
+    assert!(page.contains(&format!(
+        r#"Need the app? <a href="{IPHONE_BETA_URL}">Get the iPhone beta</a>"#
+    )));
     assert!(!page.contains("Download for Mac"));
     assert!(!page.contains("<script"));
 }
@@ -189,6 +196,88 @@ fn member_page_opens_the_app() {
 }
 
 #[test]
+fn signed_out_page_offers_kordi_for_the_visitors_device() {
+    let page = |device| {
+        landing_document(&LandingView::SignedOut {
+            inviter: "Maya Chen".to_string(),
+            group: "Reading group".to_string(),
+            member_count: 2,
+            token: TOKEN.to_string(),
+            device,
+        })
+    };
+    let register = format!("/register?{SIGN_IN_RETURN_PARAM}=%2Fg%2F{TOKEN}");
+
+    let mac = page(Device::Mac);
+    assert!(mac.contains(
+        r#"<p class="quiet on-mouse">New to Kordi? <a href="https://kordi.ai/download/mac">Download for Mac</a></p>"#
+    ));
+    // iPadOS Safari reports a Mac; on a touch screen it gets the iPhone beta.
+    assert!(mac.contains(&format!(
+        r#"<p class="quiet on-touch">New to Kordi? <a href="{IPHONE_BETA_URL}">Get the iPhone beta</a></p>"#
+    )));
+
+    let iphone = page(Device::IPhone);
+    assert!(iphone.contains(&format!(
+        r#"<p class="quiet">New to Kordi? <a href="{IPHONE_BETA_URL}">Get the iPhone beta</a></p>"#
+    )));
+    assert!(!iphone.contains("Download for Mac"));
+
+    // The web needs an account first; signing up returns to this invitation.
+    let other = page(Device::Other);
+    assert!(other.contains(&format!(
+        r#"<p class="quiet">New to Kordi? <a href="{register}">Use it on the web</a></p>"#
+    )));
+    assert!(!other.contains("Download for Mac"));
+    assert!(!other.contains(IPHONE_BETA_URL));
+
+    for page in [mac, iphone, other] {
+        assert!(page.contains(&format!(r#"href="{register}">Sign up</a>"#)));
+        assert!(page.contains(">Log in</a>"));
+        assert!(page.contains(&format!(
+            "Have Kordi? <a href=\"{}\">Open the app</a>",
+            group_invite_deep_link(TOKEN)
+        )));
+        assert!(!page.contains("/updates/releases/"));
+    }
+}
+
+#[test]
+fn signed_in_page_offers_the_app_only_where_there_is_one() {
+    let page = |device, web| {
+        landing_document(&LandingView::SignedIn {
+            group: "Reading group".to_string(),
+            viewer: None,
+            token: TOKEN.to_string(),
+            csrf: "csrf-value".to_string(),
+            device,
+            web,
+        })
+    };
+    let open_app = r#"value="app">Open Kordi</button>"#;
+    let primary_web = r#"<button class="button button-primary" type="submit" name="continue" value="web">Continue on the web</button>"#;
+
+    let mac = page(Device::Mac, true);
+    assert!(mac.contains(open_app));
+    assert!(mac.contains("Download for Mac"));
+    assert!(!mac.contains(primary_web));
+
+    // Windows, Linux and Android have no app: the web is the one way in.
+    let other = page(Device::Other, true);
+    assert!(other.contains("<h1>Join Reading group</h1>"));
+    assert!(other.contains("Open it on the web."));
+    assert!(other.contains(primary_web));
+    assert!(!other.contains(open_app));
+    assert!(!other.contains("Need the app?"));
+
+    // Without the browser application the app is still the only choice.
+    let other = page(Device::Other, false);
+    assert!(other.contains("Open Kordi to join"));
+    assert!(other.contains(open_app));
+    assert!(!other.contains("Continue on the web"));
+}
+
+#[test]
 fn expired_page_does_not_name_the_inviter_or_group() {
     let page = landing_document(&LandingView::Expired);
     assert!(page.contains("This link expired"));
@@ -196,6 +285,43 @@ fn expired_page_does_not_name_the_inviter_or_group() {
     assert!(!page.contains("invited you"));
     assert!(!page.contains("group-invite/"));
     assert!(!page.contains("<form"));
+}
+
+#[test]
+fn invalid_and_full_pages_say_why_without_naming_the_group() {
+    for (view, title, line) in [
+        (
+            LandingView::Invalid,
+            "This link doesn&#39;t work",
+            "It may have been reset. Ask the sender for a new one.",
+        ),
+        (
+            LandingView::Full,
+            "This group is full",
+            "Ask a group admin to make room.",
+        ),
+    ] {
+        let page = landing_document(&view);
+        assert!(page.contains(&format!("<h1>{title}</h1>")), "{title}");
+        assert!(page.contains(&format!("<p>{line}</p>")), "{title}");
+        assert!(page.contains(r#"<a href="https://kordi.ai/">Go to Kordi</a>"#));
+        assert!(!page.contains("invited you"));
+        assert!(!page.contains("Reading group"));
+        assert!(!page.contains("group-invite/"));
+        assert!(!page.contains("<form"));
+    }
+}
+
+#[tokio::test]
+async fn paths_that_are_not_an_invitation_get_the_invalid_link_page() {
+    let response = group_invitation_not_found().await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let page = String::from_utf8_lossy(&body);
+    assert!(page.contains("<h1>This link doesn&#39;t work</h1>"));
 }
 
 #[test]
