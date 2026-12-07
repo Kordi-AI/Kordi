@@ -42,7 +42,11 @@ function Fixture() {
   const [createAnchor, setCreateAnchor] = useState<ChatCreatePopoverAnchor | null>(null);
   const [helpAnchor, setHelpAnchor] = useState<ChatCreatePopoverAnchor | null>(null);
   const [started, setStarted] = useState('');
-  const openCreate = (event: MouseEvent<HTMLButtonElement>) => setCreateAnchor(anchorOf(event.currentTarget));
+  // Like the sidebar, focus the + button first: WebKit does not focus a clicked button.
+  const openCreate = (event: MouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.focus({ preventScroll: true });
+    setCreateAnchor(anchorOf(event.currentTarget));
+  };
   const openHelp = (event: MouseEvent<HTMLButtonElement>) => setHelpAnchor(anchorOf(event.currentTarget));
   useEffect(() => {
     // ?show=both opens the two menus together for side-by-side review.

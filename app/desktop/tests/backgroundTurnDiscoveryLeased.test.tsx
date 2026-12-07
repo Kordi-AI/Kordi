@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { holdLeasedTurnSession } from '../src/features/cloud/cloudLeasedTurnSessions';
 import { useBackgroundTurnDiscovery } from '../src/features/chat/useBackgroundTurnDiscovery';
 import type { DesktopChatTurnSnapshot } from '../src/kordi-app/types';
+import { waitForReactCondition } from './helpers/waitForReactCondition';
 
 const activeTurn = (id: string, sessionId: string): DesktopChatTurnSnapshot => ({
   id, sessionId, prompt: 'Hi', status: 'running', message: 'Replying…', assistantText: '',
@@ -35,7 +36,10 @@ test('discovery leaves an Ask Agent leased turn to its reply row', async () => {
   const root = createRoot(dom.window.document.getElementById('root')!);
   try {
     await act(async () => { root.render(<Harness />); });
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    // The first pass loads the native bridge before it lists turns, which can
+    // take longer than any fixed wait. One pass decides both turns, so once the
+    // local turn is watched the leased turn has already been skipped.
+    await waitForReactCondition(() => watched.length > 0, 'discovery did not watch the local turn');
     assert.deepEqual(watched, ['local-turn']);
     release();
   } finally {

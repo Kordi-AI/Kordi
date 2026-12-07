@@ -13,12 +13,16 @@ for (const count of [2, 50]) test(`record complete processing entry with ${count
     const nodes = ['.app-shell', '[data-testid="sidebar"]', '[data-testid="header"]', '[data-testid="composer"]'].map(selector => document.querySelector(selector)!);
     const frames: Array<Record<string, unknown>> = [];
     const viewport = document.querySelector<HTMLElement>('[data-virtual-transcript-scroll]')!;
-    const plan = [[0, 1], [120, 2], [300, 3], [550, 4], [800, 5], [1100, 6], [1450, 7], [1800, 8], [2200, 9], [2600, 10]];
-    const start = performance.now(); let next = 0;
+    // [phase, ms it holds]. Each phase holds from the first frame that shows it, so a stalled frame
+    // delays the rest of the plan instead of cutting a phase short.
+    const plan = [[1, 120], [2, 180], [3, 250], [4, 250], [5, 300], [6, 350], [7, 350], [8, 400], [9, 400], [10, 500]];
+    const phaseText = () => document.querySelector('[data-testid="phase"]')?.textContent;
+    const start = performance.now(); let next = 0; let shown = phaseText(); let holdUntil = 0;
     await new Promise<void>(resolve => {
       const tick = () => {
         const elapsed = performance.now() - start;
-        while (next < plan.length && elapsed >= plan[next][0]) driver.step(plan[next++][1]);
+        if (phaseText() !== shown) { shown = phaseText(); holdUntil = elapsed + plan[next - 1][1]; }
+        if (next < plan.length && elapsed >= holdUntil) { driver.step(plan[next++][0]); holdUntil = Infinity; }
         const old = document.querySelector<HTMLElement>(`[data-index="${count - 1}"]`);
         const response = document.querySelector<HTMLElement>(`[data-index="${count + 1}"]`);
         frames.push({ elapsed: Math.round(elapsed), phase: document.querySelector('[data-testid="phase"]')?.textContent, nodesMounted: nodes.every(node => node.isConnected),
@@ -26,7 +30,7 @@ for (const count of [2, 50]) test(`record complete processing entry with ${count
           rows: document.querySelectorAll('[data-transcript-window-item]').length, historyTop: old?.getBoundingClientRect().top, historyAnimating: (old?.getAnimations().length ?? 0) > 0,
           responseTop: response?.getBoundingClientRect().top, responseHeight: response?.offsetHeight, viewportTop: viewport.getBoundingClientRect().top,
           shellHeight: nodes[0].getBoundingClientRect().height });
-        if (elapsed < 3100) requestAnimationFrame(tick); else resolve();
+        if (next === plan.length && elapsed >= holdUntil) resolve(); else requestAnimationFrame(tick);
       }; requestAnimationFrame(tick);
     });
     return frames;
@@ -49,7 +53,10 @@ for (const count of [2, 50]) test(`record complete processing entry with ${count
     const regular = processing.filter(change => change.gap <= frameInterval * 2);
     expect(regular.filter(change => Math.abs(change.delta) >= 0.5).length).toBeGreaterThanOrEqual(2);
     expect(Math.max(...regular.map(change => Math.abs(change.delta)))).toBeLessThan(displacement * 0.95);
-    const settledAnswer = frames.filter(frame => Number(frame.elapsed) >= 2050 && Number(frame.elapsed) <= 2150);
+    // The answer once it has shown for 250ms, timed from its own first frame: the frame that steps
+    // to completion still shows the answer, so a stall cannot leave this empty.
+    const answer = frames.filter(frame => frame.phase === 'answer');
+    const settledAnswer = answer.filter(frame => Number(frame.elapsed) >= Number(answer[0]?.elapsed) + 250);
     expect(settledAnswer.length).toBeGreaterThan(0);
     for (const frame of settledAnswer) expect(Math.abs(Number(frame.scrollHeight) - Number(frame.viewportHeight) - Number(frame.scrollTop))).toBeLessThanOrEqual(1);
   }
