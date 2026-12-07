@@ -182,6 +182,9 @@ export function WorkspaceSidebar({
     useState<GroupManagementPopoverAnchor | null>(null);
 
   const openChatCreateDialog = useCallback((event: ReactMouseEvent<HTMLElement>) => {
+    // The menu returns focus to whatever had it when it opened, and WebKit
+    // does not focus a clicked button, so give the + button focus first.
+    event.currentTarget.focus({ preventScroll: true });
     const rect = event.currentTarget.getBoundingClientRect();
     setChatCreateInitialMode(activeNav === 'agent-chats' ? 'agent' : 'menu');
     setChatCreateAnchor({

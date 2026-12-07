@@ -63,7 +63,9 @@ export function ChatCreatePopover({ children, onClose, anchorRect, dense, titleI
 
   useEffect(() => {
     const panel = panelRef.current;
-    if (!panel || panel.contains(document.activeElement)) return;
+    // The panel itself holding focus does not count: WebKit gives it focus
+    // when a button inside it, such as Back, is clicked.
+    if (!panel || (panel !== document.activeElement && panel.contains(document.activeElement))) return;
     // The action list focuses its first row; pickers focus their own field or
     // the panel, so Tab starts at the first control without a stray ring.
     const initial = panel.querySelector<HTMLElement>('[autofocus], .app-dense-menu-items > button') ?? panel;
