@@ -120,8 +120,9 @@ Window-hosted tests share one app process, its main thread and the keyboard, so
 keep them independent of machine speed:
 
 - Before opening the keyboard in a conversation, wait for its latest row to be
-  revealed through `ConversationMotionProbeRegistry`. The transcript stays
-  transparent until its first positioning finishes.
+  revealed through `ConversationMotionProbeRegistry`, then for the transcript
+  to stay still. The transcript stays transparent until its first positioning
+  finishes, and the lazy stack can still correct its size right after (#2665).
 - After a keyboard or input view change, wait for the geometry the step expects
   instead of a fixed delay. Bound such waits generously: a busy CI simulator has
   taken more than five seconds to show the keyboard.

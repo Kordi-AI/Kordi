@@ -109,7 +109,7 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
         // busy CI simulator stretches to seconds. Wait for the transcript size
         // each step expects, then for still geometry on screen: the reading
         // position follows the keyboard with an animated offset.
-        func settle(until isReady: () -> Bool = { true }) async throws {
+        func settle(frames: Int = 6, until isReady: () -> Bool = { true }) async throws {
             var previous: [CGFloat] = []
             var stableFrames = 0
             for _ in 0..<600 {
@@ -119,9 +119,13 @@ final class CachedAgentHistoryViewportTests: XCTestCase {
                 let geometry = [bounds.height, bounds.minY, scroll.bounds.height, scroll.contentOffset.y, scroll.contentSize.height]
                 stableFrames = isReady() && geometry == previous ? stableFrames + 1 : 0
                 previous = geometry
-                if stableFrames >= 6 { return }
+                if stableFrames >= frames { return }
             }
         }
+        // Right after the reveal the lazy stack can still correct its content
+        // size. A keyboard opened then can keep an earlier position (#2665), so
+        // this test starts from a chat that stays at latest.
+        try await settle(frames: 30) { abs(bottomGap(scroll)) <= 14 }
         XCTAssertLessThanOrEqual(abs(bottomGap(scroll)), 14, "Chat must start at latest")
         XCTAssertTrue(scroll.keyboardDismissMode == .interactive || scroll.keyboardDismissMode == .interactiveWithAccessory)
         let closedHeight = scroll.bounds.height
