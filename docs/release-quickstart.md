@@ -221,7 +221,8 @@ The account holder handles any updated Apple agreement. Google Cloud login,
 App Store Connect browser login, and Xcode account authentication are separate.
 
 Confirm App Group `group.ai.kordi.share` and shared Keychain access for both
-`ai.kordi.ios` and `ai.kordi.ios.share`, production APNs, and the `Kordi Team`
+`ai.kordi.ios` and `ai.kordi.ios.share`, Associated Domains on `ai.kordi.ios`
+(Release signs `applinks:kordi.ai`), production APNs, and the `Kordi Team`
 internal TestFlight group. Use scheme **Kordi**, configuration **Release**.
 Never use `Kordi Beta`, `CODE_SIGNING_ALLOWED=NO`, or an empty
 `CODE_SIGN_ENTITLEMENTS` override for an archive/export/upload.

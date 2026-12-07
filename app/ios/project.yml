@@ -87,14 +87,6 @@ targets:
             export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
             python3 "$SRCROOT/../../scripts/licenses/verify-ios.py" --app "$TARGET_BUILD_DIR/$WRAPPER_NAME" --platform ios-arm64
           fi
-    entitlements:
-      path: Kordi/Supporting/Kordi.entitlements
-      properties:
-        aps-environment: $(APNS_ENVIRONMENT)
-        com.apple.security.application-groups:
-          - $(KORDI_SHARE_APP_GROUP)
-        keychain-access-groups:
-          - $(AppIdentifierPrefix)$(KORDI_SHARE_CREDENTIAL_SERVICE)
     info:
       path: Kordi/Supporting/Info.plist
       properties:
@@ -154,6 +146,11 @@ targets:
         ENABLE_PREVIEWS: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Kordi/Supporting/Info.plist
+        # Release signs KordiRelease.entitlements: these entitlements plus
+        # Associated Domains (applinks:kordi.ai), which only the production App
+        # ID ai.kordi.ios has. XcodeGen's `entitlements` key would give every
+        # configuration one file, so both files are committed as written.
+        CODE_SIGN_ENTITLEMENTS: Kordi/Supporting/Kordi.entitlements
       configs:
         Beta:
           PRODUCT_BUNDLE_IDENTIFIER: ai.kordi.ios.beta
@@ -181,6 +178,7 @@ targets:
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: $(KORDI_OPS_APP_ID)
           PRODUCT_NAME: Kordi
+          CODE_SIGN_ENTITLEMENTS: Kordi/Supporting/KordiRelease.entitlements
           KORDI_APP_DISPLAY_NAME: $(KORDI_OPS_DISPLAY_NAME)
           KORDI_CLOUD_BASE_URL: $(KORDI_OPS_ORIGIN)
           KORDI_DISTRIBUTION_CHANNEL: $(KORDI_OPS_CHANNEL)

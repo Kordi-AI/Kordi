@@ -495,8 +495,8 @@ Before archive creation:
 - confirm the build number is still unused;
 - load the production team from approved product configuration, not a profile;
 - confirm the signed-in Xcode account belongs to that team;
-- confirm App Group, production APNs, bundle IDs, product origin, agreements,
-  and TestFlight group configuration;
+- confirm App Group, Associated Domains, production APNs, bundle IDs, product
+  origin, agreements, and TestFlight group configuration;
 - resolve Swift packages into a task-owned DerivedData directory;
 - scan downloaded binary frameworks for private build paths before archive.
 
@@ -543,6 +543,8 @@ Extract and verify the IPA before upload:
 - production bundle IDs and `https://kordi.ai` origin;
 - production APNs;
 - `group.ai.kordi.share` in both signed entitlements and profiles;
+- `applinks:kordi.ai` in the app's signed `com.apple.developer.associated-domains`
+  entitlement and its profile;
 - approved team on both targets/profiles;
 - `get-task-allow` absent or false;
 - `ITSAppUsesNonExemptEncryption` false;
