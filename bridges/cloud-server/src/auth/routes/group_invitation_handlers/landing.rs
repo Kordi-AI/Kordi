@@ -1,272 +1,16 @@
 //! The `/g/<token>` page a group invitation link opens in a browser.
 //!
 //! Signed out, it names the inviter and the group and offers sign-up and
-//! log-in pages that return here. Signed in on the web, a form POST claims
-//! the invitation for the account and then opens the app or, when this
-//! server serves it, the browser application, which offers the same join
-//! prompt; nothing is claimed when the page loads. Expired or unusable links
-//! never name the inviter.
+//! log-in pages that return here, and Kordi for the visitor's device. Signed
+//! in on the web, a form POST claims the invitation for the account and then
+//! opens the app or, when it is served on this origin, the browser
+//! application, which offers the same join prompt; nothing is claimed when
+//! the page loads. Expired, invalid or full links never name the inviter.
+//! [`super::landing_view`] renders each state.
 
+use super::landing_view::{landing_document, LandingView, CONTINUE_ON_WEB};
 use super::pending::{claim_for_account, inviter_name, is_group_member, ClaimOutcome};
 use super::*;
-
-const USERS_ICON: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>"#;
-const LINK_ICON: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17H7A5 5 0 0 1 7 7h2"/><path d="M15 7h2a5 5 0 1 1 0 10h-2"/><path d="M8 12h8"/></svg>"#;
-
-/// The sign-in pages read the path to return to from this query parameter.
-pub(super) const SIGN_IN_RETURN_PARAM: &str = "next";
-
-/// The form field that names where the signed-in page continues after the
-/// claim. Only [`CONTINUE_ON_WEB`] picks the browser application; any other
-/// value opens the app.
-pub(super) const CONTINUE_FIELD: &str = "continue";
-pub(super) const CONTINUE_ON_WEB: &str = "web";
-
-pub(super) enum LandingView {
-    SignedOut {
-        inviter: String,
-        group: String,
-        member_count: usize,
-        token: String,
-    },
-    SignedIn {
-        group: String,
-        viewer: Option<String>,
-        token: String,
-        csrf: String,
-        download_url: Option<String>,
-        web: bool,
-    },
-    Member {
-        group: String,
-        token: String,
-        web: bool,
-    },
-    Expired,
-    TooManyPending {
-        token: String,
-        web: bool,
-    },
-    Retry {
-        token: String,
-    },
-    Unavailable,
-}
-
-fn member_line(count: usize) -> String {
-    if count == 1 {
-        "1 member on Kordi".to_string()
-    } else {
-        format!("{count} members on Kordi")
-    }
-}
-
-fn initials(name: &str) -> String {
-    name.split_whitespace()
-        .filter_map(|word| word.chars().next())
-        .take(2)
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
-fn link(class: &str, href: &str, label: &str) -> String {
-    format!(
-        r#"<a class="{class}" href="{}">{}</a>"#,
-        escape_html(href),
-        escape_html(label)
-    )
-}
-
-/// "Open the app" for a claimed invitation, with "Continue on the web" when
-/// the browser application is served. Both are plain links: nothing is left
-/// to claim.
-fn open_app_actions(token: &str, web: bool) -> String {
-    let web = if web {
-        link(
-            "button button-secondary",
-            BROWSER_APP_PATH,
-            "Continue on the web",
-        )
-    } else {
-        String::new()
-    };
-    format!(
-        r#"<div class="actions">{}{web}</div>"#,
-        link(
-            "button button-primary",
-            &group_invite_deep_link(token),
-            "Open the app"
-        )
-    )
-}
-
-fn open_app_quiet(token: &str) -> String {
-    format!(
-        r#"<p class="quiet">Have Kordi? <a href="{}">Open the app</a></p>"#,
-        escape_html(&group_invite_deep_link(token))
-    )
-}
-
-/// The page's body: icon, heading, line and actions for one state.
-pub(super) fn landing_content(view: &LandingView) -> (String, String) {
-    let card = |icon: &str, title: &str, line: Option<&str>, rest: &str| {
-        let line = line
-            .map(|line| format!("<p>{}</p>", escape_html(line)))
-            .unwrap_or_default();
-        format!(
-            r#"<span class="tile">{icon}</span>
-        <h1>{}</h1>
-        {line}
-        {rest}"#,
-            escape_html(title)
-        )
-    };
-    match view {
-        LandingView::SignedOut {
-            inviter,
-            group,
-            member_count,
-            token,
-        } => {
-            let back = format!("%2Fg%2F{token}");
-            let title = format!("{inviter} invited you to {group}");
-            let actions = format!(
-                r#"<div class="actions">{}{}</div>
-        {}"#,
-                link(
-                    "button button-primary",
-                    &format!("/register?{SIGN_IN_RETURN_PARAM}={back}"),
-                    "Sign up"
-                ),
-                link(
-                    "button button-secondary",
-                    &format!("/login?{SIGN_IN_RETURN_PARAM}={back}"),
-                    "Log in"
-                ),
-                open_app_quiet(token),
-            );
-            let line = member_line(*member_count);
-            (
-                title.clone(),
-                card(USERS_ICON, &title, Some(&line), &actions),
-            )
-        }
-        LandingView::SignedIn {
-            group,
-            viewer,
-            token,
-            csrf,
-            download_url,
-            web,
-        } => {
-            let who = viewer
-                .as_deref()
-                .map(|name| {
-                    format!(
-                        r#"<span class="who"><span>{}</span><span>{}</span></span>"#,
-                        escape_html(&initials(name)),
-                        escape_html(name)
-                    )
-                })
-                .unwrap_or_default();
-            let download = download_url
-                .as_deref()
-                .map(|url| link("button button-secondary", url, "Download for Mac"))
-                .unwrap_or_default();
-            // Both buttons submit the same claim; the button's value picks
-            // where to continue afterwards.
-            let web_button = if *web {
-                format!(
-                    r#"<button class="button button-secondary" type="submit" name="{CONTINUE_FIELD}" value="{CONTINUE_ON_WEB}">Continue on the web</button>"#
-                )
-            } else {
-                String::new()
-            };
-            let rest = format!(
-                r#"{who}
-        <form class="actions" method="post" action="/g/{}">
-          <input type="hidden" name="csrf" value="{}">
-          <button class="button button-primary" type="submit" name="{CONTINUE_FIELD}" value="app">Open Kordi</button>
-          {web_button}
-          {download}
-        </form>"#,
-                escape_html(token),
-                escape_html(csrf),
-            );
-            let title = format!("Join {group}");
-            let (heading, line) = if *web {
-                (
-                    title.as_str(),
-                    "Open it in the app or on the web.".to_string(),
-                )
-            } else {
-                (
-                    "Open Kordi to join",
-                    format!("{group} is waiting in the app."),
-                )
-            };
-            (title.clone(), card(USERS_ICON, heading, Some(&line), &rest))
-        }
-        LandingView::Member { group, token, web } => {
-            let title = format!("You're in {group}");
-            let actions = open_app_actions(token, *web);
-            (title.clone(), card(USERS_ICON, &title, None, &actions))
-        }
-        LandingView::Expired => (
-            "This link expired".to_string(),
-            card(
-                LINK_ICON,
-                "This link expired",
-                Some("Ask the sender for a new one."),
-                &format!(
-                    r#"<p class="quiet"><a href="{}">Go to Kordi</a></p>"#,
-                    escape_html(&homepage_url())
-                ),
-            ),
-        ),
-        LandingView::TooManyPending { token, web } => (
-            "Too many invitations".to_string(),
-            card(
-                USERS_ICON,
-                "Too many invitations waiting",
-                Some("Join or dismiss one in Kordi first."),
-                &open_app_actions(token, *web),
-            ),
-        ),
-        LandingView::Retry { token } => (
-            "Try again".to_string(),
-            card(
-                LINK_ICON,
-                "Try again",
-                Some("Reload this page and try again."),
-                &format!(
-                    r#"<div class="actions">{}</div>"#,
-                    link("button button-primary", &format!("/g/{token}"), "Reload")
-                ),
-            ),
-        ),
-        LandingView::Unavailable => (
-            "Something went wrong".to_string(),
-            card(
-                LINK_ICON,
-                "Something went wrong",
-                Some("Try again shortly."),
-                "",
-            ),
-        ),
-    }
-}
-
-pub(super) fn landing_document(view: &LandingView) -> String {
-    let (title, content) = landing_content(view);
-    // Only a signed-out visitor is offered the header's Log in and Sign up,
-    // and they return to this invitation.
-    let return_to = match view {
-        LandingView::SignedOut { token, .. } => Some(format!("/g/{token}")),
-        _ => None,
-    };
-    super::landing_page::page_shell(&title, &content, return_to.as_deref())
-}
 
 pub(super) fn landing_response(status: StatusCode, view: &LandingView) -> Response {
     // The form posts to this origin and then redirects to the app's scheme,
@@ -327,7 +71,7 @@ pub(crate) async fn group_invitation_landing(
         Ok(GroupInvitationLookup::Valid(record)) => {
             match refresh_group_invitation_record(pool, *record).await {
                 Ok(Some(record)) => record,
-                Ok(None) => return landing_response(StatusCode::NOT_FOUND, &LandingView::Expired),
+                Ok(None) => return landing_response(StatusCode::NOT_FOUND, &LandingView::Invalid),
                 Err(_) => {
                     return landing_response(
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -337,7 +81,7 @@ pub(crate) async fn group_invitation_landing(
             }
         }
         Ok(GroupInvitationLookup::Invalid) => {
-            return landing_response(StatusCode::NOT_FOUND, &LandingView::Expired)
+            return landing_response(StatusCode::NOT_FOUND, &LandingView::Invalid)
         }
         Ok(GroupInvitationLookup::Expired) => {
             return landing_response(StatusCode::GONE, &LandingView::Expired)
@@ -347,6 +91,7 @@ pub(crate) async fn group_invitation_landing(
         }
     };
     let group = record.snapshot.group_title.clone();
+    let device = Device::from_headers(&headers);
     let session = signed_in_web_session(&state, &headers).await;
     let web = session.is_some() && configured_browser_app_url().await.is_some();
     let view = match session {
@@ -354,14 +99,14 @@ pub(crate) async fn group_invitation_landing(
             LandingView::Member { group, token, web }
         }
         _ if !group_invitation_has_capacity(&record.snapshot) => {
-            return landing_response(StatusCode::CONFLICT, &LandingView::Expired)
+            return landing_response(StatusCode::CONFLICT, &LandingView::Full)
         }
         Some((session, csrf)) => LandingView::SignedIn {
             group,
             viewer: viewer_name(pool, &session.account_id).await,
             token,
             csrf,
-            download_url: safe_release_download_url(configured_release_download_url().as_deref()),
+            device,
             web,
         },
         None => LandingView::SignedOut {
@@ -369,9 +114,16 @@ pub(crate) async fn group_invitation_landing(
             group,
             member_count: record.snapshot.participants.len(),
             token,
+            device,
         },
     };
     landing_response(StatusCode::OK, &view)
+}
+
+/// `GET /g/` and `GET /g/<token>/<more>`: no invitation link looks like
+/// these, so they get the page of any other link that does not work.
+pub(crate) async fn group_invitation_not_found() -> Response {
+    landing_response(StatusCode::NOT_FOUND, &LandingView::Invalid)
 }
 
 #[derive(Debug, Deserialize)]
@@ -430,9 +182,16 @@ pub(crate) async fn claim_group_invitation_from_page(
                 Redirect::to(&claim_redirect_target(&token, on_web)).into_response(),
             )
         }
-        Ok(ClaimOutcome::Unavailable | ClaimOutcome::GroupFull) => {
-            landing_response(StatusCode::GONE, &LandingView::Expired)
+        // The link stopped working after the page was shown; say why.
+        Ok(ClaimOutcome::Unavailable) => {
+            match lookup_group_invitation(state.db_pool(), &token).await {
+                Ok(GroupInvitationLookup::Expired) => {
+                    landing_response(StatusCode::GONE, &LandingView::Expired)
+                }
+                _ => landing_response(StatusCode::NOT_FOUND, &LandingView::Invalid),
+            }
         }
+        Ok(ClaimOutcome::GroupFull) => landing_response(StatusCode::CONFLICT, &LandingView::Full),
         Ok(ClaimOutcome::TooManyPending) => landing_response(
             StatusCode::TOO_MANY_REQUESTS,
             &LandingView::TooManyPending {

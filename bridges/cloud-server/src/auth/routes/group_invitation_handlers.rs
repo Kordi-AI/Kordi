@@ -6,6 +6,7 @@ mod acceptance;
 mod creation;
 mod landing;
 mod landing_page;
+mod landing_view;
 mod link;
 mod lookup;
 mod pending;
@@ -15,7 +16,9 @@ pub(crate) use acceptance::{audit_join, redeem_group_invitation_by_id, Redemptio
 pub(super) use creation::{
     create_group_invitation, get_group_invitation, list_active_group_invitations,
 };
-pub(super) use landing::{claim_group_invitation_from_page, group_invitation_landing};
+pub(super) use landing::{
+    claim_group_invitation_from_page, group_invitation_landing, group_invitation_not_found,
+};
 pub(crate) use link::{group_invitation_link_in_transaction, LinkOutcome, LinkRequest};
 use link::{renew_group_invitation, NewGroupInvitation};
 use lookup::*;

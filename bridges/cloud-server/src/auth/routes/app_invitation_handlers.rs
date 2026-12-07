@@ -3,8 +3,10 @@ use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 mod browser_action;
+mod get_kordi;
 mod landing;
 pub(super) use browser_action::{configured_browser_app_url, BROWSER_APP_PATH};
+pub(super) use get_kordi::{mac_download_url, Device, DEVICE_CSS, IPHONE_BETA_URL};
 #[cfg(test)]
 use landing::{
     invitation_landing_document, invitation_landing_document_with_actions,
@@ -97,37 +99,6 @@ pub(super) fn escape_html(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&#39;")
-}
-
-pub(super) fn configured_release_download_url() -> Option<String> {
-    std::env::var("KORDI_RELEASE_CHANGELOG_URL")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-pub(super) fn safe_release_download_url(candidate: Option<&str>) -> Option<String> {
-    let url = url::Url::parse(candidate?.trim()).ok()?;
-    let homepage = url::Url::parse(&homepage_url()).expect("valid Kordi homepage URL");
-    if url.scheme() != "https"
-        || url.origin() != homepage.origin()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return None;
-    }
-    let segments = url.path_segments()?.collect::<Vec<_>>();
-    if segments.len() != 4
-        || segments[0] != "updates"
-        || segments[1] != "releases"
-        || semver::Version::parse(segments[2]).is_err()
-        || !segments[3].ends_with(".dmg")
-    {
-        return None;
-    }
-    Some(url.to_string())
 }
 
 pub(super) async fn create_app_invitation(
@@ -243,7 +214,7 @@ pub(super) async fn app_invitation_landing(
         return limited_response(retry_after);
     }
 
-    let release_download_url = configured_release_download_url();
+    let device = Device::from_headers(&headers);
     match lookup_app_invitation(state.db_pool(), &token).await {
         Ok(AppInvitationLookup::Valid(record)) => {
             let inviter = record
@@ -261,26 +232,26 @@ pub(super) async fn app_invitation_landing(
                 ),
                 None,
                 configured_browser_app_url().await,
-                release_download_url.as_deref(),
+                device,
             )
         }
         Ok(AppInvitationLookup::Invalid) => invitation_landing_html(
             StatusCode::NOT_FOUND,
             "Invitation not available",
             "This link is invalid or has been revoked. Ask the sender for a new invitation.",
-            release_download_url.as_deref(),
+            device,
         ),
         Ok(AppInvitationLookup::Expired) => invitation_landing_html(
             StatusCode::GONE,
             "Invitation expired",
             "Ask the sender for a new invitation link.",
-            release_download_url.as_deref(),
+            device,
         ),
         Err(_) => invitation_landing_html(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Invitation unavailable",
             "Kordi could not load this invitation. Please try again shortly.",
-            release_download_url.as_deref(),
+            device,
         ),
     }
 }

@@ -228,6 +228,12 @@ test('cloud server manifest targets the hosted product public base', async () =>
     );
   }
   assert.match(manifest, /KORDI_SUPPORT_OPENAI_API_KEY[\s\S]*name: kordi-support-openai/);
+  // kordi.ai serves the browser app from its site host, so invitation pages
+  // offer "Continue on the web".
+  assert.match(manifest, /name: KORDI_BROWSER_APP_URL\n(?: {14}#[^\n]*\n)* {14}value: "\/app\/"\n/);
+  // The legacy update route reads the release store; fixed release values
+  // here would go stale at the next release.
+  assert.doesNotMatch(manifest, /KORDI_RELEASE_(?:VERSION|CHANGELOG_URL|INSTALL_COMMAND)\b/);
 });
 
 test('product media uses pinned host networking and secret-backed credentials', async () => {

@@ -13,19 +13,19 @@ use tower::ServiceExt;
 
 pub(super) struct Harness {
     app: Router,
-    pool: PgPool,
+    pub(super) pool: PgPool,
 }
 
 pub(super) struct Account {
-    id: String,
+    pub(super) id: String,
     pub(super) token: String,
 }
 
 pub(super) struct Group {
     group_id: String,
-    conversation_id: String,
+    pub(super) conversation_id: String,
     pub(super) token: String,
-    invitation_id: String,
+    pub(super) invitation_id: String,
 }
 
 pub(super) async fn harness() -> Harness {
@@ -163,7 +163,7 @@ impl Harness {
         (status, headers, String::from_utf8_lossy(&bytes).to_string())
     }
 
-    async fn send(
+    pub(super) async fn send(
         &self,
         method: &str,
         uri: &str,

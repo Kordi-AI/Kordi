@@ -187,6 +187,8 @@ pub fn routes_with_shared_rate_limiter(
             "/g/:token",
             get(group_invitation_landing).post(claim_group_invitation_from_page),
         )
+        .route("/g/", get(group_invitation_not_found))
+        .route("/g/:token/*rest", get(group_invitation_not_found))
         .route("/v1/cloud/auth/oauth/:provider/start", get(oauth_start))
         .route(
             "/v1/cloud/auth/oauth/:provider/callback",

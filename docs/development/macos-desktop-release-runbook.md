@@ -257,9 +257,10 @@ after it is verified. An already-open prior desktop version checks on updater
 component mount; restart it or use an explicit check action after beta promotion
 before concluding that the update indicator is missing.
 
-Never deploy `KORDI_RELEASE_VERSION`, `KORDI_RELEASE_CHANGELOG_URL`, or manual
-install copy for a version whose referenced immutable DMG is not publicly
-readable. The absence of `downloadUrl` prevents the legacy native installer,
+The hosted manifest sets no `KORDI_RELEASE_VERSION`,
+`KORDI_RELEASE_CHANGELOG_URL`, or manual install copy: the legacy response comes
+from the promoted beta catalog in the release store. Never deploy them for a
+version whose referenced immutable DMG is not publicly readable. The absence of `downloadUrl` prevents the legacy native installer,
 but it does not make a `changelogUrl` that returns `404` safe. Before artifact
 publication, the legacy response must continue to describe the last verified
 release.

@@ -105,9 +105,11 @@ GitHub prerelease independently.
 Do not advertise a version until its immutable DMG has been uploaded and
 verified through every hostname used by shipped clients. In particular,
 omitting the legacy `downloadUrl` is not enough when `changelogUrl` points to a
-missing DMG. Until publication succeeds, `KORDI_RELEASE_VERSION`,
-`KORDI_RELEASE_CHANGELOG_URL`, and install copy must continue to identify the
-last verified downloadable release.
+missing DMG. The hosted server answers the legacy `/updates/releases/version`
+from the promoted beta catalog in the release store, so the hosted manifest sets
+no `KORDI_RELEASE_VERSION`, `KORDI_RELEASE_CHANGELOG_URL`, or install copy. A
+server without a release store uses them only when they are set, and they must
+then identify the last verified downloadable release.
 
 If an attempt is abandoned, keep the merged fix, stop the build/publisher, and
 inventory all external state. Restore changed pointers and advertising metadata
