@@ -3034,6 +3034,7 @@ actor CloudAPIClient {
         fallback: String,
         operation: (URLSession, URLRequest) async throws -> Value
     ) async throws -> Value {
+        try Task.checkCancellation()
         let primarySession = NetworkProxyPolicy.isLoopback(baseURL) ? directSession : session
         let primaryRoute = primarySession === directSession ? .direct : proxyStateProvider()
         do {
@@ -3046,6 +3047,7 @@ actor CloudAPIClient {
                   NetworkProxyPolicy.isDirectRetryEligible(error) else {
                 throw Self.transportError(error, route: primaryRoute, fallback: fallback)
             }
+            try Task.checkCancellation()
             do {
                 return try await operation(directSession, request)
             } catch {

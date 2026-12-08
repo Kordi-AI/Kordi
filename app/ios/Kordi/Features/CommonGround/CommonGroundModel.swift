@@ -165,6 +165,7 @@ final class CommonGroundModel: ObservableObject {
     }
 
     func call<T>(_ work: (CloudAPIClient, String) async throws -> T) async throws -> T {
+        try Task.checkCancellation()
         let (api, token) = try context()
         return try await work(api, token)
     }
@@ -436,7 +437,7 @@ final class CommonGroundModel: ObservableObject {
             report(error)
             return false
         } catch {
-            return true
+            return !Task.isCancelled && !CloudTransportErrorPolicy.isCancellation(error)
         }
     }
 

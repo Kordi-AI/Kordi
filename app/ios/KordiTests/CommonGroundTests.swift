@@ -488,11 +488,42 @@ final class CommonGroundTests: XCTestCase {
         }
         polling.cancel()
         await polling.value
+        XCTAssertTrue(model.hintWakes.isEmpty)
         XCTAssertEqual(model.rooms["4821"]?.members.count, 1)
         XCTAssertEqual(model.results["4821"]?.people.first?.person.accountId, "acct_n")
         let requestCount = CommonGroundURLProtocol.requests.count
         try await Task.sleep(for: .milliseconds(10))
         XCTAssertEqual(CommonGroundURLProtocol.requests.count, requestCount, "Leaving the page stops polling")
+    }
+
+    func testCancelledTaskDoesNotDispatchCommonGroundRequests() async {
+        let model = stubbedModel()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CommonGroundURLProtocol.self]
+        let api = CloudAPIClient(baseURL: Self.baseURL, session: URLSession(configuration: configuration))
+        CommonGroundURLProtocol.stub("GET", "/v1/cloud/common-ground/rooms/4821", [(200, #"{"code":"4821","open":true,"members":[]}"#)])
+
+        let cancelledClientCall = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await api.commonGroundRoom(token: "session-value", code: "4821")
+                return false
+            } catch is CancellationError {
+                return true
+            } catch {
+                return false
+            }
+        }
+        let threwCancellation = await cancelledClientCall.value
+        XCTAssertTrue(threwCancellation)
+
+        let cancelledModelRefresh = Task { () -> Bool in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await model.refreshRoom("4821")
+        }
+        let refreshed = await cancelledModelRefresh.value
+        XCTAssertFalse(refreshed)
+        XCTAssertTrue(CommonGroundURLProtocol.requests.isEmpty)
     }
 
     func testClosedRoomRefreshesOnceThenStopsFollowing() async {
@@ -681,16 +712,31 @@ final class CommonGroundURLProtocol: URLProtocol {
         let body: Data?
     }
 
-    private static var responses: [String: [(status: Int, body: String)]] = [:]
-    private(set) static var requests: [Recorded] = []
-    private static var heldPaths: Set<String> = []
-    private static var pending: [String: [() -> Void]] = [:]
+    private static let lock = NSLock()
+    private static var _responses: [String: [(status: Int, body: String)]] = [:]
+    private static var _requests: [Recorded] = []
+    private static var _heldPaths: Set<String> = []
+    private static var _pending: [String: [() -> Void]] = [:]
 
-    static func hold(_ path: String) { heldPaths.insert(path) }
-    static func hasHeldResponse(_ path: String) -> Bool { !(pending[path] ?? []).isEmpty }
+    private var stopped = false
+
+    static var requests: [Recorded] {
+        lock.withLock { _requests }
+    }
+
+    static func hold(_ path: String) {
+        lock.withLock { _ = _heldPaths.insert(path) }
+    }
+
+    static func hasHeldResponse(_ path: String) -> Bool {
+        lock.withLock { !(_pending[path] ?? []).isEmpty }
+    }
+
     static func release(_ path: String) {
-        heldPaths.remove(path)
-        let callbacks = pending.removeValue(forKey: path) ?? []
+        let callbacks = lock.withLock {
+            _heldPaths.remove(path)
+            return _pending.removeValue(forKey: path) ?? []
+        }
         callbacks.forEach { $0() }
     }
 
@@ -699,44 +745,65 @@ final class CommonGroundURLProtocol: URLProtocol {
     }
 
     static func reset() {
-        responses = [:]
-        requests = []
-        heldPaths = []
-        pending = [:]
+        lock.withLock {
+            _responses = [:]
+            _requests = []
+            _heldPaths = []
+            _pending = [:]
+        }
     }
 
     static func stub(_ method: String, _ path: String, _ queue: [(Int, String)]) {
-        responses["\(method) \(path)"] = queue.map { (status: $0.0, body: $0.1) }
+        lock.withLock {
+            _responses["\(method) \(path)"] = queue.map { (status: $0.0, body: $0.1) }
+        }
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
 
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
-    override func startLoading() {
-        Self.requests.append(Recorded(request: request, body: request.httpBody ?? Self.read(request.httpBodyStream)))
-        let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
-        var queue = Self.responses[key] ?? []
-        let stubbed = queue.first ?? (404, #"{"errorCode":"not_found","message":"Not found."}"#)
-        if queue.count > 1 { queue.removeFirst() }
-        Self.responses[key] = queue
-        let response = HTTPURLResponse(
-            url: request.url!,
-            statusCode: stubbed.status,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"]
-        )!
-        let deliver = {
-            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            self.client?.urlProtocol(self, didLoad: Data(stubbed.body.utf8))
-            self.client?.urlProtocolDidFinishLoading(self)
-        }
-        let path = request.url?.path ?? ""
-        if Self.heldPaths.contains(path) { Self.pending[path, default: []].append(deliver) }
-        else { deliver() }
+    private func isCancelledOrStoppedLocked() -> Bool {
+        stopped || task?.state == .canceling || task?.state == .completed
     }
 
-    override func stopLoading() {}
+    override func startLoading() {
+        if Self.lock.withLock({ isCancelledOrStoppedLocked() }) { return }
+        let body = request.httpBody ?? Self.read(request.httpBodyStream)
+        let key = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        let path = request.url?.path ?? ""
+        let deliver: (() -> Void)? = Self.lock.withLock {
+            guard !isCancelledOrStoppedLocked() else { return nil }
+            Self._requests.append(Recorded(request: request, body: body))
+            var queue = Self._responses[key] ?? []
+            let stubbed = queue.first ?? (404, #"{"errorCode":"not_found","message":"Not found."}"#)
+            if queue.count > 1 { queue.removeFirst() }
+            Self._responses[key] = queue
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: stubbed.status,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let send = { [weak self] in
+                guard let self else { return }
+                if Self.lock.withLock({ self.isCancelledOrStoppedLocked() }) { return }
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: Data(stubbed.body.utf8))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            if Self._heldPaths.contains(path) {
+                Self._pending[path, default: []].append(send)
+                return nil
+            }
+            return send
+        }
+        deliver?()
+    }
+
+    override func stopLoading() {
+        Self.lock.withLock { stopped = true }
+    }
 
     private static func read(_ stream: InputStream?) -> Data? {
         guard let stream else { return nil }
