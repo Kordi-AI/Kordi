@@ -52,22 +52,22 @@ const probes = new Map([
         : null;
     },
   ],
-  [
-    'playwright-chromium',
-    () => {
-      const playwright = probeCommand('pnpm', [
-        '--dir',
-        'app/desktop',
-        'exec',
-        'playwright',
-        '--version',
-      ]);
-      return playwright
-        ? 'Playwright is unavailable; run pnpm install --frozen-lockfile and pnpm --dir app/desktop exec playwright install chromium'
-        : null;
-    },
-  ],
+  ['playwright-chromium', () => probePlaywright('chromium')],
+  ['playwright-webkit', () => probePlaywright('webkit')],
 ]);
+
+function probePlaywright(browser) {
+  const playwright = probeCommand('pnpm', [
+    '--dir',
+    'app/desktop',
+    'exec',
+    'playwright',
+    '--version',
+  ]);
+  return playwright
+    ? `Playwright is unavailable; run pnpm install --frozen-lockfile and pnpm --dir app/desktop exec playwright install ${browser}`
+    : null;
+}
 
 function checkAvailability(group) {
   if (group.runner.startsWith('macos') && platform !== 'darwin') {

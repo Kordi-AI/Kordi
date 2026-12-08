@@ -142,6 +142,19 @@ test('platform-bound groups use macOS runners and portable groups use Linux', ()
   assert.equal(groups.get('hygiene').always, true);
 });
 
+test('check:visual compares Chromium and every WebKit project in one run', () => {
+  const visual = loadInventory().groups.find((group) => group.id === 'visual');
+  assert.equal(visual.command, 'pnpm check:visual');
+  assert.equal(scripts['check:visual'], "pnpm --dir app/desktop test:visual --project chromium --project 'webkit-*'");
+  assert.ok(visual.prerequisites.includes('playwright-chromium'));
+  assert.ok(visual.prerequisites.includes('playwright-webkit'));
+  // WebKit-only focus and layout regressions these projects caught must stay covered.
+  const config = readFileSync(path.join(repoRoot, 'app/desktop/playwright.visual.config.ts'), 'utf8');
+  for (const project of ['webkit-emoji-picker', 'webkit-focus', 'webkit-start-chat', 'webkit-pinned-stack', 'webkit-group-info']) {
+    assert.match(config, new RegExp(`name: '${project}'`), project);
+  }
+});
+
 test('check:ios compiles the shared Kordi Beta scheme unsigned for the simulator', () => {
   const scheme = path.join(repoRoot, 'app/ios/Kordi.xcodeproj/xcshareddata/xcschemes/Kordi Beta.xcscheme');
   assert.ok(existsSync(scheme), 'shared Kordi Beta scheme must exist');
