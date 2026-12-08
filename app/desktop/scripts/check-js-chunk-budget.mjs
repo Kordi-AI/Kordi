@@ -158,7 +158,8 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // labels, Settings and Grounding spacing) adds about 1.7 kB (6085.7 kB measured locally), so it moves to
 // 6.087 MB.
 // Keeping Add people steady while Grounding loads measures 6087.01 kB in the browser test build.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_088_000;
+// The Beta 14 What's New entry brings the unsigned desktop build to 6088.10 kB, so it moves to 6.090 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_090_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
