@@ -6,6 +6,26 @@ export type WhatsNewHighlight = {
 };
 
 export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.14': [
+    {
+      category: 'Workspace',
+      title: 'Every page matches Chats',
+      detail: 'Contacts, Agent Chats, Factory, Digest, Grounding and Settings now share the same sidebar alignment, search and headers.',
+      kind: 'general',
+    },
+    {
+      category: 'Invites',
+      title: 'Clearer invite links on every device',
+      detail: 'Invite pages offer Kordi for Mac, iPhone or the web and explain expired or full links. On iPhone, kordi.ai links open right in the app.',
+      kind: 'collaboration',
+    },
+    {
+      category: 'Chats',
+      title: 'Steadier chats and faster restores',
+      detail: 'Opening the keyboard on iPhone keeps your place in a chat. On Mac, large personal agent histories reopen faster and menus keep steady focus.',
+      kind: 'general',
+    },
+  ],
   '0.0.2-beta.13': [
     {
       category: 'Chats',

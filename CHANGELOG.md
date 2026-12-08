@@ -4,6 +4,38 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.14] - 2026-12-07
+
+### Changed
+
+- Contacts, Agent Chats, Factory, Digest, Grounding and Settings on Mac and
+  web now match the Chats layout, with aligned sidebar rows, search, header
+  bars and section titles ([#2674]).
+- Group and app invite pages now offer the right Kordi for each visitor's
+  device (Mac download, iPhone or iPad TestFlight beta, or the web) and
+  explain when a link has expired, been reset, or belongs to a full group
+  ([#2669]).
+- On iPhone, tapping a kordi.ai group invite or shared document link opens
+  the Kordi app directly. If you tap an invite before signing in, Kordi
+  completes it once you sign in ([#2666]).
+- Reopening your personal agent's chats with large message histories is
+  faster on Mac ([#2686]).
+
+### Fixed
+
+- On iPhone, opening the keyboard keeps the latest messages visible above it
+  instead of leaving them behind the keyboard or failing to position the chat
+  ([#2670]).
+- On iPhone, opening or closing the keyboard while reading older messages
+  keeps your place on the same message ([#2673]).
+- On Mac, pressing Escape in the Start a chat menu returns focus to +, and
+  clicking Back focuses the first menu option ([#2680]).
+- In Group Details on Mac and web, the Add people panel, Search field and Add
+  button stay in place as From Grounding suggestions load ([#2682]).
+- On Mac, pressing Escape in the pinned messages dialog returns focus to
+  View all, and renaming a group in Group Info no longer shifts the members
+  line ([#2684]).
+
 ## [0.0.2-beta.13] - 2026-12-06
 
 ### Changed
@@ -1130,7 +1162,8 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta13...HEAD
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta14...HEAD
+[0.0.2-beta.14]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta13...V0.0.2.beta14
 [0.0.2-beta.13]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...V0.0.2.beta13
 [0.0.2-beta.12]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...V0.0.2.beta12
 [0.0.2-beta.11]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta10...V0.0.2.beta11
@@ -1643,3 +1676,12 @@ This release is the comparison baseline for beta.8. See the
 [#2655]: https://github.com/Kordi-AI/Kordi/pull/2655
 [#2658]: https://github.com/Kordi-AI/Kordi/pull/2658
 [#2662]: https://github.com/Kordi-AI/Kordi/pull/2662
+[#2666]: https://github.com/Kordi-AI/Kordi/pull/2666
+[#2669]: https://github.com/Kordi-AI/Kordi/pull/2669
+[#2670]: https://github.com/Kordi-AI/Kordi/pull/2670
+[#2673]: https://github.com/Kordi-AI/Kordi/pull/2673
+[#2674]: https://github.com/Kordi-AI/Kordi/pull/2674
+[#2680]: https://github.com/Kordi-AI/Kordi/pull/2680
+[#2682]: https://github.com/Kordi-AI/Kordi/pull/2682
+[#2684]: https://github.com/Kordi-AI/Kordi/pull/2684
+[#2686]: https://github.com/Kordi-AI/Kordi/pull/2686
