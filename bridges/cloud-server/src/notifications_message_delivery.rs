@@ -9,6 +9,62 @@ use super::{
     MESSAGE_DELIVERY_RETRY_AFTER_SECONDS,
 };
 
+pub(super) struct MessageAttentionContext {
+    pub(super) sender_display_name: String,
+    pub(super) conversation_kind: String,
+    pub(super) group_title: Option<String>,
+    pub(super) image_attachment_count: i64,
+    pub(super) thread_root_id: Option<Uuid>,
+}
+
+pub(super) async fn load_message_attention_context(
+    pool: &PgPool,
+    message: &MessageSnapshot,
+    recipient: &str,
+) -> Result<Option<MessageAttentionContext>, sqlx_core::Error> {
+    let row = query_as(
+        "SELECT COALESCE(sender.display_name, 'Kordi'), conversation.kind, \
+                COALESCE(NULLIF(BTRIM(conversation.group_title), ''), \
+                         NULLIF(BTRIM(conversation.shared_title), '')), \
+                (SELECT COUNT(*) \
+                 FROM cloud_chat_message_attachments message_attachment \
+                 JOIN cloud_attachments attachment \
+                   ON attachment.attachment_id = message_attachment.attachment_id \
+                 WHERE message_attachment.message_id = $3 \
+                   AND LOWER(COALESCE(attachment.content_type, '')) LIKE 'image/%'), \
+                (SELECT thread_root_message_id FROM cloud_chat_messages WHERE message_id=$3) \
+         FROM cloud_chat_conversations conversation \
+         JOIN cloud_accounts sender ON sender.account_id = $1 \
+         JOIN cloud_chat_conversation_members member \
+           ON member.conversation_id = conversation.conversation_id \
+          AND member.account_id = $4 AND member.membership_state = 'active' \
+         WHERE conversation.conversation_id = $2",
+    )
+    .bind(&message.sender_account_id)
+    .bind(message.conversation_id)
+    .bind(message.id)
+    .bind(recipient)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(
+        |(
+            sender_display_name,
+            conversation_kind,
+            group_title,
+            image_attachment_count,
+            thread_root_id,
+        )| {
+            MessageAttentionContext {
+                sender_display_name,
+                conversation_kind,
+                group_title,
+                image_attachment_count,
+                thread_root_id,
+            }
+        },
+    ))
+}
+
 pub(super) async fn register_message_notification_events(
     pool: &PgPool,
     message: &MessageSnapshot,
@@ -113,6 +169,13 @@ pub(super) async fn reconcile_message_deliveries(
            AND delivery.accepted_at IS NULL AND delivery.failed_at IS NULL \
            AND ((delivery.attempt_count >= $3 AND delivery.last_attempt_at IS NOT NULL \
                  AND delivery.last_attempt_at < NOW() - ($4 * INTERVAL '1 second')) OR \
+                NOT EXISTS (SELECT 1 FROM cloud_message_notification_events event \
+                            JOIN cloud_chat_conversation_members member \
+                              ON member.conversation_id = event.conversation_id \
+                             AND member.account_id = event.recipient_account_id \
+                             AND member.membership_state = 'active' \
+                            WHERE event.recipient_account_id = delivery.recipient_account_id \
+                              AND event.message_id = delivery.message_id) OR \
                 NOT EXISTS (SELECT 1 FROM cloud_apns_push_tokens push \
                             JOIN cloud_devices device ON device.device_id = push.device_id \
                             WHERE push.device_id = delivery.device_id \

@@ -8279,16 +8279,19 @@ final class AppModel: ObservableObject {
     }
 
     #if DEBUG
-    func installNotificationCleanupPreviewMessages() {
-        guard previewMode else { return }
-        for (conversationID, count) in [("person:acct_maya", 3), ("person:acct_ethan", 1)] {
-            guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { continue }
+    @discardableResult
+    func installNotificationCleanupPreviewMessages() -> [ConversationSummary] {
+        guard previewMode else { return [] }
+        let previews = [("person:acct_maya", 3), ("person:acct_ethan", 1), ("group:mobile", 1)]
+        return previews.compactMap { conversationID, count in
+            guard let index = conversations.firstIndex(where: { $0.id == conversationID }) else { return nil }
             let conversation = conversations[index]
+            let author = conversation.kind == .group ? "Maya Chen" : conversation.displayName
             let messages = (1...count).map { number in
                 ChatMessage(
-                    id: "notification-preview-\(conversation.peerAccountId)-\(number)",
+                    id: "notification-preview-\(conversation.id)-\(number)",
                     conversationId: conversation.id, conversationSequence: Int64(number),
-                    author: .person, authorName: conversation.displayName,
+                    author: .person, authorName: author,
                     text: "Notification test \(number) of \(count)", createdAt: Date().addingTimeInterval(Double(number)),
                     deliveryState: .sent, errorMessage: nil, requestMessageId: nil
                 )
@@ -8298,6 +8301,7 @@ final class AppModel: ObservableObject {
             conversations[index].unreadCount = count
             conversations[index].lastMessage = messages.last?.text ?? ""
             conversations[index].lastActivityAt = messages.last?.createdAt ?? Date()
+            return conversations[index]
         }
     }
 

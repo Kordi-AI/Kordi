@@ -156,6 +156,9 @@ DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
 # Organization tests (docs/development/organizations.md) follow the same rule.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --lib organizations:: -- --test-threads=1
+# Message notification labels use current conversation and membership rows.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib notifications::message::tests::group_title_lookup_uses_current_state_for_active_members_only -- --exact
 # Resource pool tests (docs/development/resource-pools.md): admission under
 # concurrency, settlement, silent exhaustion, per-organization routing, and
 # usage pauses and snapshots for Settings.
