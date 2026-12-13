@@ -52,26 +52,23 @@ impl SupportService {
 }
 
 pub fn spawn_ticket_worker(state: Arc<crate::server::ServerState>) {
-    let Some(service) = state.support().cloned() else {
-        return;
-    };
-    if !service.mail_delivery_enabled() {
+    let mailer = state.support().and_then(|service| service.mailer.clone());
+    if mailer.is_none() {
         println!("Kordi support tickets are durable; email delivery is disabled until SMTP is configured");
-        return;
     }
 
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         loop {
             interval.tick().await;
+            if let Err(error) = tickets::expire_exhausted_notifications(state.db_pool()).await {
+                eprintln!("[support] expire exhausted notifications: {error}");
+            }
+            let Some(mailer) = mailer.as_deref() else {
+                continue;
+            };
             for _ in 0..10 {
-                let delivered = match tickets::deliver_ticket(
-                    state.db_pool(),
-                    service.mailer.as_ref().expect("mailer checked above"),
-                    None,
-                )
-                .await
-                {
+                let delivered = match tickets::deliver_ticket(state.db_pool(), mailer, None).await {
                     Ok(value) => value,
                     Err(error) => {
                         eprintln!("[support] ticket delivery worker: {error}");

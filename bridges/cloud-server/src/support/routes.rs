@@ -353,9 +353,22 @@ async fn create_support_ticket(
 mod tests {
     use super::{
         clean_diagnostic, clean_required, clean_subject, should_schedule_immediate_delivery,
-        support_ticket_metadata, SupportDiagnostics, SupportSubmissionConsent,
+        support_ticket_metadata, ticket_response, SupportDiagnostics, SupportSubmissionConsent,
     };
     use crate::support::tickets::StoredSupportTicket;
+
+    #[test]
+    fn failed_delivery_keeps_the_ticket_receipt() {
+        let response = ticket_response(StoredSupportTicket {
+            ticket_id: "support_fixture".into(),
+            created_at: "2026-01-01T00:00:00+00:00".into(),
+            notification_status: "failed".into(),
+            created: false,
+        });
+
+        assert_eq!(response.status, "received");
+        assert_eq!(response.notification_status, "failed");
+    }
 
     #[test]
     fn ticket_text_is_trimmed_and_bounded() {

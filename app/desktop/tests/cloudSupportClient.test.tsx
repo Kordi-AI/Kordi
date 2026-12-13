@@ -56,7 +56,7 @@ test('support ticket status is restored by account-scoped submission identity', 
         status: 'received',
         createdAt: '2026-08-04T00:00:00Z',
         created: false,
-        notificationStatus: 'sent',
+        notificationStatus: 'failed',
       },
     }), {
       status: 200,
@@ -72,7 +72,8 @@ test('support ticket status is restored by account-scoped submission identity', 
   );
 
   assert.equal(result?.ticketId, 'support_restored');
-  assert.equal(result?.notificationStatus, 'sent');
+  assert.equal(result?.status, 'received');
+  assert.equal(result?.notificationStatus, 'failed');
   assert.equal(
     calls[0]?.url,
     'http://srv/v1/cloud/support/tickets/by-submission/desktop%3Amodel-proposal%3Aabc%3A123',
