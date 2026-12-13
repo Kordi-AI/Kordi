@@ -14,6 +14,8 @@ import { transcriptLoadingNotice } from '../src/features/chat/transcriptLoadingN
 
 let ChatSessionPane: typeof import('../src/pages/chatsPage.sessionPane').ChatSessionPane;
 let root: Root | null = null;
+const animationFrames = new Map<number, FrameRequestCallback>();
+let nextFrameId = 0;
 
 function installDom() {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -34,10 +36,12 @@ function installDom() {
   target.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
   target.IS_REACT_ACT_ENVIRONMENT = true;
 
-  const requestAnimationFrame = (callback: FrameRequestCallback) => (
-    dom.window.setTimeout(() => callback(Date.now()), 0)
-  );
-  const cancelAnimationFrame = (id: number) => dom.window.clearTimeout(id);
+  const requestAnimationFrame = (callback: FrameRequestCallback) => {
+    const id = ++nextFrameId;
+    animationFrames.set(id, callback);
+    return id;
+  };
+  const cancelAnimationFrame = (id: number) => { animationFrames.delete(id); };
   target.requestAnimationFrame = requestAnimationFrame;
   target.cancelAnimationFrame = cancelAnimationFrame;
   dom.window.requestAnimationFrame = requestAnimationFrame;
@@ -97,10 +101,17 @@ function sessionPane(
 }
 
 async function flush() {
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
+  // Drain the initial tail alignment before measuring renders from a prop update.
+  for (let frame = 0; animationFrames.size; frame += 1) {
+    assert.ok(frame < 20, 'Transcript animation frames should settle');
+    await act(async () => {
+      for (const id of [...animationFrames.keys()]) {
+        const callback = animationFrames.get(id);
+        animationFrames.delete(id);
+        callback?.(Date.now());
+      }
+    });
+  }
 }
 
 test.before(async () => {
@@ -112,6 +123,7 @@ test.before(async () => {
 test.afterEach(async () => {
   if (root) await act(async () => root?.unmount());
   root = null;
+  animationFrames.clear();
   document.body.innerHTML = '';
   clearChatPerformanceRecords();
 });
