@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use a2::{
     request::payload::PayloadLike, Error as ApnsError, NotificationOptions, Priority, PushType,
 };
@@ -22,8 +24,9 @@ use content::{
     is_notifiable_message, message_event_id, message_preview, notification_sender_display_name,
 };
 use delivery::{
-    finish_message_notification_event, mark_message_delivery_finished,
-    reconcile_message_deliveries, register_message_notification_events,
+    finish_message_notification_event, load_message_attention_context,
+    mark_message_delivery_finished, reconcile_message_deliveries,
+    register_message_notification_events,
 };
 
 const MESSAGE_CATEGORY: &str = "KORDI_MESSAGE";
@@ -46,6 +49,7 @@ pub struct MessageAttentionEvent {
     pub message_sequence: i64,
     pub thread_root_id: Option<Uuid>,
     pub conversation_kind: String,
+    pub group_title: Option<String>,
     pub sender_display_name: String,
     pub preview_kind: String,
     pub preview_text: String,
@@ -55,7 +59,7 @@ pub struct MessageAttentionEvent {
 #[derive(Debug, Serialize)]
 struct MessagePushAlert<'a> {
     title: &'a str,
-    body: &'a str,
+    body: Cow<'a, str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -103,6 +107,50 @@ impl PayloadLike for MessagePushPayload<'_> {
 
     fn get_options(&self) -> &NotificationOptions<'_> {
         &self.options
+    }
+}
+
+fn message_push_payload<'a>(
+    preferences: &'a MessageDevicePreferences,
+    event: &'a MessageAttentionEvent,
+    session_id: &'a str,
+    message_id: &'a str,
+    options: NotificationOptions<'a>,
+) -> MessagePushPayload<'a> {
+    let alert = if !preferences.previews_enabled {
+        MessagePushAlert {
+            title: "Kordi",
+            body: "New message".into(),
+        }
+    } else if event.conversation_kind == "group" {
+        MessagePushAlert {
+            title: event.group_title.as_deref().unwrap_or("Group message"),
+            body: format!("{}: {}", event.sender_display_name, event.preview_text).into(),
+        }
+    } else {
+        MessagePushAlert {
+            title: &event.sender_display_name,
+            body: event.preview_text.as_str().into(),
+        }
+    };
+    MessagePushPayload {
+        aps: MessagePushAps {
+            alert,
+            badge: preferences
+                .badge_enabled
+                .then_some(event.absolute_unread_count),
+            sound: preferences.sound_enabled.then_some("default"),
+            category: MESSAGE_CATEGORY,
+            thread_id: session_id,
+        },
+        notification_type: "message",
+        account_id: &event.account_id,
+        session_id,
+        message_id,
+        message_sequence: event.message_sequence,
+        thread_root_id: event.thread_root_id.map(|id| id.to_string()),
+        options,
+        device_token: &preferences.device_token,
     }
 }
 
@@ -200,27 +248,7 @@ impl PushNotificationService {
     ) -> Result<(), sqlx_core::Error> {
         reconcile_message_deliveries(pool, recipient, message.id, &self.environment).await?;
 
-        let context: Option<(String, String, i64, Option<Uuid>)> = query_as(
-            "SELECT COALESCE(sender.display_name, 'Kordi'), conversation.kind, \
-                    (SELECT COUNT(*) \
-                     FROM cloud_chat_message_attachments message_attachment \
-                     JOIN cloud_attachments attachment \
-                       ON attachment.attachment_id = message_attachment.attachment_id \
-                     WHERE message_attachment.message_id = $3 \
-                       AND LOWER(COALESCE(attachment.content_type, '')) LIKE 'image/%'), \
-                    (SELECT thread_root_message_id FROM cloud_chat_messages WHERE message_id=$3) \
-             FROM cloud_chat_conversations conversation \
-             JOIN cloud_accounts sender ON sender.account_id = $1 \
-             WHERE conversation.conversation_id = $2",
-        )
-        .bind(&message.sender_account_id)
-        .bind(message.conversation_id)
-        .bind(message.id)
-        .fetch_optional(pool)
-        .await?;
-        let Some((sender_display_name, conversation_kind, image_attachment_count, thread_root_id)) =
-            context
-        else {
+        let Some(context) = load_message_attention_context(pool, message, recipient).await? else {
             return Ok(());
         };
         let mut unread_count = 0i64;
@@ -239,17 +267,19 @@ impl PushNotificationService {
             }
             after = summaries.last().map(|summary| summary.conversation_id);
         }
-        let sender_display_name = notification_sender_display_name(message, sender_display_name);
+        let sender_display_name =
+            notification_sender_display_name(message, context.sender_display_name);
         let (preview_kind, preview_text) =
-            message_preview(message, image_attachment_count.max(0) as usize);
+            message_preview(message, context.image_attachment_count.max(0) as usize);
         let event = MessageAttentionEvent {
             event_id: message_event_id(recipient, message.id),
             account_id: recipient.to_string(),
             session_id: message.conversation_id,
             message_id: message.id,
             message_sequence: message.conversation_sequence,
-            thread_root_id,
-            conversation_kind,
+            thread_root_id: context.thread_root_id,
+            conversation_kind: context.conversation_kind,
+            group_title: context.group_title,
             sender_display_name,
             preview_kind,
             preview_text,
@@ -309,6 +339,9 @@ impl PushNotificationService {
                    AND attempt_count < $5 \
                    AND (last_attempt_at IS NULL OR \
                         last_attempt_at < NOW() - ($6 * INTERVAL '1 second')) \
+                   AND EXISTS (SELECT 1 FROM cloud_chat_conversation_members member \
+                               WHERE member.conversation_id = $7 AND member.account_id = $1 \
+                                 AND member.membership_state = 'active') \
                  RETURNING attempt_count",
             )
             .bind(recipient)
@@ -317,6 +350,7 @@ impl PushNotificationService {
             .bind(preferences.attempt_count)
             .bind(MESSAGE_DELIVERY_ATTEMPTS)
             .bind(MESSAGE_DELIVERY_RETRY_AFTER_SECONDS)
+            .bind(message.conversation_id)
             .fetch_optional(pool)
             .await?;
             let Some((attempt_count,)) = claimed else {
@@ -381,44 +415,19 @@ impl PushNotificationService {
         let event_id = event.event_id.to_string();
         let session_id = event.session_id.to_string();
         let message_id = event.message_id.to_string();
-        let private_preview = "New message";
-        let private_title = "Kordi";
-        let payload = MessagePushPayload {
-            aps: MessagePushAps {
-                alert: MessagePushAlert {
-                    title: if preferences.previews_enabled {
-                        &event.sender_display_name
-                    } else {
-                        private_title
-                    },
-                    body: if preferences.previews_enabled {
-                        &event.preview_text
-                    } else {
-                        private_preview
-                    },
-                },
-                badge: preferences
-                    .badge_enabled
-                    .then_some(event.absolute_unread_count),
-                sound: preferences.sound_enabled.then_some("default"),
-                category: MESSAGE_CATEGORY,
-                thread_id: &session_id,
-            },
-            notification_type: "message",
-            account_id: &event.account_id,
-            session_id: &session_id,
-            message_id: &message_id,
-            message_sequence: event.message_sequence,
-            thread_root_id: event.thread_root_id.map(|id| id.to_string()),
-            options: NotificationOptions {
+        let payload = message_push_payload(
+            preferences,
+            event,
+            &session_id,
+            &message_id,
+            NotificationOptions {
                 apns_id: Some(&event_id),
                 apns_push_type: Some(PushType::Alert),
                 apns_priority: Some(Priority::High),
                 apns_topic: Some(&self.application_topic),
                 ..Default::default()
             },
-            device_token: &preferences.device_token,
-        };
+        );
         self.client.send(payload).await.map(|_| ())
     }
 }

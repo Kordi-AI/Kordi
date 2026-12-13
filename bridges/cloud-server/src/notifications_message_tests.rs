@@ -230,58 +230,181 @@ fn agent_notifications_use_the_agent_display_name() {
     );
 }
 
-#[test]
-fn message_payload_uses_absolute_badge_thread_and_opaque_routing_fields() {
-    let event = MessageAttentionEvent {
+fn attention_event(kind: &str, group_title: Option<&str>) -> MessageAttentionEvent {
+    MessageAttentionEvent {
         event_id: Uuid::now_v7(),
         account_id: "recipient".to_string(),
         session_id: Uuid::now_v7(),
         message_id: Uuid::now_v7(),
         message_sequence: 8,
         thread_root_id: Some(Uuid::now_v7()),
-        conversation_kind: "direct".to_string(),
+        conversation_kind: kind.to_string(),
+        group_title: group_title.map(str::to_string),
         sender_display_name: "Maya".to_string(),
         preview_kind: "text".to_string(),
         preview_text: "Hello".to_string(),
         absolute_unread_count: 5,
+    }
+}
+
+fn attention_payload(event: &MessageAttentionEvent, previews_enabled: bool) -> Value {
+    let preferences = MessageDevicePreferences {
+        device_id: "test-device".to_string(),
+        device_token: "test-token".to_string(),
+        sound_enabled: true,
+        previews_enabled,
+        badge_enabled: true,
+        attempt_count: 0,
     };
-    let event_id = event.event_id.to_string();
     let session_id = event.session_id.to_string();
     let message_id = event.message_id.to_string();
-    let payload = MessagePushPayload {
-        aps: MessagePushAps {
-            alert: MessagePushAlert {
-                title: "Maya",
-                body: "Hello",
-            },
-            badge: Some(5),
-            sound: Some("default"),
-            category: MESSAGE_CATEGORY,
-            thread_id: &session_id,
-        },
-        notification_type: "message",
-        account_id: "recipient",
-        session_id: &session_id,
-        message_id: &message_id,
-        message_sequence: event.message_sequence,
-        thread_root_id: event.thread_root_id.map(|id| id.to_string()),
-        options: NotificationOptions {
-            apns_id: Some(&event_id),
-            ..Default::default()
-        },
-        device_token: "token",
-    };
-    let value: Value = serde_json::from_str(&payload.to_json_string().unwrap()).unwrap();
+    let payload = message_push_payload(
+        &preferences,
+        event,
+        &session_id,
+        &message_id,
+        NotificationOptions::default(),
+    );
+    serde_json::from_str(&payload.to_json_string().unwrap()).unwrap()
+}
+
+#[test]
+fn message_payload_uses_absolute_badge_thread_and_opaque_routing_fields() {
+    let event = attention_event("group", Some("Weekend Plans"));
+    let value = attention_payload(&event, true);
     assert_eq!(value["aps"]["badge"], 5);
+    assert_eq!(value["aps"]["sound"], "default");
     assert_eq!(value["aps"]["category"], MESSAGE_CATEGORY);
-    assert_eq!(value["aps"]["thread-id"], session_id);
+    assert_eq!(value["aps"]["thread-id"], event.session_id.to_string());
+    assert_eq!(value["session_id"], event.session_id.to_string());
     assert_eq!(
         value["thread_root_id"],
         event.thread_root_id.unwrap().to_string()
     );
     assert_eq!(value["notification_type"], "message");
-    assert_eq!(value["message_id"], message_id);
+    assert_eq!(value["message_id"], event.message_id.to_string());
     assert_eq!(value["message_sequence"], 8);
+}
+
+#[test]
+fn group_alert_puts_the_conversation_first_and_keeps_the_sender_in_the_body() {
+    let event = attention_event("group", Some("Weekend Plans"));
+    let grouped = attention_payload(&event, true);
+    assert_eq!(
+        grouped["aps"]["alert"],
+        json!({"title": "Weekend Plans", "body": "Maya: Hello"})
+    );
+    let unnamed = attention_payload(&attention_event("group", None), true);
+    assert_eq!(
+        unnamed["aps"]["alert"],
+        json!({"title": "Group message", "body": "Maya: Hello"})
+    );
+    let direct = attention_payload(&attention_event("direct", None), true);
+    assert_eq!(
+        direct["aps"]["alert"],
+        json!({"title": "Maya", "body": "Hello"})
+    );
+    assert_ne!(grouped["aps"]["thread-id"], direct["aps"]["thread-id"]);
+}
+
+#[test]
+fn support_and_agent_alerts_keep_the_sender_as_the_title() {
+    for (kind, sender) in [("direct", "Kordi Support"), ("ai", "Research Agent")] {
+        let mut event = attention_event(kind, Some("Unused title"));
+        event.sender_display_name = sender.to_string();
+        assert_eq!(
+            attention_payload(&event, true)["aps"]["alert"],
+            json!({"title": sender, "body": "Hello"})
+        );
+    }
+}
+
+#[test]
+fn hidden_alerts_omit_the_sender_group_title_and_message() {
+    for (kind, group_title) in [("direct", None), ("group", Some("Weekend Plans"))] {
+        let event = attention_event(kind, group_title);
+        let value = attention_payload(&event, false);
+        assert_eq!(
+            value["aps"]["alert"],
+            json!({"title": "Kordi", "body": "New message"})
+        );
+        assert_eq!(value["aps"]["thread-id"], event.session_id.to_string());
+        let wire = value.to_string();
+        for private_value in ["Maya", "Weekend Plans", "Hello"] {
+            assert!(!wire.contains(private_value));
+        }
+    }
+}
+
+#[tokio::test]
+async fn group_title_lookup_uses_current_state_for_active_members_only() {
+    use crate::common_ground::tests::db_fixture::{account, pool};
+
+    let Some(pool) = pool().await else { return };
+    let mut message = message(json!({"blocks": []}), 0);
+    message.sender_account_id = account(&pool, "Carol").await;
+    let recipient = account(&pool, "Recipient").await;
+    query(
+        "INSERT INTO cloud_chat_conversations \
+         (conversation_id, kind, shared_title, group_title, created_by_account_id, \
+          client_operation_id, creation_fingerprint) VALUES ($1, 'group', 'main', $2, $3, $4, 'fixture')",
+    )
+    .bind(message.conversation_id)
+    .bind("Weekend Plans")
+    .bind(&message.sender_account_id)
+    .bind(Uuid::new_v4())
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(load_message_attention_context(&pool, &message, &recipient)
+        .await
+        .unwrap()
+        .is_none());
+
+    query(
+        "INSERT INTO cloud_chat_conversation_members (conversation_id, account_id) VALUES ($1, $2)",
+    )
+    .bind(message.conversation_id)
+    .bind(&recipient)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let original = load_message_attention_context(&pool, &message, &recipient)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.group_title.as_deref(), Some("Weekend Plans"));
+
+    query("UPDATE cloud_chat_conversations SET group_title = $2 WHERE conversation_id = $1")
+        .bind(message.conversation_id)
+        .bind("Sunday Brunch")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let renamed = load_message_attention_context(&pool, &message, &recipient)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut event = attention_event(&renamed.conversation_kind, renamed.group_title.as_deref());
+    event.sender_display_name = renamed.sender_display_name;
+    assert_eq!(
+        attention_payload(&event, true)["aps"]["alert"],
+        json!({"title": "Sunday Brunch", "body": "Carol: Hello"})
+    );
+
+    query(
+        "UPDATE cloud_chat_conversation_members SET membership_state = 'removed' \
+         WHERE conversation_id = $1 AND account_id = $2",
+    )
+    .bind(message.conversation_id)
+    .bind(&recipient)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(load_message_attention_context(&pool, &message, &recipient)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[test]

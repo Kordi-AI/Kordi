@@ -133,26 +133,17 @@ final class KordiNotificationCoordinator: ObservableObject {
         guard let model, model.isPreviewMode, !notificationCleanupPreviewScheduled,
               ProcessInfo.processInfo.arguments.contains("--preview-notification-cleanup") else { return }
         notificationCleanupPreviewScheduled = true
-        model.installNotificationCleanupPreviewMessages()
+        let conversations = model.installNotificationCleanupPreviewMessages()
         await requestAuthorization(registerIfAllowed: false)
         guard authorizationState.canRegisterForRemoteNotifications,
               let accountID = model.account?.accountId else { return }
         let center = UNUserNotificationCenter.current()
         var delay: TimeInterval = 30
-        for conversationID in ["person:acct_maya", "person:acct_ethan"] {
-            guard let conversation = model.conversations.first(where: { $0.id == conversationID }) else { continue }
-            for message in model.messagesByConversation[conversationID] ?? [] {
-                let content = UNMutableNotificationContent()
-                content.title = conversation.displayName
-                content.body = message.text
-                content.sound = .default
-                content.categoryIdentifier = Self.messageCategory
-                content.threadIdentifier = conversation.sessionId
-                content.userInfo = [
-                    "notification_type": "message", "account_id": accountID,
-                    "session_id": conversation.sessionId, "message_id": message.id,
-                    "message_sequence": message.conversationSequence ?? 0
-                ]
+        for conversation in conversations {
+            for message in model.messagesByConversation[conversation.id] ?? [] {
+                let content = Self.localMessageContent(
+                    message, in: conversation, accountID: accountID, previewsEnabled: previewsEnabled
+                )
                 do {
                     try await center.add(UNNotificationRequest(
                         identifier: message.id, content: content,
@@ -165,6 +156,34 @@ final class KordiNotificationCoordinator: ObservableObject {
                 delay += 2
             }
         }
+    }
+
+    static func localMessageContent(
+        _ message: ChatMessage,
+        in conversation: ConversationSummary,
+        accountID: String,
+        previewsEnabled: Bool
+    ) -> UNMutableNotificationContent {
+        let content = UNMutableNotificationContent()
+        if !previewsEnabled {
+            content.title = "Kordi"
+            content.body = "New message"
+        } else if conversation.kind == .group {
+            content.title = conversation.ownerDisplayName?.nonEmpty ?? conversation.displayName.nonEmpty ?? "Group message"
+            content.body = "\(message.authorName.nonEmpty ?? "Kordi"): \(message.text)"
+        } else {
+            content.title = message.authorName.nonEmpty ?? conversation.displayName
+            content.body = message.text
+        }
+        content.sound = .default
+        content.categoryIdentifier = Self.messageCategory
+        content.threadIdentifier = conversation.sessionId
+        content.userInfo = [
+            "notification_type": "message", "account_id": accountID,
+            "session_id": conversation.sessionId, "message_id": message.id,
+            "message_sequence": message.conversationSequence ?? 0
+        ]
+        return content
     }
     #endif
 

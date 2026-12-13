@@ -201,6 +201,46 @@ struct MessageNotificationCleanupTests {
         model.markConversationOpened(conversation)
         #expect(model.isMessageNotificationRead(notification))
     }
+
+    @Test @MainActor func localPreviewMatchesGroupAndDirectPushFormatting() throws {
+        let model = try model()
+        let conversations = model.installNotificationCleanupPreviewMessages()
+        let group = try #require(conversations.first { $0.kind == .group })
+        let direct = try #require(conversations.first { $0.id == "person:acct_maya" })
+        let groupMessage = try #require(model.messagesByConversation[group.id]?.first)
+        let directMessage = try #require(model.messagesByConversation[direct.id]?.first)
+
+        let groupAlert = KordiNotificationCoordinator.localMessageContent(
+            groupMessage, in: group, accountID: "acct_me", previewsEnabled: true
+        )
+        let directAlert = KordiNotificationCoordinator.localMessageContent(
+            directMessage, in: direct, accountID: "acct_me", previewsEnabled: true
+        )
+        #expect(groupAlert.title == "Mobile builders")
+        #expect(groupAlert.body == "Maya Chen: Notification test 1 of 1")
+        #expect(directAlert.title == "Maya Chen")
+        #expect(directAlert.body == "Notification test 1 of 3")
+        #expect(groupAlert.threadIdentifier == group.sessionId)
+        #expect(directAlert.threadIdentifier == direct.sessionId)
+        #expect(groupAlert.threadIdentifier != directAlert.threadIdentifier)
+        let groupRoute = try #require(KordiMessageNotificationPayload(groupAlert.userInfo))
+        #expect(groupRoute.sessionID == group.sessionId)
+        #expect(groupRoute.messageID == groupMessage.id)
+    }
+
+    @Test @MainActor func localPreviewHidesNamesAndMessageWhenPreviewsAreDisabled() throws {
+        let model = try model()
+        for conversation in model.installNotificationCleanupPreviewMessages() {
+            let previewMessage = try #require(model.messagesByConversation[conversation.id]?.first)
+            let content = KordiNotificationCoordinator.localMessageContent(
+                previewMessage, in: conversation, accountID: "acct_me", previewsEnabled: false
+            )
+            #expect(content.title == "Kordi")
+            #expect(content.body == "New message")
+            #expect(content.threadIdentifier == conversation.sessionId)
+            #expect(content.userInfo["message_id"] as? String == previewMessage.id)
+        }
+    }
 }
 
 private final class NotificationCleanupURLProtocol: URLProtocol {
