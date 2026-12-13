@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { performance } from 'node:perf_hooks';
 import { test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -129,14 +128,15 @@ test('keeps underscores within mention names intact', () => {
 
 test('renders long unfinished emphasis without repeated suffix scans', () => {
   const text = '*word '.repeat(8000);
-  const startedAt = performance.now();
+  const startedAt = process.cpuUsage();
   const html = render(text);
-  const elapsedMs = performance.now() - startedAt;
+  const { user, system } = process.cpuUsage(startedAt);
+  const cpuMs = (user + system) / 1000;
 
   assert.equal(visibleText(html), text.trimEnd());
   assert.doesNotMatch(html, /<strong\b|<em\b/);
-  // A generous ceiling for CI still catches the previous multi-second stall.
-  assert.ok(elapsedMs < 2000, `Unfinished emphasis took ${elapsedMs.toFixed(0)} ms to render`);
+  // Measure render work independently of time other test workers spend on the CPU.
+  assert.ok(cpuMs < 2000, `Unfinished emphasis used ${cpuMs.toFixed(0)} ms of CPU time`);
 });
 
 test('keeps valid links after unmatched and mixed emphasis markers', () => {
