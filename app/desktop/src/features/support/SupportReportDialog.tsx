@@ -125,7 +125,7 @@ export function SupportReportDialog({
   });
   const [error, setError] = useState('');
   const [ticketId, setTicketId] = useState('');
-  const submissionIdRef = useRef<string | null>(null);
+  const lastSubmissionRef = useRef<CloudSupportTicketInput | null>(null);
   const canReview = Boolean(draft.subject.trim() && draft.description.trim());
   const busy = stage === 'sending';
 
@@ -144,15 +144,24 @@ export function SupportReportDialog({
     if (!permissionGranted || busy) return;
     setStage('sending');
     setError('');
-    submissionIdRef.current ??= clientSubmissionId();
     try {
-      const result = await onSubmit(buildSupportTicketInput({
+      const input = buildSupportTicketInput({
         draft,
         sessionId,
         permissionGranted,
         diagnostics,
-        clientSubmissionId: submissionIdRef.current,
-      }));
+        clientSubmissionId: clientSubmissionId(),
+      });
+      const previous = lastSubmissionRef.current;
+      const sameReport = previous?.category === input.category
+        && previous.subject === input.subject
+        && previous.description === input.description
+        && previous.sessionId === input.sessionId
+        && previous.consent.diagnostics === input.consent.diagnostics;
+      // Retry the exact submitted payload even if diagnostics finished loading later.
+      const approved = sameReport ? previous : input;
+      lastSubmissionRef.current = approved;
+      const result = await onSubmit(approved);
       setTicketId(result.ticketId);
       setStage('sent');
     } catch (caught) {
