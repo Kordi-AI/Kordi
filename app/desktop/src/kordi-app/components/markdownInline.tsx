@@ -35,11 +35,11 @@ export type MarkdownInlineOptions = {
   onOpenMention?: (mention: MessageMention, anchorRect: DOMRect) => void;
 };
 
-function nextInlineTokenIndex(slice: string) {
-  return ['[', '`', '*', '_', '\\', '<', '~', '='].map((token) => slice.indexOf(token)).concat(slice.search(bareHttpUrlStartPattern), slice.search(connectorsLinkStartPattern))
-    .filter((value) => value >= 0)
-    .sort((left, right) => left - right)[0];
-}
+const inlineTokenStartPattern = new RegExp([
+  /[[`*_\\<~=]/.source,
+  bareHttpUrlStartPattern.source,
+  connectorsLinkStartPattern.source,
+].join('|'), 'i');
 
 function emphasisDelimiter(text: string, index: number) {
   const marker = text[index];
@@ -179,7 +179,7 @@ function parseInlineMarkdown(text: string): MarkdownInlinePart[] {
     const hit = patterns.find((entry) => entry.match);
 
     if (!hit?.match) {
-      const nextIndex = nextInlineTokenIndex(slice);
+      const nextIndex = inlineTokenStartPattern.exec(slice)?.index;
       if (nextIndex === undefined) {
         parts.push({ type: 'text', value: text.slice(index) });
         break;
