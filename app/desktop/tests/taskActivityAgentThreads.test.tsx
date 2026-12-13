@@ -82,6 +82,7 @@ test('Tasks loads on first visit and shows cached Agent threads during a return 
   assert.deepEqual(view.rows(), []);
   assert.equal(view.requests[2].parent, 'chat-b');
 
+  await view.render(null);
   await view.render('chat-a');
   assert.deepEqual(view.rows(), ['updated-thread']);
   assert.doesNotMatch(view.text(), loading);
