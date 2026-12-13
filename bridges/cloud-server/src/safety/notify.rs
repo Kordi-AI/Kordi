@@ -23,7 +23,7 @@ const MAX_ATTEMPTS: i32 = 8;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 /// One claimed notice: report id, reason, target kind, message count,
-/// reported account, created at, attempts so far.
+/// reported account, created at, attempts so far, claim timestamp.
 type NoticeRow = (
     String,
     String,
@@ -32,11 +32,12 @@ type NoticeRow = (
     Option<String>,
     DateTime<Utc>,
     i32,
+    DateTime<Utc>,
 );
 
 /// Subject and body of the support notice for a claimed report.
 pub(crate) fn notice_text(row: &NoticeRow) -> (String, String) {
-    let (report_id, reason, target_kind, count, reported, created_at, _) = row;
+    let (report_id, reason, target_kind, count, reported, created_at, ..) = row;
     let reference = reference(report_id);
     let subject = format!("[Kordi report] {reference} {reason}");
     let body = format!(
@@ -84,12 +85,25 @@ async fn claim(
          FROM candidate WHERE report.report_id = candidate.report_id \
          RETURNING report.report_id, report.reason, report.target_kind, \
                    report.evidence_message_count, report.reported_account_id, \
-                   report.created_at, report.notification_attempts",
+                   report.created_at, report.notification_attempts, report.next_notification_at",
     )
     .bind(report_id)
     .bind(MAX_ATTEMPTS)
     .fetch_optional(pool)
     .await
+}
+
+async fn expire_exhausted_notices(pool: &PgPool) -> Result<(), sqlx_core::Error> {
+    query(
+        "UPDATE cloud_abuse_reports
+         SET notification_status = 'failed'
+         WHERE notification_status = 'sending' AND notification_attempts >= $1
+           AND next_notification_at <= now() - INTERVAL '5 minutes'",
+    )
+    .bind(MAX_ATTEMPTS)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 /// Sends one pending notice (the given report's, or the oldest due one).
@@ -107,10 +121,12 @@ pub(crate) async fn deliver_one(
     match service.send_notice(&subject, body).await {
         Ok(true) => {
             query(
-                "UPDATE cloud_abuse_reports \
-                 SET notification_status = 'sent', notified_at = now() WHERE report_id = $1",
+                "UPDATE cloud_abuse_reports
+                 SET notification_status = 'sent', notified_at = now()
+                 WHERE report_id = $1 AND notification_status = 'sending' AND next_notification_at = $2",
             )
             .bind(&row.0)
+            .bind(row.7)
             .execute(pool)
             .await?;
         }
@@ -122,10 +138,12 @@ pub(crate) async fn deliver_one(
             };
             eprintln!("[safety] report notice attempt {attempts} did not send");
             query(
-                "UPDATE cloud_abuse_reports \
-                 SET notification_status = $2, next_notification_at = $3 WHERE report_id = $1",
+                "UPDATE cloud_abuse_reports
+                 SET notification_status = $3, next_notification_at = $4
+                 WHERE report_id = $1 AND notification_status = 'sending' AND next_notification_at = $2",
             )
             .bind(&row.0)
+            .bind(row.7)
             .bind(status)
             .bind(Utc::now() + retry_delay(attempts))
             .execute(pool)
@@ -156,22 +174,25 @@ pub(crate) fn deliver_soon(state: &Arc<ServerState>, report_id: String) {
 
 /// Starts the worker that sends report notices to the support inbox.
 pub fn spawn_report_notice_worker(state: Arc<ServerState>) {
-    let Some(service) = state.support().cloned() else {
-        println!(
-            "Kordi abuse reports wait in kordi_safety_report_queue; support is not configured"
-        );
-        return;
-    };
-    if !service.mail_delivery_enabled() {
+    let service = state
+        .support()
+        .filter(|service| service.mail_delivery_enabled())
+        .cloned();
+    if service.is_none() {
         println!("Kordi abuse reports wait in kordi_safety_report_queue until SMTP is configured");
-        return;
     }
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SWEEP_INTERVAL);
         loop {
             interval.tick().await;
+            if expire_exhausted_notices(state.db_pool()).await.is_err() {
+                eprintln!("[safety] could not expire exhausted report notices");
+            }
+            let Some(service) = service.as_ref() else {
+                continue;
+            };
             for _ in 0..10 {
-                match deliver_one(state.db_pool(), &service, None).await {
+                match deliver_one(state.db_pool(), service, None).await {
                     Ok(true) => {}
                     Ok(false) => break,
                     Err(_) => {
@@ -198,6 +219,7 @@ mod tests {
             Some("acct_reported".into()),
             Utc::now(),
             1,
+            Utc::now(),
         );
         let (subject, body) = notice_text(&row);
         assert_eq!(subject, "[Kordi report] R-0123ABCD harassment");
@@ -210,5 +232,54 @@ mod tests {
     fn retries_back_off() {
         assert!(retry_delay(1) < retry_delay(3));
         assert_eq!(retry_delay(9), chrono::Duration::minutes(360));
+    }
+
+    #[tokio::test]
+    async fn sweep_fails_only_stale_final_notice_claims() {
+        let Ok(database_url) = std::env::var("DATABASE_URL") else {
+            return;
+        };
+        let pool = crate::pg::init_pool(&database_url).await.unwrap();
+        let ids = ["exhausted", "active", "retry"]
+            .map(|label| format!("{label}-{}", uuid::Uuid::new_v4()));
+        for (id, attempts, minutes_ago) in [(&ids[0], 8, 6), (&ids[1], 8, 0), (&ids[2], 7, 6)] {
+            query(
+                "INSERT INTO cloud_abuse_reports (report_id, client_report_id, request_fingerprint,
+                   target_kind, reason, evidence, notification_status, notification_attempts,
+                   next_notification_at)
+                   VALUES ($1, gen_random_uuid(), 'fixture', 'account', 'spam', '{}', 'sending', $2,
+                           now() - make_interval(mins => $3))",
+            )
+            .bind(id)
+            .bind(attempts)
+            .bind(minutes_ago)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        expire_exhausted_notices(&pool).await.unwrap();
+        let (status, notification_status): (String, String) = query_as(
+            "SELECT status, notification_status FROM kordi_safety_report_queue WHERE report_id = $1",
+        )
+        .bind(&ids[0]).fetch_one(&pool).await.unwrap();
+        assert_eq!(
+            (status.as_str(), notification_status.as_str()),
+            ("open", "failed")
+        );
+        assert!(claim(&pool, Some(&ids[0])).await.unwrap().is_none());
+        let (status,): (String,) =
+            query_as("SELECT notification_status FROM cloud_abuse_reports WHERE report_id = $1")
+                .bind(&ids[1])
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "sending");
+        assert_eq!(claim(&pool, Some(&ids[2])).await.unwrap().unwrap().6, 8);
+        query("DELETE FROM cloud_abuse_reports WHERE report_id = ANY($1)")
+            .bind(ids.as_slice())
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 }

@@ -123,6 +123,9 @@ DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
 # DATABASE_URL, so they cannot pass by skipping.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
   cargo test -p kordi-cloud-server --test safety_e2e -- --test-threads=1
+# Exercise the persisted support and safety delivery states with synthetic mail results.
+DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \
+  cargo test -p kordi-cloud-server --lib -- support::tickets:: safety::notify:: --test-threads=1
 # Connector acceptance tests need a database; their fixture fails in CI when
 # DATABASE_URL is missing, so they cannot pass by skipping.
 DATABASE_URL="$(migration_database_url kordi_migration_test_runtime)" \

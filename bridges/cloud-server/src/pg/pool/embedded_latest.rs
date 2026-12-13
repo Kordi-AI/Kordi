@@ -88,4 +88,9 @@ pub(super) const LATEST_MIGRATIONS: &[EmbeddedMigration] = &[
         "private agent handoff",
         "0212_private_agent_handoff.sql"
     ),
+    migration!(
+        213,
+        "support notification retry exhaustion",
+        "0213_support_notification_retry_exhaustion.sql"
+    ),
 ];

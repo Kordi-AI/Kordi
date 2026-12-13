@@ -24,7 +24,7 @@ export type CloudSupportTicketResult = {
   status: 'received';
   createdAt: string;
   created?: boolean;
-  notificationStatus?: 'pending' | 'sending' | 'sent';
+  notificationStatus?: 'pending' | 'sending' | 'sent' | 'failed';
 };
 
 type CloudSupportTicketLookupResult = {
