@@ -102,9 +102,9 @@ struct ProfileSettingsView: View {
                 .environmentObject(model)
         }
         .onAppear { loadOnce() }
-        .onChange(of: selectedPhoto) { _, item in
-            guard let item else { return }
-            Task { await loadAvatar(item) }
+        .task(id: selectedPhoto) {
+            guard let selectedPhoto else { return }
+            await loadAvatar(selectedPhoto)
         }
         .onChange(of: draft) { old, new in
             if let error = model.profileFieldError, old.value(for: error.field) != new.value(for: error.field) {
@@ -525,8 +525,18 @@ struct ProfileSettingsView: View {
     }
 
     private func loadAvatar(_ item: PhotosPickerItem) async {
-        guard let data = try? await item.loadTransferable(type: Data.self),
-              let prepared = SignupAvatarRenderer.uploadedImage(from: data) else {
+        defer {
+            if selectedPhoto == item, !Task.isCancelled { selectedPhoto = nil }
+        }
+        let data: Data?
+        do {
+            data = try await item.loadTransferable(type: Data.self)
+        } catch {
+            guard !CloudTransportErrorPolicy.isCancellation(error) else { return }
+            data = nil
+        }
+        guard selectedPhoto == item, !Task.isCancelled else { return }
+        guard let data, let prepared = SignupAvatarRenderer.uploadedImage(from: data) else {
             model.errorMessage = "Choose a supported photo up to 2 MiB."
             return
         }
@@ -563,6 +573,7 @@ struct ProfileSettingsView: View {
             style: account.avatar.style,
             seed: seed
         ) else { return }
+        selectedPhoto = nil
         avatarDraft = previewURL.absoluteString
         avatarMutation = .regenerate(
             seed: seed,

@@ -1211,6 +1211,7 @@ final class AppModel: ObservableObject {
             errorMessage = "Enter a display name."
             return false
         }
+        errorMessage = nil
         do {
             let updated = try await api.updateProfile(
                 token: token,
@@ -1224,6 +1225,9 @@ final class AppModel: ObservableObject {
             await rebuildConversationCatalog()
             return true
         } catch {
+            guard CloudTransportErrorPolicy.shouldSurface(error, taskIsCancelled: Task.isCancelled) else {
+                return false
+            }
             // Field validation errors show under the matching editor row.
             if let apiError = error as? CloudAPIError,
                let field = ProfileField(errorCode: apiError.code),
@@ -1231,7 +1235,8 @@ final class AppModel: ObservableObject {
                 profileFieldError = ProfileFieldError(field: field, message: message)
                 errorMessage = nil
             } else {
-                errorMessage = userFacing(error, fallback: "Could not update your profile.")
+                let fallback = "Could not update your profile."
+                errorMessage = (error as? CloudAPIError).map { userFacing($0, fallback: fallback) } ?? fallback
             }
             return false
         }
