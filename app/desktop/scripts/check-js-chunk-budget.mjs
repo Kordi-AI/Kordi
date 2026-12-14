@@ -244,8 +244,9 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // The same Chats list grid on every rail page adds about 1.4 kB there (6138.3 kB measured locally), so it moves
 // to 6.140 MB.
 // The Beta 14 What's New entry adds about 0.7 kB (6140.66 kB measured with the CI build settings), so it moves to 6.142 MB.
-// Adding people on the server first adds the same 4.9 kB there (6145.41 kB measured locally), so it moves to 6.146 MB.
-const MAX_WEB_APP_DIST_BYTES = 6_146_000;
+// Adding people on the server first adds the same 4.9 kB there (6146.09 kB in the cloud-edition build the
+// browser tests use), so it moves to 6.147 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_147_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;
