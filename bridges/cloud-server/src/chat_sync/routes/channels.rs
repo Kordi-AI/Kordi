@@ -64,6 +64,33 @@ pub(super) fn dissolve_routes() -> Router<Arc<ServerState>> {
             "/v2/chat/group-spaces/:group_space_id/members/me",
             axum::routing::delete(leave_group),
         )
+        .route(
+            "/v2/chat/group-spaces/:group_space_id/members/:account_id/admin",
+            axum::routing::put(set_group_admin),
+        )
+}
+
+/// Makes a member an admin of every channel of the group, or takes the role
+/// back. Group admins only; the owner stays an admin (409
+/// `group_owner_stays_admin`) and so does a last admin (409 `last_group_admin`).
+pub(super) async fn set_group_admin(
+    State(state): State<Arc<ServerState>>,
+    Extension(session): Extension<CloudSession>,
+    Path((group_space_id, account_id)): Path<(String, String)>,
+    Json(request): Json<store::SetGroupAdminRequest>,
+) -> Response {
+    match store::set_group_admin(
+        state.db_pool(),
+        &session.account_id,
+        &group_space_id,
+        &account_id,
+        request,
+    )
+    .await
+    {
+        Ok(conversation) => Json(ConversationResponse { conversation }).into_response(),
+        Err(error) => store_error("set group admin", error),
+    }
 }
 
 /// The caller leaves every channel of a group. A last admin must make

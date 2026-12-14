@@ -1,3 +1,4 @@
+import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import {
   useCallback,
   type Dispatch,
@@ -5,6 +6,9 @@ import {
 } from 'react';
 
 import { defaultCloudAuthClient, type CloudAccount } from '@/features/cloud/authClient';
+import { CloudAuthError } from '@/features/cloud/cloudAuthError';
+import { groupAdminChangeFailureMessage } from '@/features/cloud/groupMemberAddFailure';
+import { reportCloudAgentAvailabilityWarning } from '@/features/cloud/useCloudCollaborationState';
 import { loadSession } from '@/features/cloud/session';
 import type { SendCloudGroupControlInput } from '@/features/cloud/cloudGroupControl.types';
 import {
@@ -234,7 +238,7 @@ export function useKordiGroupMemberRoles({
     identityId: string,
     isAdmin: boolean,
   ) => {
-    if (!isNativeShell) return;
+    if (!isNativeShell && !isBrowserAppRuntime()) return;
     if (!canonicalState) {
       throw new Error('Local profile identity is not ready yet.');
     }
@@ -268,18 +272,44 @@ export function useKordiGroupMemberRoles({
         (session) => session.id === rootSessionId,
       )?.createdByIdentityId?.trim()
       || actorIdentityId;
-    if (actorIdentityId !== groupCreatorIdentityId) {
-      throw new Error('Only the group creator can change group admins.');
+    const currentAdminIds = uniqueStrings(
+      activeGroupAdminIds(canonicalState, rootSessionId),
+    );
+    if (actorIdentityId !== groupCreatorIdentityId && !currentAdminIds.includes(actorIdentityId)) {
+      throw new Error('Only group admins can change admins.');
     }
     if (!isAdmin && identityId === groupCreatorIdentityId) {
       throw new Error('The group creator must remain an admin.');
     }
-    const currentAdminIds = uniqueStrings(
-      activeGroupAdminIds(canonicalState, rootSessionId),
-    );
     const nextAdminIds = isAdmin
       ? uniqueStrings([...currentAdminIds, identityId])
       : currentAdminIds.filter((adminId) => adminId !== identityId);
+    if (nextAdminIds.length === 0) {
+      throw new Error('A group needs at least one admin. Make someone else an admin first.');
+    }
+    // The server holds the role: it changes first, and this device follows.
+    const targetIdentity = canonicalState.identities.find((identity) => identity.id === identityId);
+    const targetAccountId = identityId === actorIdentityId && account
+      ? account.accountId
+      : targetIdentity?.humanId?.trim() || targetIdentity?.sourceIdentityId?.trim() || '';
+    let serverChanged = false;
+    if (account && targetAccountId.startsWith('acct_')) {
+      const login = await loadSession();
+      try {
+        if (!login?.token) throw new CloudAuthError('invalid_session', 'Sign in to Kordi first.', 401);
+        await defaultCloudAuthClient().chat.setGroupAdmin(login.token, {
+          groupSpaceId: fallbackGroupSpaceId,
+          accountId: targetAccountId,
+          admin: isAdmin,
+        });
+        serverChanged = true;
+      } catch (error) {
+        // A group that never reached the server keeps its roles on this device only.
+        if (!(error instanceof CloudAuthError && error.status === 404)) {
+          throw new Error(groupAdminChangeFailureMessage(error));
+        }
+      }
+    }
     const groupAdminUpdatedAtMs = Date.now();
     let nextState = canonicalState;
     for (const sessionId of groupSessionIds) {
@@ -368,6 +398,11 @@ export function useKordiGroupMemberRoles({
         ),
       });
     } catch (error) {
+      // Devices read the role from the server; this update only refreshes older ones.
+      if (serverChanged) {
+        reportCloudAgentAvailabilityWarning('[group-admins] the role update message failed', error);
+        return;
+      }
       const message =
         `Group admin changed locally, but Cloud sync failed: ${
           error instanceof Error ? error.message : String(error)

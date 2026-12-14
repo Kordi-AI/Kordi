@@ -273,6 +273,8 @@ type SyncEventRow = (
 /// The text prefix of an encoded group message envelope.
 const CLOUD_GROUP_PREFIX: &str = "kordi-cloud-group:";
 mod account_removal;
+mod admins;
+pub use admins::{set_group_admin, SetGroupAdminRequest, GROUP_OWNER_STAYS_ADMIN_CODE};
 mod account_scrub;
 pub use account_removal::{
     remove_account_from_conversations, ConversationRemoval, DirectConversations,

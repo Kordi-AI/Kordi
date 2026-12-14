@@ -154,8 +154,7 @@ export function GroupDetailsDialog({
   const adminIds = useMemo(() => groupAdminIds(space, members), [members, space]);
   const currentMember = members.find(isSelfMember);
   const currentMemberIsAdmin = Boolean(currentMember && memberIsAdmin(currentMember, adminIds, currentAccountId));
-  const currentMemberIsCreator = Boolean(currentMember && memberMatchesIdentity(currentMember, space?.groupCreatorIdentityId, currentAccountId));
-  const canManageAdmins = currentMemberIsCreator;
+  const canManageAdmins = currentMemberIsAdmin;
   const canManageMembers = currentMemberIsAdmin;
   const canManageGroup = canManageMembers;
   const canInvitePeople = Boolean(currentMember);
@@ -457,7 +456,7 @@ export function GroupDetailsDialog({
                   status={addStatus}
                   onSubmit={() => void runAction('add-members', () => submitGroupAddPeople({
                     sessionIds: groupMembershipSessionIds, contactIds: selectedAddContactIds, groupSpaceId,
-                    groundingAccountIds: grounding.selected, onAddMembers, onInviteGroundingPeople,
+                    groundingAccountIds: grounding.selected, onAddMembers, onInviteGroundingPeople, adminNames: adminMembers.map((member) => member.name),
                   }), (status) => {
                     setSelectedContactIds([]);
                     grounding.reset();
