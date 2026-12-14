@@ -5,7 +5,6 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
-use kordi_core::types::ContentBlock;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
@@ -273,7 +272,7 @@ impl ClaudeMapper {
             "system" => self.system(value),
             "stream_event" => self.stream_event(value.get("event").unwrap_or(&Value::Null)),
             "assistant" => self.assistant(value.get("message").unwrap_or(&Value::Null)),
-            "user" => tool_results(value.get("message").unwrap_or(&Value::Null))
+            "user" => results::tool_results(value)
                 .into_iter()
                 .filter(|event| {
                     !matches!(event, DriverEvent::ToolEnd { id, .. } if self.hidden_calls.contains(id))
@@ -416,46 +415,6 @@ fn todo_plan(input: &Value) -> Vec<PlanStep> {
         .collect()
 }
 
-fn tool_results(message: &Value) -> Vec<DriverEvent> {
-    message
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_result"))
-        .filter_map(|block| {
-            Some(DriverEvent::ToolEnd {
-                id: block.get("tool_use_id")?.as_str()?.to_string(),
-                content: result_content(block.get("content").unwrap_or(&Value::Null)),
-                is_error: block
-                    .get("is_error")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            })
-        })
-        .collect()
-}
-
-fn result_content(content: &Value) -> Vec<ContentBlock> {
-    match content {
-        Value::String(text) => vec![ContentBlock::Text { text: text.clone() }],
-        Value::Array(blocks) => blocks
-            .iter()
-            .filter_map(|block| match block.get("type").and_then(Value::as_str)? {
-                "text" => Some(ContentBlock::Text {
-                    text: block.get("text")?.as_str()?.to_string(),
-                }),
-                "image" => Some(ContentBlock::Image {
-                    data: block.pointer("/source/data")?.as_str()?.to_string(),
-                    mime_type: block.pointer("/source/media_type")?.as_str()?.to_string(),
-                }),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// How a `result` line ends the turn.
 pub(crate) fn outcome(value: &Value, interrupted: bool) -> Option<TurnStop> {
     if value.get("type").and_then(Value::as_str) != Some("result") {
@@ -492,5 +451,6 @@ pub(crate) fn outcome(value: &Value, interrupted: bool) -> Option<TurnStop> {
 
 #[allow(dead_code, reason = "the desktop app lists a runtime's models")]
 pub(crate) mod models;
+mod results;
 #[cfg(test)]
 mod tests;

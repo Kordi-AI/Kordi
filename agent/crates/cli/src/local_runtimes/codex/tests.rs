@@ -125,3 +125,25 @@ fn turn_completion_reports_how_the_turn_ended() {
     );
     assert_eq!(mapper.outcome("turn/started", &json!({}), false), None);
 }
+
+#[test]
+fn a_file_change_ends_with_its_unified_diff() {
+    let mut mapper = CodexMapper::default();
+    let changes = json!([{"path": "/w/a.txt", "kind": {"type": "update", "move_path": null},
+                          "diff": "@@ -1 +1 @@\n-x\n+y\n"}]);
+    let mut events = mapper.map(
+        "item/completed",
+        &json!({"item": {"type": "fileChange", "id": "f1", "status": "completed", "changes": changes}}),
+    );
+    events.extend(mapper.map(
+        "item/completed",
+        &json!({"item": {"type": "fileChange", "id": "f2", "status": "declined", "changes": changes}}),
+    ));
+    assert_eq!(
+        describe(events),
+        [
+            r#"end:f1:false:[Text { text: "--- /w/a.txt\n+++ /w/a.txt\n@@ -1 +1 @@\n-x\n+y\n" }]"#,
+            r#"end:f2:true:[Text { text: "Changes not applied (declined)" }]"#,
+        ]
+    );
+}

@@ -98,3 +98,25 @@ fn a_prompt_carries_images_before_its_text() {
     );
     assert_eq!(message["message"]["content"][1]["text"], "look");
 }
+
+#[test]
+fn an_edit_result_carries_its_patch_as_a_unified_diff() {
+    let patch = json!({
+        "filePath": "/w/notes.txt",
+        "structuredPatch": [{"oldStart": 2, "oldLines": 1, "newStart": 2, "newLines": 1,
+                             "lines": ["-beta", "+BETA"]}]
+    });
+    let lines = [
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1",
+            "content":"The file /w/notes.txt has been updated."}]},"tool_use_result":patch}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e2",
+            "content":"String not found","is_error":true}]},"tool_use_result":patch}),
+    ];
+    assert_eq!(
+        map_all(&lines),
+        [
+            r#"end:e1:false:[Text { text: "--- /w/notes.txt\n+++ /w/notes.txt\n@@ -2,1 +2,1 @@\n-beta\n+BETA\n" }]"#,
+            r#"end:e2:true:[Text { text: "String not found" }]"#,
+        ]
+    );
+}

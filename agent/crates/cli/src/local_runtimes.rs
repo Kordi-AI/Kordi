@@ -10,6 +10,7 @@ mod catalog;
 mod chat_choice;
 mod claude;
 mod codex;
+mod diffs;
 mod discovery;
 mod events;
 mod history;

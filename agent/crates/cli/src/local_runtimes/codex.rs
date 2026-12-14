@@ -366,18 +366,21 @@ impl CodexMapper {
                 end(output, failed || exit_code.is_some_and(|code| code != 0))
             }
             "fileChange" => {
-                let paths = item
+                let changes = item
                     .get("changes")
                     .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let paths = changes
+                    .iter()
                     .filter_map(|change| change.get("path").and_then(Value::as_str))
                     .collect::<Vec<_>>();
                 end(
                     if failed {
                         format!("Changes not applied ({status})")
                     } else {
-                        format!("Changed {}", paths.join(", "))
+                        super::diffs::codex_changes(changes)
+                            .unwrap_or_else(|| format!("Changed {}", paths.join(", ")))
                     },
                     failed,
                 )
