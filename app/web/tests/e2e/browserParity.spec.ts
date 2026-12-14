@@ -156,7 +156,7 @@ test('a hosted Agent Chat with no stored route shows the ChatGPT default and off
   await model.click();
   await expect(menu.getByRole('button', { name: /^Default/ })).toContainText('GPT-6.2 Sol');
   await menu.getByRole('button', { name: /^More models/ }).click();
-  const offered = ['GPT-6.2 Sol', 'GPT-6.2 Astra', 'GPT-6.1 Terra', 'GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-6 Sol', 'GPT-6 Luna',
+  const offered = ['GPT-6.2 Sol', 'GPT-6.3 Astra', 'GPT-6.2 Astra', 'GPT-6.1 Terra', 'GPT-6.1 Sol', 'GPT-6 Astra', 'GPT-6 Sol', 'GPT-6 Luna',
     'GPT-5.6 Sol', 'GPT-5.6 Terra', 'GPT-5.6 Luna'];
   await expect(menu.locator('.app-model-picker-list .app-model-picker-row'))
     .toHaveText(offered.map(name => new RegExp(`^${name.replace(/\./g, '\\.')}ChatGPT$`)));
