@@ -84,12 +84,14 @@ type InvitationRow = (
 async fn invitations(pool: &PgPool, room_id: Uuid, viewer: &str) -> sqlx_core::Result<Vec<Value>> {
     // Group invitations keep their expiry as RFC 3339 text in UTC.
     let invitations: Vec<InvitationRow> = query_as(
-        "SELECT invite.invitation_ref, invite.group_space_id, room_group.name,
+        "SELECT invite.invitation_ref, invite.group_space_id, COALESCE(NULLIF(btrim(conversation.group_title), ''), room_group.name),
                 invite.inviter_account_id, account.display_name, COALESCE(account.public_handle, account.public_account_number::TEXT), account.avatar_url,
                 invite.created_at
          FROM cloud_common_ground_room_invitations invite
          JOIN cloud_common_ground_room_groups room_group
            ON room_group.group_space_id = invite.group_space_id
+         JOIN cloud_chat_conversations conversation
+           ON conversation.conversation_id = room_group.conversation_id
          JOIN cloud_group_invitations group_invite
            ON group_invite.invitation_id = invite.group_invitation_id
          JOIN cloud_accounts account ON account.account_id = invite.inviter_account_id
@@ -231,7 +233,7 @@ pub(in crate::common_ground) async fn room_extras(
 ) -> sqlx_core::Result<(Value, Value)> {
     let service = crate::system_account::service_account_ids();
     let groups: Vec<GroupRow> = query_as(
-        "SELECT room_group.group_space_id, room_group.conversation_id, room_group.name,
+        "SELECT room_group.group_space_id, room_group.conversation_id, COALESCE(NULLIF(btrim(conversation.group_title), ''), room_group.name),
                 room_group.topic, room_group.created_by, account.display_name, COALESCE(account.public_handle, account.public_account_number::TEXT),
                 account.avatar_url,
                 (SELECT COUNT(*) FROM cloud_chat_conversation_members member

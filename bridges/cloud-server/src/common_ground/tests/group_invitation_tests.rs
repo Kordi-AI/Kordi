@@ -22,6 +22,12 @@ async fn an_admin_invites_a_room_co_member_who_joins() {
     assert_eq!(s.hints(&s.sam.0).await, 1, "the invitee is told");
     assert!(!s.is_member(&s.sam.0).await);
 
+    // A legacy group may have only its original group name and a separate room title.
+    query("UPDATE cloud_chat_conversations SET group_title = NULL, shared_title = 'Discussion' WHERE conversation_id = $1")
+        .bind(s.conversation())
+        .execute(&s.pool)
+        .await
+        .unwrap();
     let invitations = s.pending(&s.sam.1).await;
     assert_eq!(invitations.len(), 1, "{invitations:?}");
     let invitation = &invitations[0];

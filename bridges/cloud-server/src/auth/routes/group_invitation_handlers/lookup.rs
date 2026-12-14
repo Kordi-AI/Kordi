@@ -56,6 +56,8 @@ fn snapshot_from_rows_with_min(
     if participants.len() < min_members || participants.len() > GROUP_INVITE_MAX_MEMBERS {
         return None;
     }
+    // The root conversation's shared_title belongs to a room. Older groups
+    // without a space title can still use the name supplied with the invite.
     let group_title = conversation
         .2
         .as_deref()
@@ -79,7 +81,7 @@ pub(super) async fn authorized_group_invitation_snapshot(
 ) -> Result<Option<GroupInvitationSnapshot>, sqlx_core::Error> {
     let conversation: Option<GroupConversationRow> = query_as(
         "SELECT conversation.conversation_id, conversation.created_by_account_id,
-                conversation.shared_title
+                conversation.group_title
          FROM cloud_chat_conversations conversation
          JOIN cloud_chat_conversation_members inviter
            ON inviter.conversation_id = conversation.conversation_id
@@ -125,7 +127,7 @@ pub(super) async fn authorized_group_invitation_snapshot_in_transaction(
 ) -> Result<Option<GroupInvitationSnapshot>, sqlx_core::Error> {
     let conversation: Option<GroupConversationRow> = query_as(
         "SELECT conversation.conversation_id, conversation.created_by_account_id,
-                conversation.shared_title
+                conversation.group_title
          FROM cloud_chat_conversations conversation
          JOIN cloud_chat_conversation_members inviter
            ON inviter.conversation_id = conversation.conversation_id

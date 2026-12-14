@@ -102,10 +102,21 @@ async fn joining_or_leaving_the_room_drops_the_invitation() {
     let Some(s) = setup().await else {
         return;
     };
-    let reference = pending(&s, &s.dana.1).await[0]["invitationRef"]
-        .as_str()
-        .unwrap()
-        .to_string();
+    sqlx_core::query::query(
+        "UPDATE cloud_chat_conversations SET group_title = 'New group name', shared_title = 'Discussion'
+         WHERE conversation_id = $1",
+    )
+    .bind(s.conversation())
+    .execute(&s.pool)
+    .await
+    .unwrap();
+    let invitation = &pending(&s, &s.dana.1).await[0];
+    assert_eq!(invitation["name"], "New group name");
+    assert_eq!(
+        room_invitations(&s, &s.dana.1).await[0]["name"],
+        "New group name"
+    );
+    let reference = invitation["invitationRef"].as_str().unwrap().to_string();
     let (status, body) = send(
         &s.app,
         "POST",
@@ -118,6 +129,7 @@ async fn joining_or_leaving_the_room_drops_the_invitation() {
     )
     .await;
     assert_eq!(status, 200, "{body}");
+    assert_eq!(body["name"], "New group name");
     assert!(pending(&s, &s.dana.1).await.is_empty());
 
     let Some(s) = setup().await else {

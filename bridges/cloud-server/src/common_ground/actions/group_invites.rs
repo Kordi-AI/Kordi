@@ -36,9 +36,7 @@ const HINT: &str = "common_ground.invitations.updated";
 
 /// The group's display name, for a conversation aliased `c` with its room
 /// group (if any) left-joined as `room_group`.
-const NAME_SQL: &str =
-    "COALESCE(NULLIF(btrim(c.group_title), ''), NULLIF(btrim(c.shared_title), ''),
-                                 room_group.name, 'Group')";
+const NAME_SQL: &str = "COALESCE(NULLIF(btrim(c.group_title), ''), room_group.name, 'Group')";
 
 /// True for the first channel of a group space, for a conversation aliased
 /// `c`: later channels share the group's roster and are not separate groups.

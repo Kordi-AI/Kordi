@@ -103,7 +103,7 @@ impl Harness {
             crate::chat_sync::models::CreateConversationRequest {
                 client_operation_id: uuid::Uuid::now_v7(),
                 kind: crate::chat_sync::models::ConversationKind::Group,
-                shared_title: Some("Reading group".to_string()),
+                shared_title: Some("Book reviews".to_string()),
                 client_session_id: group_id.clone(),
                 member_account_ids: vec![member.id.clone()],
                 organization_id: None,
@@ -112,8 +112,14 @@ impl Harness {
         .await
         .unwrap()
         .value;
+        // The room, live group, and client's cached group name can all differ.
+        query("UPDATE cloud_chat_conversations SET group_title = 'Reading group' WHERE conversation_id = $1")
+            .bind(conversation.id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
         let body =
-            json!({ "groupId": group_id, "groupSpaceId": group_id, "groupTitle": "Reading group" });
+            json!({ "groupId": group_id, "groupSpaceId": group_id, "groupTitle": "Old name" });
         let (status, created) = self
             .send(
                 "POST",
@@ -212,6 +218,17 @@ async fn claim_is_idempotent_and_accept_joins_once_for_the_owner_only() {
     let (friend, stranger) = (h.account("Ana").await, h.account("Other").await);
     let group = h.group(&admin, &member).await;
 
+    let stored: (String, String) = query_as(
+        "SELECT group_title, group_snapshot->>'groupTitle' FROM cloud_group_invitations
+         WHERE invitation_id = $1",
+    )
+    .bind(&group.invitation_id)
+    .fetch_one(&h.pool)
+    .await
+    .unwrap();
+    assert_eq!(stored.0, "Reading group");
+    assert_eq!(stored.1, "Reading group");
+
     let (status, first) = h.claim(&friend, &group.token).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     let pending = &first["pending"];
@@ -232,6 +249,26 @@ async fn claim_is_idempotent_and_accept_joins_once_for_the_owner_only() {
     assert_eq!(listed[0], *pending);
     assert!(h.pending(&stranger).await.is_empty());
 
+    // The same link and a pending claim follow a rename, even if the room keeps its name.
+    query("UPDATE cloud_chat_conversations SET group_title = 'Book club' WHERE legacy_session_id = $1")
+        .bind(&group.group_id)
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    let page = axum::http::Request::get(format!("/g/{}", group.token))
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, html) = h.request(page).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<title>Maya Chen invited you to Book club · Kordi</title>"));
+    assert!(html.contains("<h1>Maya Chen invited you to Book club</h1>"));
+    assert!(!html.contains("Book reviews"));
+    let resolve = format!("/v1/cloud/invitations/groups/resolve/{}", group.token);
+    let (status, preview) = h.send("GET", &resolve, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(preview["group"]["name"], "Book club");
+    assert_eq!(h.pending(&friend).await[0]["groupName"], "Book club");
+
     let id = pending["id"].as_str().unwrap();
     let accept = format!("/v1/cloud/invitations/groups/pending/{id}/accept");
     let dismiss = format!("/v1/cloud/invitations/groups/pending/{id}");
@@ -250,6 +287,7 @@ async fn claim_is_idempotent_and_accept_joins_once_for_the_owner_only() {
     assert_eq!(joined["conversationId"], group.conversation_id.as_str());
     assert_eq!(joined["status"], "joined");
     assert_eq!(joined["groupId"], group.group_id.as_str());
+    assert_eq!(joined["groupTitle"], "Book club");
     assert!(
         h.pending(&friend).await.is_empty(),
         "a member sees no pending invitation"

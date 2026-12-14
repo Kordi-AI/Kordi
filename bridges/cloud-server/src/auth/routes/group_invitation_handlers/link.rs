@@ -143,7 +143,7 @@ pub(crate) async fn group_invitation_link_in_transaction(
     .bind(hash_group_invite_token(&token))
     .bind(group_id)
     .bind(group_space_id)
-    .bind(group_title)
+    .bind(&snapshot.group_title)
     .bind(snapshot_json)
     .bind(&now)
     .bind(&expires_at)
