@@ -168,6 +168,7 @@ mod tests {
             transcript_refresh_required: false,
             background_follow_up: None,
             stop_reason: None,
+            runtime: None,
         }
     }
 

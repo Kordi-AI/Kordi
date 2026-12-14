@@ -96,8 +96,8 @@ pub struct DesktopRuntimeSession {
     setup: SessionRuntimeSetup,
     owner_persona_enabled: bool,
     configured_route: Option<turn_route::ConfiguredRoute>,
-    /// See `DesktopRuntimeProfile::skip_workspace_instructions`.
-    skip_workspace_instructions: bool,
+    /// What the session's runtime profile set, if it has one.
+    profile_options: runtime_profile::ProfileOptions,
 }
 
 impl DesktopRuntimeSession {
@@ -106,7 +106,7 @@ impl DesktopRuntimeSession {
             setup,
             owner_persona_enabled,
             configured_route: None,
-            skip_workspace_instructions: false,
+            profile_options: Default::default(),
         };
         session.refresh_saved_agent_persona();
         session

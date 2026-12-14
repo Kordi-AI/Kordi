@@ -5,6 +5,7 @@ mod compaction_exec;
 mod extensions;
 mod input_files;
 mod live_models;
+pub mod local_runtimes;
 pub mod memory_remote;
 mod omp_turn;
 #[allow(dead_code)]
@@ -46,6 +47,7 @@ pub struct Cli {
     pub tools: Option<String>,
     pub no_tools: bool,
     pub list_models: Option<Option<String>>,
+    pub list_runtimes: bool,
     pub models: Option<String>,
     pub extensions: Vec<String>,
     pub verbose: bool,

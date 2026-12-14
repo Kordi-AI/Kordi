@@ -1,19 +1,21 @@
-import { Ban, Bell, Brain, Gauge, KeyRound, Laptop, Palette, Plug, RefreshCw, Shield, User } from 'lucide-react';
+import { Ban, Bell, Bot, Brain, Gauge, KeyRound, Laptop, Palette, Plug, RefreshCw, Shield, User } from 'lucide-react';
 
 import type { SettingsNavGroup } from '@/kordi-app/components';
 
-export type CloudAccountSettingsTabId = 'profile' | 'devices' | 'blocked' | 'auth' | 'notifications' | 'privacy' | 'connectors' | 'memory' | 'usage' | 'appearance' | 'updates';
+export type CloudAccountSettingsTabId = 'profile' | 'devices' | 'blocked' | 'auth' | 'agentRuntime' | 'notifications' | 'privacy' | 'connectors' | 'memory' | 'usage' | 'appearance' | 'updates';
 
 export function cloudAccountSettingsNavGroups({
   connectorsAvailable,
   memoryAvailable = false,
   blockedAvailable = false,
   updatesAvailable = false,
+  agentRuntimeAvailable = false,
 }: {
   connectorsAvailable: boolean;
   memoryAvailable?: boolean;
   blockedAvailable?: boolean;
   updatesAvailable?: boolean;
+  agentRuntimeAvailable?: boolean;
 }): Array<SettingsNavGroup<CloudAccountSettingsTabId>> {
   return [
     {
@@ -28,6 +30,9 @@ export function cloudAccountSettingsNavGroups({
       label: 'Settings',
       items: [
         { id: 'auth', label: 'Authentication', icon: KeyRound, keywords: ['providers', 'accounts', 'api key', 'omp'] },
+        ...(agentRuntimeAvailable
+          ? [{ id: 'agentRuntime' as const, label: 'Agent runtime', icon: Bot, keywords: ['claude code', 'codex', 'omp', 'gemini', 'opencode', 'local', 'cli', 'engine'] }]
+          : []),
         { id: 'notifications', label: 'Notifications', icon: Bell, keywords: ['alerts', 'sound', 'badge'] },
         { id: 'privacy', label: 'Privacy', icon: Shield, keywords: ['ai', 'models', 'consent', 'openai', 'google', 'terms', 'policy'] },
         ...(connectorsAvailable

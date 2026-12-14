@@ -121,6 +121,7 @@ async fn run_agent_prompt_once(
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
 
     let result = {
@@ -415,6 +416,7 @@ mod tests {
             transcript_refresh_required: false,
             background_follow_up: None,
             stop_reason: None,
+            runtime: None,
         };
         let default_route = AgentRunRoute {
             model: Some("gpt-5".to_string()),

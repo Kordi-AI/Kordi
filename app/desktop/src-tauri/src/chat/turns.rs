@@ -360,6 +360,24 @@ pub(super) fn apply_desktop_turn_event(
                 state.error = Some(message.clone());
             })
         }
+        TurnEvent::Runtime {
+            id,
+            label,
+            state: runtime_state,
+            detail,
+        } => update_turn(snapshot, |state| {
+            match *runtime_state {
+                "waiting_for_permission" => state.message = "Waiting for permission…".into(),
+                "fell_back" => state.message = detail.clone().unwrap_or_default(),
+                _ => {}
+            }
+            state.runtime = Some(super::models::DesktopChatTurnRuntime {
+                id: id.clone(),
+                label: label.clone(),
+                state: runtime_state.to_string(),
+                detail: detail.clone(),
+            });
+        }),
         TurnEvent::Done { .. } | TurnEvent::Status(_) => {}
     }
 }

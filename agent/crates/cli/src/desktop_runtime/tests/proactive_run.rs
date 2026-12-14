@@ -17,7 +17,7 @@ fn proactive_turn(
         policy,
         false,
         workspace,
-        runtime.skip_workspace_instructions,
+        runtime.profile_options.skip_workspace_instructions,
     )
 }
 

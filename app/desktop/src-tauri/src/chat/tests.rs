@@ -92,6 +92,7 @@ async fn running_turn_lookup_is_session_scoped() {
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
     manager.turns.lock().await.insert(
         "turn-a".to_string(),
@@ -139,6 +140,7 @@ async fn concurrent_turn_admission_queues_per_canonical_session() {
                 transcript_refresh_required: false,
                 background_follow_up: None,
                 stop_reason: None,
+                runtime: None,
             })),
             cancel: tokio_util::sync::CancellationToken::new(),
             execution_lease_deadline: Arc::new(Mutex::new(None)),

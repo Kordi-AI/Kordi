@@ -50,6 +50,7 @@ fn builder_profile(workspace: &Path) -> DesktopRuntimeProfile {
         // The draft lives in app storage under the owner's home folder.
         skip_workspace_instructions: true,
         turn_route: None,
+        runtime: None,
     }
 }
 
@@ -185,6 +186,7 @@ pub(super) async fn run_draft_smoke_test(
         proactive_run: false,
         skip_workspace_instructions: true,
         turn_route: None,
+        runtime: None,
     };
     let test_session_id = format!("session:agent-builder-test:{}", uuid::Uuid::new_v4());
     let result = async {
