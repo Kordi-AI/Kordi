@@ -7,7 +7,6 @@ import {
 
 import { defaultCloudAuthClient, type CloudAccount } from '@/features/cloud/authClient';
 import { CloudAuthError } from '@/features/cloud/cloudAuthError';
-import { groupAdminChangeFailureMessage } from '@/features/cloud/groupMemberAddFailure';
 import { reportCloudAgentAvailabilityWarning } from '@/features/cloud/useCloudCollaborationState';
 import { loadSession } from '@/features/cloud/session';
 import type { SendCloudGroupControlInput } from '@/features/cloud/cloudGroupControl.types';
@@ -28,6 +27,7 @@ import {
   updateCanonicalSessionMetadata,
 } from '@/lib/desktop';
 
+import { prepareGroupAdminChange } from './groupAdminChanges';
 import { canonicalGroupParticipantsForSessions } from './groupMembershipState';
 import {
   activeGroupAdminIds,
@@ -252,64 +252,26 @@ export function useKordiGroupMemberRoles({
     );
     if (groupSessionIds.length === 0) return;
     setDesktopError(null);
-    const actorIdentityId =
-      canonicalState.profile.humanIdentityId?.trim();
-    if (!actorIdentityId) {
-      throw new Error('Local profile identity is not ready yet.');
-    }
-    const firstSessionId = groupSessionIds[0];
-    const fallbackGroupSpaceId = metadataGroupSpaceId(
-      sessionMetadataRecord(canonicalState, firstSessionId),
-    ) || firstSessionId;
-    const rootSessionId = groupSessionIds.includes(fallbackGroupSpaceId)
-      ? fallbackGroupSpaceId
-      : firstSessionId;
-    const groupCreatorIdentityId = canonicalGroupCreatorIdentityId(
-      canonicalState,
+    // The server holds the role: it changes first, and this device follows only once it has.
+    const {
+      actorIdentityId,
       rootSessionId,
-    )
-      || canonicalState.sessions.find(
-        (session) => session.id === rootSessionId,
-      )?.createdByIdentityId?.trim()
-      || actorIdentityId;
-    const currentAdminIds = uniqueStrings(
-      activeGroupAdminIds(canonicalState, rootSessionId),
-    );
-    if (actorIdentityId !== groupCreatorIdentityId && !currentAdminIds.includes(actorIdentityId)) {
-      throw new Error('Only group admins can change admins.');
-    }
-    if (!isAdmin && identityId === groupCreatorIdentityId) {
-      throw new Error('The group creator must remain an admin.');
-    }
-    const nextAdminIds = isAdmin
-      ? uniqueStrings([...currentAdminIds, identityId])
-      : currentAdminIds.filter((adminId) => adminId !== identityId);
-    if (nextAdminIds.length === 0) {
-      throw new Error('A group needs at least one admin. Make someone else an admin first.');
-    }
-    // The server holds the role: it changes first, and this device follows.
-    const targetIdentity = canonicalState.identities.find((identity) => identity.id === identityId);
-    const targetAccountId = identityId === actorIdentityId && account
-      ? account.accountId
-      : targetIdentity?.humanId?.trim() || targetIdentity?.sourceIdentityId?.trim() || '';
-    let serverChanged = false;
-    if (account && targetAccountId.startsWith('acct_')) {
-      const login = await loadSession();
-      try {
+      fallbackGroupSpaceId,
+      groupCreatorIdentityId,
+      nextAdminIds,
+      serverChanged,
+    } = await prepareGroupAdminChange({
+      canonicalState,
+      account,
+      groupSessionIds,
+      identityId,
+      isAdmin,
+      setServerAdmin: async (change) => {
+        const login = await loadSession();
         if (!login?.token) throw new CloudAuthError('invalid_session', 'Sign in to Kordi first.', 401);
-        await defaultCloudAuthClient().chat.setGroupAdmin(login.token, {
-          groupSpaceId: fallbackGroupSpaceId,
-          accountId: targetAccountId,
-          admin: isAdmin,
-        });
-        serverChanged = true;
-      } catch (error) {
-        // A group that never reached the server keeps its roles on this device only.
-        if (!(error instanceof CloudAuthError && error.status === 404)) {
-          throw new Error(groupAdminChangeFailureMessage(error));
-        }
-      }
-    }
+        return defaultCloudAuthClient().chat.setGroupAdmin(login.token, change);
+      },
+    });
     const groupAdminUpdatedAtMs = Date.now();
     let nextState = canonicalState;
     for (const sessionId of groupSessionIds) {

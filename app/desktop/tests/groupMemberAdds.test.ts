@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { prepareGroupAdminChange } from '../src/app/groupAdminChanges';
 import { addPeopleToGroup, type GroupMemberAddDeps } from '../src/app/groupMemberAdds';
 import { CloudAuthClient, type CloudAccount } from '../src/features/cloud/authClient';
 import type { ChatSyncConversation, ChatSyncGroupMemberAdd } from '../src/features/cloud/chatSyncTypes';
@@ -192,4 +193,24 @@ test('a member who cannot add people is told which admin to ask', async () => {
   }).catch((error: Error) => error.message);
   assert.equal(await submit(['Avery']), 'Only group admins can add people. Ask Avery to add them.');
   assert.equal(await submit(['Avery', 'Rowan']), 'Only group admins can add people. Ask an admin to add them.');
+});
+
+test('an admin change the server does not make leaves this device unchanged', async () => {
+  const state = {
+    ...canonicalState,
+    sessions: [{ id: SESSION, kind: 'group', createdByIdentityId: 'human:acct_admin', metadata: {} }],
+    identities: [{ id: 'human:acct_newcomer', kind: 'human', displayName: 'Rowan', humanId: NEWCOMER }],
+  } as unknown as CanonicalSessionState;
+  const change = (server: () => Promise<unknown>) => prepareGroupAdminChange({
+    canonicalState: state, account, groupSessionIds: [SESSION], identityId: 'human:acct_newcomer', isAdmin: true,
+    setServerAdmin: server,
+  });
+  // A server from before admin changes answers 404 with no body: nothing may change here.
+  await assert.rejects(change(async () => { throw buildCloudAuthError(404, null, 'Not found'); }),
+    { message: "Kordi's server can't change admins yet. Nothing changed." });
+  await assert.rejects(change(async () => { throw buildCloudAuthError(403, { error: { code: 'GROUP_ADMIN_REQUIRED', message: 'no' } }, 'no'); }),
+    { message: 'Only group admins can change admins.' });
+  const accepted = await change(async () => ({}));
+  assert.equal(accepted.serverChanged, true);
+  assert.deepEqual(accepted.nextAdminIds, ['human:acct_admin', 'human:acct_newcomer']);
 });

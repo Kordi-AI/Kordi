@@ -90,6 +90,8 @@ export function groupAdminChangeFailureMessage(error: unknown): string {
     }
     if (error.code === 'invalid_session' || error.status === 401) return groupMemberAddFailureMessage('signed-out');
     if (error.status === 0) return groupMemberAddFailureMessage('offline');
+    // A server from before admin changes has no such route.
+    if (error.status === 404) return "Kordi's server can't change admins yet. Nothing changed.";
   }
   return "Couldn't change the admin role right now. Nothing changed; try again.";
 }
