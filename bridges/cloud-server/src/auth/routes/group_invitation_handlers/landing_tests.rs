@@ -91,7 +91,7 @@ fn every_state_uses_the_sign_in_layout_with_the_home_page_lines() {
             r#"<p class="x-story-headline">Build the next <span>supercollaboration.</span></p>"#
         ));
         assert!(page.contains(
-            "Every communication in one place, with AI that is proactive and cooperative."
+            "Grounding, syncing and negotiating better with proactive and cooperative agents."
         ));
         // The invitation sits in the card, after the story copy.
         let copy = page.find(r#"class="x-story-copy""#).unwrap();

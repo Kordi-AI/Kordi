@@ -11,6 +11,8 @@ use axum::body::Body;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+mod claim;
+
 pub(super) struct Harness {
     app: Router,
     pub(super) pool: PgPool,
@@ -103,7 +105,7 @@ impl Harness {
             crate::chat_sync::models::CreateConversationRequest {
                 client_operation_id: uuid::Uuid::now_v7(),
                 kind: crate::chat_sync::models::ConversationKind::Group,
-                shared_title: Some("Reading group".to_string()),
+                shared_title: Some("Book reviews".to_string()),
                 client_session_id: group_id.clone(),
                 member_account_ids: vec![member.id.clone()],
                 organization_id: None,
@@ -112,8 +114,14 @@ impl Harness {
         .await
         .unwrap()
         .value;
+        // The room, live group, and client's cached group name can all differ.
+        query("UPDATE cloud_chat_conversations SET group_title = 'Reading group' WHERE conversation_id = $1")
+            .bind(conversation.id)
+            .execute(&self.pool)
+            .await
+            .unwrap();
         let body =
-            json!({ "groupId": group_id, "groupSpaceId": group_id, "groupTitle": "Reading group" });
+            json!({ "groupId": group_id, "groupSpaceId": group_id, "groupTitle": "Old name" });
         let (status, created) = self
             .send(
                 "POST",
@@ -202,72 +210,6 @@ impl Harness {
         assert_eq!(status, StatusCode::OK, "{body}");
         body["invitations"].as_array().unwrap().clone()
     }
-}
-
-#[tokio::test]
-#[ignore = "Requires a task-owned disposable PostgreSQL database"]
-async fn claim_is_idempotent_and_accept_joins_once_for_the_owner_only() {
-    let h = harness().await;
-    let (admin, member) = (h.account("Maya Chen").await, h.account("Ethan").await);
-    let (friend, stranger) = (h.account("Ana").await, h.account("Other").await);
-    let group = h.group(&admin, &member).await;
-
-    let (status, first) = h.claim(&friend, &group.token).await;
-    assert_eq!(status, StatusCode::OK, "{first}");
-    let pending = &first["pending"];
-    assert_eq!(pending["invitationId"], group.invitation_id.as_str());
-    assert_eq!(pending["groupName"], "Reading group");
-    assert_eq!(pending["inviterName"], "Maya Chen");
-    assert_eq!(pending["memberCount"], 2);
-    assert!(pending["expiresAt"].as_str().is_some());
-    assert_eq!(
-        first["deepLink"],
-        group_invite_deep_link(&group.token).as_str()
-    );
-    let (status, second) = h.claim(&friend, &group.token).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(second["pending"]["id"], pending["id"]);
-    let listed = h.pending(&friend).await;
-    assert_eq!(listed.len(), 1);
-    assert_eq!(listed[0], *pending);
-    assert!(h.pending(&stranger).await.is_empty());
-
-    let id = pending["id"].as_str().unwrap();
-    let accept = format!("/v1/cloud/invitations/groups/pending/{id}/accept");
-    let dismiss = format!("/v1/cloud/invitations/groups/pending/{id}");
-    let (status, body) = h.send("POST", &accept, Some(&stranger.token), None).await;
-    assert_eq!(
-        (status, body["errorCode"].clone()),
-        (StatusCode::NOT_FOUND, json!("invitation_unavailable"))
-    );
-    let (status, _) = h
-        .send("DELETE", &dismiss, Some(&stranger.token), None)
-        .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-
-    let (status, joined) = h.send("POST", &accept, Some(&friend.token), None).await;
-    assert_eq!(status, StatusCode::OK, "{joined}");
-    assert_eq!(joined["conversationId"], group.conversation_id.as_str());
-    assert_eq!(joined["status"], "joined");
-    assert_eq!(joined["groupId"], group.group_id.as_str());
-    assert!(
-        h.pending(&friend).await.is_empty(),
-        "a member sees no pending invitation"
-    );
-    let (status, again) = h.send("POST", &accept, Some(&friend.token), None).await;
-    assert_eq!(status, StatusCode::OK, "{again}");
-    assert_eq!(again["status"], "already_joined");
-    assert_eq!(again["conversationId"], group.conversation_id.as_str());
-
-    let (status, body) = h.claim(&friend, &group.token).await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(body["errorCode"], "already_member");
-    assert_eq!(body["conversationId"], group.conversation_id.as_str());
-    let (status, body) = h.claim(&admin, &group.token).await;
-    assert_eq!(
-        (status, body["errorCode"].clone()),
-        (StatusCode::CONFLICT, json!("already_member"))
-    );
 }
 
 #[tokio::test]
