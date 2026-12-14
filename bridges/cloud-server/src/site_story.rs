@@ -15,7 +15,7 @@
 pub(crate) const STORY_HEADLINE_LEAD: &str = "Build the next";
 pub(crate) const STORY_HEADLINE_EMPHASIS: &str = "supercollaboration.";
 pub(crate) const STORY_LINE: &str =
-    "Every communication in one place, with AI that is proactive and cooperative.";
+    "Grounding, syncing and negotiating better with proactive and cooperative agents.";
 
 /// Layout for `<body class="interior-page x-auth-page">`, loaded after
 /// [`crate::site_page::SITE_CSS`].
@@ -184,7 +184,7 @@ mod tests {
             r#"<p class="x-story-headline">Build the next <span>supercollaboration.</span></p>"#
         ));
         assert!(main.contains(
-            r#"<p class="x-story-line">Every communication in one place, with AI that is proactive and cooperative.</p>"#
+            r#"<p class="x-story-line">Grounding, syncing and negotiating better with proactive and cooperative agents.</p>"#
         ));
         assert!(main.contains(r#"<section class="x-auth-card">"#));
         assert!(main.contains(r#"<div class="x-story-reel" aria-hidden="true" inert>"#));
