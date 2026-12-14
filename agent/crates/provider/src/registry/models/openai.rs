@@ -13,6 +13,15 @@ pub(super) fn builtin_models() -> Vec<Model> {
             cost(2.0, 10.0, 0.1, 2.5),
         ),
         model(
+            "gpt-6.3-astra",
+            "GPT-6.3 Astra",
+            "openai",
+            ApiType::OpenaiResponses,
+            (1_050_000, 128_000),
+            runtime(ReasoningCapability::Supported, "https://api.openai.com/v1"),
+            cost(8.0, 40.0, 0.4, 10.0),
+        ),
+        model(
             "gpt-6.2-astra",
             "GPT-6.2 Astra",
             "openai",
@@ -245,6 +254,7 @@ mod tests {
     fn gpt_6_variants_share_the_family_limits_with_their_own_prices() {
         let models = builtin_models();
         for (id, input, output) in [
+            ("gpt-6.3-astra", 8.0, 40.0),
             ("gpt-6.2-astra", 8.0, 40.0),
             ("gpt-6.2-sol", 2.0, 10.0),
             ("gpt-6.1-terra", 1.0, 5.0),

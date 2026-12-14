@@ -57,7 +57,8 @@ fn normalized_model_id(model_id: &str) -> String {
 pub fn is_gpt_6_variant(model_id: &str) -> bool {
     matches!(
         model_id,
-        "gpt-6.2-astra"
+        "gpt-6.3-astra"
+            | "gpt-6.2-astra"
             | "gpt-6.2-sol"
             | "gpt-6.1-terra"
             | "gpt-6.1-sol"
@@ -166,6 +167,7 @@ mod tests {
     #[test]
     fn gpt_6_preserves_supported_effort_and_migrates_disabled_thinking() {
         for (model, route) in [
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.2-sol",
             "gpt-6.1-terra",

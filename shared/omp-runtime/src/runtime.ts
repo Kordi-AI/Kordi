@@ -7,6 +7,7 @@ import { getBundledModel as getLegacyModel } from '@kordi/legacy-google-catalog'
 import { buildModel as buildLegacyModel } from '@kordi/legacy-google-catalog/build';
 import { streamSimple as streamLegacy } from '@kordi/legacy-google-ai/stream';
 import { ompCapabilityOptions } from './capabilities';
+import { ensureCodexClientVersion } from './codexClientVersion';
 import { toKordiMessage, toOmpMessage } from './messages';
 import { RuntimeError, type JsonObject, type RunRequest, type ToolResult } from './protocol';
 import { ompThinkingLevel } from './thinkingLevel';
@@ -49,6 +50,7 @@ export async function runTurn(request: RunRequest, host: RuntimeHost, signal: Ab
   try {
     host.event({ kind: 'status', status: 'starting' });
     if (signal.aborted) throw new RuntimeError('cancelled', 'Run cancelled.');
+    if (request.model.provider === 'openai-codex') ensureCodexClientVersion();
     authStorage = await AuthStorage.create(':memory:', {
       configValueResolver: async () => undefined,
       usageProviderResolver: () => undefined,
@@ -91,7 +93,11 @@ export async function runTurn(request: RunRequest, host: RuntimeHost, signal: Ab
       ...Object.fromEntries(Object.entries(request.model).filter(([, value]) => value !== undefined)),
       headers: { ...catalogModel?.headers, ...request.auth.headers },
     };
-    const model: any = buildModel(spec as Parameters<typeof buildModel>[0]);
+    const built: any = buildModel(spec as Parameters<typeof buildModel>[0]);
+    // Keep the resolved thinking format; an unverified one makes OMP send probe requests every turn.
+    const model: any = built.thinking?.dialectUnverified
+      ? buildModel({ ...spec, compat: { ...(spec as any).compat, thinkingFormat: built.compat.thinkingFormat } } as Parameters<typeof buildModel>[0])
+      : built;
     const googleStream = legacyGoogle && model.api === 'google-gemini-cli'
       ? legacyGoogleStream(buildLegacyModel(spec as Parameters<typeof buildLegacyModel>[0]), credential)
       : undefined;

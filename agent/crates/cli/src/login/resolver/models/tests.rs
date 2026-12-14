@@ -149,6 +149,7 @@ fn openai_codex_oauth_candidates_exclude_platform_only_models() {
         model_ids,
         [
             "gpt-6.2-sol",
+            "gpt-6.3-astra",
             "gpt-6.2-astra",
             "gpt-6.1-terra",
             "gpt-6.1-sol",
@@ -325,7 +326,7 @@ fn anthropic_catalog_rank_uses_shared_subscription_order() {
         model_catalog_rank("anthropic", "CLAUDE-OPUS-4-8"),
         usize::MAX
     );
-    assert_eq!(model_catalog_rank("openai", "GPT-5.5"), 10);
+    assert_eq!(model_catalog_rank("openai", "GPT-5.5"), 11);
     assert_eq!(model_catalog_rank("google", "claude-opus-4-8"), usize::MAX);
 }
 

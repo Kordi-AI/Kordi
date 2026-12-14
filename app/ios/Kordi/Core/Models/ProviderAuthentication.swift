@@ -50,7 +50,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
     static let claudeDefaultModel = "claude-sonnet-5-5"
 
     static let chatGPTModels = [
-        "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
+        "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
         "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
     ]
     static let claudeModels = [claudeDefaultModel, "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]

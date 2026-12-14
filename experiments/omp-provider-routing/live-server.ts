@@ -18,6 +18,7 @@ import { catalogAuthKind, LOGIN_ONLY_PROVIDER_IDS, providerLoginPolicy, type Pro
 import { handleLoginRoute, LoginSessionManager, ompLoginRegistry } from './login-sessions';
 import { installWorkerFetchGuard } from './outbound-guard';
 import { providerModel, providerModels } from './provider-models';
+import { ensureCodexClientVersion } from './codex-client-version';
 import { providerDefaultEndpoint } from './provider-endpoint';
 import type { HostedRoute, ProviderMaterial } from './worker';
 
@@ -119,6 +120,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
     : material.provider === 'google-gemini' ? 'google' : material.provider;
   const credential = await hostedCredential(ompProvider, material.payload);
   if (!credential) throw new Error('credential_missing');
+  if (ompProvider === 'openai-codex') ensureCodexClientVersion();
   const resolveHost = dependencies.resolveHost ?? systemResolver;
   const isBlocked = dependencies.isBlockedAddress ?? isBlockedAddress;
   const endpoint = ompProvider === 'custom'

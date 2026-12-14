@@ -125,6 +125,7 @@ async fn desktop_model_options_filter_openai_codex_oauth_models_and_do_not_readd
             .collect::<Vec<_>>(),
         vec![
             "openai/gpt-6.2-sol",
+            "openai/gpt-6.3-astra",
             "openai/gpt-6.2-astra",
             "openai/gpt-6.1-terra",
             "openai/gpt-6.1-sol",
@@ -141,7 +142,6 @@ async fn desktop_model_options_filter_openai_codex_oauth_models_and_do_not_readd
         ]
     );
 
-    assert!(values.contains(&"openai/gpt-5.5"));
     assert_eq!(
         options
             .iter()

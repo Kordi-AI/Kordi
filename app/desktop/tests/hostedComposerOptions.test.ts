@@ -100,7 +100,7 @@ test('a cloud-only connected account satisfies the chat gate and keeps its saved
 test('a hosted account offers its stored model plus its catalog models; Custom API offers only its own model', () => {
   assert.deepEqual(account('bai').models, ['deepseek-chat']);
   assert.deepEqual(account('Research').models, entry('cerebras').models);
-  // Team stores GPT-5.5, which Kordi no longer offers for ChatGPT: it lists only the ten and opens with the default.
+  // Team stores GPT-5.5, which Kordi no longer offers for ChatGPT: it lists only the offered models and opens with the default.
   assert.equal(account('Team').model, null);
   assert.deepEqual(account('Team').models, [...CHATGPT_MODEL_ORDER]);
   const models = hostedModelOptions(accounts);
