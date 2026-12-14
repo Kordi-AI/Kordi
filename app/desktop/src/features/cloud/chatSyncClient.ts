@@ -5,7 +5,7 @@ import { ChatSyncConversationClient } from './chatSyncConversationClient';
 import { withDeletedDirectRefusals } from './cloudDeletedDirectCatalog';
 import { ChatSyncState, type ChatSyncRequest } from './chatSyncState';
 import { ChatSyncSyncClient } from './chatSyncSyncClient';
-import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncConversationInput, ChatSyncMessage } from './chatSyncTypes';
+import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncConversationInput, ChatSyncGroupMemberAdd, ChatSyncGroupMemberAddInput, ChatSyncMessage } from './chatSyncTypes';
 
 export type ChatSyncClientOptions = {
   request: ChatSyncRequest;
@@ -67,6 +67,10 @@ export class ChatSyncClient {
 
   sendMessage(token: string, peerAccountId: string, body: string, options: SendCloudMessageOptions): Promise<CloudMessage> {
     return this.conversations.sendMessage(token, peerAccountId, body, options);
+  }
+
+  addGroupMembers(token: string, input: ChatSyncGroupMemberAddInput): Promise<ChatSyncGroupMemberAdd> {
+    return this.conversations.addGroupMembers(token, input);
   }
 
   dissolveGroup(token: string, groupSpaceId: string): Promise<void> {

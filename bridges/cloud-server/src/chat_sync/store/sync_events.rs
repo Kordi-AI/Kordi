@@ -185,6 +185,45 @@ async fn insert_sync_event_with_critical(
     Ok(head.0)
 }
 
+/// Takes the sync heads of `account_ids` in account order. A message send
+/// takes its members' heads before their digest rows, so a writer that
+/// changes a digest row and then appends a hint for it takes the head first:
+/// taking them the other way round deadlocks with a send.
+pub async fn lock_account_sync_heads(
+    transaction: &mut Transaction<'_, Postgres>,
+    account_ids: &[String],
+) -> Result<(), StoreError> {
+    let account_ids = account_ids
+        .iter()
+        .map(|account_id| account_id.trim())
+        .filter(|account_id| !account_id.is_empty())
+        .map(str::to_string)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if account_ids.is_empty() {
+        return Ok(());
+    }
+    query(
+        "INSERT INTO cloud_chat_user_sync_heads(account_id, last_seq, min_seq) \
+         SELECT account_id, 0, 0 FROM UNNEST($1::TEXT[]) AS recipient(account_id) \
+         ORDER BY account_id ASC \
+         ON CONFLICT (account_id) DO NOTHING",
+    )
+    .bind(&account_ids)
+    .execute(&mut **transaction)
+    .await?;
+    query(
+        "SELECT account_id FROM cloud_chat_user_sync_heads \
+         WHERE account_id = ANY($1::TEXT[]) \
+         ORDER BY account_id ASC FOR UPDATE",
+    )
+    .bind(&account_ids)
+    .execute(&mut **transaction)
+    .await?;
+    Ok(())
+}
+
 /// Account-private refresh hint. Older clients can safely ignore this event.
 pub async fn append_account_hint(
     transaction: &mut Transaction<'_, Postgres>,

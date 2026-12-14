@@ -3,6 +3,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { DesktopAuthSyncIntent } from '@/features/auth/desktopAuthSync';
 import type { AttachmentItem } from '@/features/chat/composerController.types';
 import type { DesktopChatMessageRoute } from '@/lib/desktop';
+import type { ChatSyncGroupMemberAdd, ChatSyncGroupMemberAddInput } from './chatSyncTypes';
 import type {
   CanonicalSessionState,
   Contact,
@@ -91,6 +92,8 @@ export type UseCloudCollaborationStateResult = {
     title: string,
   ) => Promise<CloudSessionTitle>;
   sendCloudGroupControl: (input: SendCloudGroupControlInput) => Promise<void>;
+  /** Adds people to a group's server conversation; owners and admins only. */
+  addCloudGroupMembers: (input: ChatSyncGroupMemberAddInput) => Promise<ChatSyncGroupMemberAdd>;
   setCloudMessageReaction: (input: {
     conversationId: string;
     messageId: string;

@@ -8,7 +8,7 @@ import {
   inferConversationKind,
 } from './chatSyncMapping';
 import { ChatSyncState } from './chatSyncState';
-import type { ChatSyncConversationInput, ChatSyncConversation, ChatSyncMessage, ChatSyncPreferences } from './chatSyncTypes';
+import type { ChatSyncConversationInput, ChatSyncConversation, ChatSyncGroupMemberAdd, ChatSyncGroupMemberAddInput, ChatSyncMessage, ChatSyncPreferences } from './chatSyncTypes';
 import { createInSessionOrganization } from '@/features/organizations/organizationForbidden';
 import { ChatSyncMessageDelivery } from './chatSyncMessageDelivery';
 import { captureChatDeliveryScope } from './chatDeliveryScope';
@@ -118,6 +118,51 @@ export class ChatSyncConversationClient {
 
   sendMessage(token: string, peerAccountId: string, body: string, options: SendCloudMessageOptions = {}): Promise<CloudMessage> {
     return new ChatSyncMessageDelivery(this.state).sendMessage(token, peerAccountId, body, options);
+  }
+
+  /**
+   * Adds people to a group on the server: owners and admins only. People the group already has
+   * stay as they are, and repeating an add that may have reached the server repeats its operation.
+   */
+  async addGroupMembers(token: string, input: ChatSyncGroupMemberAddInput): Promise<ChatSyncGroupMemberAdd> {
+    const accountId = input.accountId?.trim() || this.state.activeAccountId?.trim() || '';
+    const deliveryScope = captureChatDeliveryScope(token, accountId);
+    const sessionId = input.sessionId.trim();
+    let conversation = this.state.conversationBySessionId.get(sessionId);
+    if (!conversation) {
+      await this.state.bootstrap(token);
+      conversation = this.state.conversationBySessionId.get(sessionId);
+    }
+    deliveryScope.assertCurrent();
+    if (conversation?.kind !== 'group') throw new Error('This group is unavailable.');
+    const requested = [...new Set(input.memberAccountIds.map((value) => value.trim()))]
+      .filter((value) => value && value !== accountId && !isBuiltInAccountId(value));
+    const active = new Set(conversation.members
+      .filter((member) => member.membership_state === 'active')
+      .map((member) => member.account_id));
+    const alreadyMembers = requested.filter((member) => active.has(member));
+    const missing = requested.filter((member) => !active.has(member));
+    if (missing.length === 0) return { conversation, added: [], alreadyMembers };
+    const response = await this.state.send<{ conversation: ChatSyncConversation }>(
+      `/v2/chat/conversations/${encodeURIComponent(conversation.id)}/members`,
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}`, ...deliveryScope.headers },
+        body: JSON.stringify({
+          // The version keeps a later re-add (after a leave) from replaying this one.
+          client_operation_id: cloudOperationUuid(
+            `members:${conversation.id}:${conversation.version}:${[...missing].sort().join(':')}`,
+          ),
+          member_account_ids: missing,
+          replace: false,
+        }),
+      },
+      'Could not add people to the group.',
+    );
+    if (!response?.conversation) throw new Error('Empty response from chat sync server.');
+    deliveryScope.assertCurrent();
+    this.state.rememberConversation(response.conversation);
+    return { conversation: response.conversation, added: missing, alreadyMembers };
   }
 
   /** Closes a whole group, every channel in it; members keep the history. Group owners and admins only. */
