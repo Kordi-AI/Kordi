@@ -50,6 +50,12 @@ pub enum StoreError {
         code: &'static str,
         message: &'static str,
     },
+    /// The account may not make this change, for a reason its client names,
+    /// such as a member who is not an admin adding people. `code` is stable.
+    Denied {
+        code: &'static str,
+        message: &'static str,
+    },
 }
 
 impl std::fmt::Display for StoreError {
@@ -72,12 +78,53 @@ impl std::fmt::Display for StoreError {
             Self::MessageVersionConflict(_) => formatter.write_str("message version conflict"),
             Self::CursorExpired => formatter.write_str("sync cursor expired"),
             Self::CursorAhead => formatter.write_str("sync cursor is ahead of the server"),
-            Self::Conflict { message, .. } => formatter.write_str(message),
+            Self::Conflict { message, .. } | Self::Denied { message, .. } => {
+                formatter.write_str(message)
+            }
         }
     }
 }
 
 impl std::error::Error for StoreError {}
+
+impl StoreError {
+    /// Postgres rolled the whole transaction back to break a deadlock or a
+    /// serialization conflict, so running it again can succeed.
+    pub fn is_transient_conflict(&self) -> bool {
+        matches!(self, Self::Database(error) if is_transient_conflict(error))
+    }
+}
+
+pub(crate) fn is_transient_conflict(error: &sqlx_core::Error) -> bool {
+    error
+        .as_database_error()
+        .and_then(|database_error| database_error.code())
+        .is_some_and(|code| matches!(code.as_ref(), "40P01" | "40001"))
+}
+
+/// How many times a write transaction runs before a transient conflict
+/// reaches the client.
+const TRANSIENT_CONFLICT_ATTEMPTS: u32 = 3;
+
+/// Runs `attempt` again after a deadlock or serialization failure. Each
+/// attempt is a whole transaction that rolled back, so a retry repeats
+/// nothing that was saved.
+async fn retry_transient_conflicts<T, F, Fut>(mut attempt: F) -> Result<T, StoreError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, StoreError>>,
+{
+    let mut tries = 1;
+    loop {
+        match attempt().await {
+            Err(error) if error.is_transient_conflict() && tries < TRANSIENT_CONFLICT_ATTEMPTS => {
+                tokio::time::sleep(std::time::Duration::from_millis(25 * u64::from(tries))).await;
+                tries += 1;
+            }
+            result => return result,
+        }
+    }
+}
 
 impl From<sqlx_core::Error> for StoreError {
     fn from(error: sqlx_core::Error) -> Self {
@@ -226,6 +273,8 @@ type SyncEventRow = (
 /// The text prefix of an encoded group message envelope.
 const CLOUD_GROUP_PREFIX: &str = "kordi-cloud-group:";
 mod account_removal;
+mod admins;
+pub use admins::{set_group_admin, SetGroupAdminRequest, GROUP_OWNER_STAYS_ADMIN_CODE};
 mod account_scrub;
 pub use account_removal::{
     remove_account_from_conversations, ConversationRemoval, DirectConversations,
@@ -285,7 +334,10 @@ pub(crate) use conversation::{
     create_room_group_in_transaction,
 };
 pub use cursors::{bootstrap, history, history_page, sync_batch};
-pub use members::{accept_invited_conversation_member, add_conversation_members};
+pub use members::{
+    accept_invited_conversation_member, add_conversation_members, CONTACT_REQUIRED_CODE,
+    GROUP_ADMIN_REQUIRED_CODE, GROUP_FULL_CODE, PERSON_UNAVAILABLE_CODE,
+};
 pub use message::{
     conversation_id_for_session, delete_message, edit_message, load_message_snapshot,
     refresh_server_message_content, replace_message_snapshot, send_message,
@@ -301,8 +353,8 @@ pub use service_members::{join_service_member, remove_service_member};
 pub use support::{
     append_user_sync_events_in_transaction, identity_sync_recipient_ids, publish_user_sync_events,
 };
-pub use sync_events::append_account_hint;
 pub(crate) use sync_events::insert_noncritical_sync_event;
+pub use sync_events::{append_account_hint, lock_account_sync_heads};
 use sync_events::{insert_sync_event, insert_sync_event_fanout};
 pub use titles::{update_personal_title, update_shared_title};
 

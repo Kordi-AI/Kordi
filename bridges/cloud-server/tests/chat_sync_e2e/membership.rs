@@ -1,5 +1,10 @@
 use super::*;
 
+#[path = "add_people.rs"]
+mod add_people;
+#[path = "group_admins.rs"]
+mod group_admins;
+
 #[tokio::test]
 async fn authoritative_group_membership_removal_stops_future_delivery() {
     let Some(pool) = try_pool().await else {

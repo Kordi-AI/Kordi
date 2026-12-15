@@ -131,4 +131,7 @@ export type ChatSyncConversationInput = {
   memberChanges?: { removeAccountIds: string[] };
   sourceGroupSpaceId?: string;
 };
+export type ChatSyncGroupMemberAddInput = { sessionId: string; memberAccountIds: string[]; accountId?: string | null };
+/** A group's server conversation after an add: who joined now and who was already in it. */
+export type ChatSyncGroupMemberAdd = { conversation: ChatSyncConversation; added: string[]; alreadyMembers: string[] };
 export type CloudThreadRead = { root_message_id: string; root_client_message_id: string; last_read_sequence: number };

@@ -28,6 +28,7 @@ export function GroupAddPeopleList({
   grounding,
   disabled,
   pendingAction,
+  status = null,
   onSubmit,
 }: {
   searchId: string;
@@ -43,6 +44,8 @@ export function GroupAddPeopleList({
   /** True when the viewer cannot add people to this group. */
   disabled: boolean;
   pendingAction: string | null;
+  /** A standing note under the button, such as people the group already has. */
+  status?: string | null;
   onSubmit: () => void;
 }) {
   const filteredGrounding = useMemo(() => {
@@ -167,6 +170,9 @@ export function GroupAddPeopleList({
           <><LoaderCircle className="mr-1.5 h-3.5 w-3.5 animate-spin motion-reduce:animate-none" /> {selectedAddContactIds.length ? 'Adding…' : 'Inviting…'}</>
         ) : addPeopleButtonLabel(selectedAddContactIds.length, grounding.selected.length)}
       </Button>
+      {status ? (
+        <p role="status" className="mt-2 text-[12px] leading-[1.4] text-[color:var(--utility-muted-text)]">{status}</p>
+      ) : null}
     </>
   );
 }

@@ -2,10 +2,11 @@ import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { cachedSessionSnapshot } from './session';
 import type { CloudMessage, CloudSessionTitle, CloudSyncResponse, SendCloudMessageOptions, UpdateCloudSessionTitleInput } from './authClient';
 import { ChatSyncConversationClient } from './chatSyncConversationClient';
+import { cloudOperationUuid } from './chatSyncMapping';
 import { withDeletedDirectRefusals } from './cloudDeletedDirectCatalog';
 import { ChatSyncState, type ChatSyncRequest } from './chatSyncState';
 import { ChatSyncSyncClient } from './chatSyncSyncClient';
-import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncConversationInput, ChatSyncMessage } from './chatSyncTypes';
+import type { ChatSyncBootstrapResponse, ChatSyncConversation, ChatSyncConversationInput, ChatSyncGroupMemberAdd, ChatSyncGroupMemberAddInput, ChatSyncMessage } from './chatSyncTypes';
 
 export type ChatSyncClientOptions = {
   request: ChatSyncRequest;
@@ -67,6 +68,28 @@ export class ChatSyncClient {
 
   sendMessage(token: string, peerAccountId: string, body: string, options: SendCloudMessageOptions): Promise<CloudMessage> {
     return this.conversations.sendMessage(token, peerAccountId, body, options);
+  }
+
+  addGroupMembers(token: string, input: ChatSyncGroupMemberAddInput): Promise<ChatSyncGroupMemberAdd> {
+    return this.conversations.addGroupMembers(token, input);
+  }
+
+  /** Makes a member an admin of every channel of a group, or takes the role back. Group admins only. */
+  async setGroupAdmin(token: string, input: { groupSpaceId: string; accountId: string; admin: boolean }): Promise<ChatSyncConversation> {
+    const space = input.groupSpaceId.trim().replace(/^(group:)+/, '');
+    const response = await this.state.send<{ conversation: ChatSyncConversation }>(
+      `/v2/chat/group-spaces/${encodeURIComponent(space)}/members/${encodeURIComponent(input.accountId.trim())}/admin`,
+      {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        // Each change is its own operation: setting a role it already has changes nothing.
+        body: JSON.stringify({ client_operation_id: cloudOperationUuid(), admin: input.admin }),
+      },
+      'Could not change the admin role.',
+    );
+    if (!response?.conversation) throw new Error('Empty response from chat sync server.');
+    this.state.rememberConversation(response.conversation);
+    return response.conversation;
   }
 
   dissolveGroup(token: string, groupSpaceId: string): Promise<void> {
