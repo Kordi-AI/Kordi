@@ -6,6 +6,7 @@
 //! brings its own sign-in, model and workspace tools.
 
 mod acp;
+mod agent_context;
 mod catalog;
 mod chat_choice;
 mod claude;

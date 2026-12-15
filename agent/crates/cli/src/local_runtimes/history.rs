@@ -13,6 +13,8 @@ use kordi_core::types::{
 };
 use kordi_session::{context, store, tree};
 
+use crate::omp_message::RAW_OMP_MESSAGE;
+
 pub(crate) const NATIVE_SESSION_ENTRY: &str = "local_runtime_session";
 /// A note in the chat about the runtime itself, such as a fallback or a
 /// switch. It is shown to people and never sent to a runtime.
@@ -30,6 +32,8 @@ pub(crate) struct PreparedPrompt {
     pub full: Option<String>,
     /// Context stored with the request, such as attachment notes.
     pub trailing: Option<String>,
+    /// The digest of the instructions the resumed session last got.
+    pub instructions_digest: Option<String>,
     pub images: Vec<(String, String)>,
 }
 
@@ -57,6 +61,9 @@ pub(crate) fn prepare(
                     data.get("coveredUntilMs")
                         .and_then(|value| value.as_i64())
                         .unwrap_or(i64::MAX),
+                    data.get("instructionsDigest")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string),
                 ))
             }
             _ => None,
@@ -94,25 +101,27 @@ pub(crate) fn prepare(
     let full = render(earlier.iter());
     // After an earlier message was edited or retried, the runtime's session
     // still holds the turns that branch replaced, so a fresh session starts.
-    let marker = marker.filter(|(session, covered_until)| {
+    let marker = marker.filter(|(session, covered_until, _)| {
         !session_moved_on(conn, session_id, runtime, session, *covered_until)
     });
-    let (resume, unseen) = match marker {
-        Some((session, covered_until)) => (
+    let (resume, unseen, instructions_digest) = match marker {
+        Some((session, covered_until, digest)) => (
             Some(session),
             render(
                 earlier
                     .iter()
                     .filter(|message| timestamp(message) > covered_until),
             ),
+            digest,
         ),
-        None => (None, None),
+        None => (None, None, None),
     };
     Ok(PreparedPrompt {
         resume,
         unseen,
         full,
         trailing,
+        instructions_digest,
         images,
     })
 }
@@ -155,6 +164,7 @@ pub(crate) fn native_session_entry(
     session: &str,
     covered_until_ms: i64,
     context: (Option<u64>, Option<u64>),
+    instructions_digest: Option<&str>,
 ) -> SessionEntry {
     SessionEntry::Custom {
         base: EntryBase {
@@ -170,6 +180,7 @@ pub(crate) fn native_session_entry(
             "coveredUntilMs": covered_until_ms,
             "contextTokens": context.0,
             "contextWindow": context.1,
+            "instructionsDigest": instructions_digest,
         })),
     }
 }
@@ -245,7 +256,7 @@ pub(crate) fn replay_block(text: &str) -> String {
     )
 }
 
-fn render<'a>(messages: impl Iterator<Item = &'a AgentMessage>) -> Option<String> {
+pub(crate) fn render<'a>(messages: impl Iterator<Item = &'a AgentMessage>) -> Option<String> {
     let lines = messages.filter_map(render_message).collect::<Vec<_>>();
     let mut text = lines.join("\n\n");
     if text.chars().count() > REPLAY_LIMIT_CHARS {
@@ -290,8 +301,12 @@ fn render_message(message: &AgentMessage) -> Option<String> {
         AgentMessage::BashExecution(bash) => {
             format!("[Shell: {} → {}]", bash.command, shorten(&bash.output))
         }
-        AgentMessage::Custom(custom) if custom.display && custom.custom_type != RUNTIME_NOTICE => {
-            blocks_text(&custom.content)
+        AgentMessage::Custom(custom) if custom.custom_type == RUNTIME_NOTICE => return None,
+        AgentMessage::Custom(custom) if custom.display => blocks_text(&custom.content),
+        // Hidden notes are context Kordi gives its own runtime: memory
+        // updates, group and shared context, attachment references.
+        AgentMessage::Custom(custom) if custom.custom_type != RAW_OMP_MESSAGE => {
+            format!("[Kordi context: {}]", blocks_text(&custom.content))
         }
         AgentMessage::Custom(_) => return None,
         AgentMessage::BranchSummary(summary) => format!("Summary: {}", summary.summary),
