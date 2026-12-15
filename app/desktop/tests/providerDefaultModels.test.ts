@@ -14,7 +14,7 @@ import { fallbackComposerThinkingValue } from '../src/kordi-app/components/compo
 import { modelDisplayName, modelEffortLabel } from '../src/lib/modelDisplayName';
 
 type PinnedEntry = { id: string; models: string[]; defaultModel?: string | null };
-const pinned = JSON.parse(readFileSync(new URL('../../../shared/omp-catalog/omp-provider-catalog.json', import.meta.url), 'utf8')) as { providers: PinnedEntry[] };
+const pinned = JSON.parse(readFileSync(new URL('../../../shared/model-catalog/catalog.json', import.meta.url), 'utf8')) as { providers: PinnedEntry[] };
 const { providers: catalog } = await loadPinnedOmpCatalog();
 
 /** The rule, restated: Kordi's default for ChatGPT, OpenAI and Claude, else the catalog default it lists (any case), else the first model. */
@@ -26,7 +26,7 @@ function expectedDefault(providerId: string, listed: string[], catalogDefault: s
 
 function hostedAccount(providerId: string, model: string | null = null): HostedAccount {
   const authChoice = providerId === 'openai-codex' ? `cloud-login:${providerId}` : `cloud-api-key:${providerId}`;
-  return { authChoice, label: providerId, provider: providerId, model, needsReconnect: false };
+  return { snapshotId: `snap_${providerId}`, authChoice, label: providerId, provider: providerId, model, needsReconnect: false };
 }
 
 /** The composer's view of these hosted accounts in the browser, as the app builds it. */

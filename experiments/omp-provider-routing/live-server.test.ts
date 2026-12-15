@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { bundledProviderCatalog, catalogResponseBody, createWorkerFetch, hasWorkerBearer, runLiveHostedTurn } from './live-server';
-import { LoginSessionManager, ompLoginRegistry } from './login-sessions';
+import { bundledProviderCatalog, hasWorkerBearer, runLiveHostedTurn } from './live-server';
 import { providerModel } from './provider-models';
 import { documentationAsPublic } from './network-test-fixtures';
 
@@ -123,17 +122,4 @@ test('custom hosted route reports a DNS rebind as an endpoint failure without se
     },
   })).rejects.toThrow('invalid_custom_endpoint');
   expect(sent).toBe(0);
-});
-
-test('catalog route serves one cached body for the process lifetime', async () => {
-  const fetchWorker = createWorkerFetch('synthetic-token', new LoginSessionManager({
-    registry: ompLoginRegistry(async () => { throw new Error('unused'); }),
-  }));
-  const first = await fetchWorker(new Request('http://worker/catalog'));
-  const second = await fetchWorker(new Request('http://worker/catalog'));
-  expect(first.headers.get('content-type')).toContain('application/json');
-  const body = await first.text();
-  expect(await second.text()).toBe(body);
-  expect(body).toBe(catalogResponseBody());
-  expect((JSON.parse(body) as { providers: unknown[] }).providers).toHaveLength(bundledProviderCatalog().length);
 });

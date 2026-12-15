@@ -241,7 +241,7 @@ Launch arguments keep visual work deterministic and prevent accidental productio
 
 Focused arguments that require conversation fixtures should be combined with `--preview-data` unless their preview root installs data itself.
 
-Provider previews read the OMP provider catalog bundled from `shared/omp-catalog/omp-provider-catalog.json`. Add account runs OMP's login steps through the hosted login-session API (`/v1/cloud/agent-provider-auth/login/...`); provider tokens stay on Kordi Cloud. With preview data, the app never fetches the live catalog, starts a hosted login session, opens a sign-in page, or calls the route-test endpoint. `KordiDeletionUITests/ProviderAccountsUITests` exercises these states offline.
+Provider previews read the model catalog bundled from `shared/model-catalog/catalog.json`. Add account runs OMP's login steps through the hosted login-session API (`/v1/cloud/agent-provider-auth/login/...`); provider tokens stay on Kordi Cloud. With preview data, the app never fetches the live catalog, starts a hosted login session, opens a sign-in page, or calls the route-test endpoint. `KordiDeletionUITests/ProviderAccountsUITests` exercises these states offline.
 
 For physical-device motion comparisons, use the Beta scheme with `SWIFT_OPTIMIZATION_LEVEL=-O` and `SWIFT_COMPILATION_MODE=wholemodule`, keeping its Beta/Debug definitions and isolated preview data. This removes unoptimized compiler overhead without changing the app environment. Compare the same interactions and content; passing functional UI tests alone does not establish frame-rate or hitch performance.
 

@@ -8,7 +8,6 @@ import {
 import type { ComposerAuthOption, ComposerModelOption } from '@/kordi-app/components';
 import type { ComposerScope, DesktopAuthState } from '@/kordi-app/types';
 import type { DesktopChatMessageRoute } from '@/lib/desktop';
-import { isChatGptCatalogProvider } from '@/features/cloud/chatgptModelCatalog';
 import { DEVICE_ACTIVE_CHOICES, isAccountAuthChoice, isHostedOnlyAccountChoice } from '@/features/cloud/routeAccountChoice';
 import { registeredAccountChoices } from '@/features/cloud/hostedAccountRegistry';
 import { hostedAccountsState } from '@/features/cloud/hostedAccounts';
@@ -96,7 +95,7 @@ export function resolveDefaultCloudAgentRuntimeRoute({
   if (browserApp && !chatModel) {
     const hosted = authOptions.filter((option) => isHostedOnlyAccountChoice(option.value, registeredAccountChoices()));
     const account = hosted.find((option) => option.active)
-      ?? hosted.find((option) => isChatGptCatalogProvider(option.providerId))
+      ?? hosted.find((option) => ['openai', 'openai-codex'].includes(option.providerId.trim().toLowerCase()))
       ?? hosted[0];
     return account ? hostedAccountRoute(account) : null;
   }

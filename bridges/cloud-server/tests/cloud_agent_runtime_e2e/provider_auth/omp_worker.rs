@@ -1,6 +1,6 @@
 //! Mock OMP route worker shared by the provider-auth e2e tests.
 //!
-//! It mirrors the `/run`, `/catalog`, and `/login/*` contracts of
+//! It mirrors the `/run`, `/models`, `/usage`, and `/login/*` contracts of
 //! `experiments/omp-provider-routing` without calling any provider. Every
 //! credential it handles is synthetic.
 
@@ -31,6 +31,12 @@ pub(super) const EXPIRED_MODEL: &str = "openai/gpt-5.6-expired";
 /// `provider_unavailable` (502).
 pub(super) const REJECTED_KEY: &str = "synthetic-rejected-key";
 pub(super) const OUTAGE_KEY: &str = "synthetic-outage-key";
+/// An access token whose `/models` and `/usage` reads fail as `listing_failed`.
+pub(super) const UNREADABLE_TOKEN: &str = "synthetic-unreadable";
+/// A model the mock lists for every other ChatGPT account and no catalog names.
+pub(super) const LISTED_NEW_MODEL: &str = "gpt-9.9-sol";
+/// A curated model the mock leaves out of every ChatGPT listing.
+pub(super) const UNLISTED_MODEL: &str = "gpt-5.6-terra";
 
 /// A worker error body: `{"error": "<fixed code>"}`.
 fn worker_error(status: StatusCode, code: &str) -> Response {
@@ -167,7 +173,8 @@ pub(super) async fn mock_worker() -> (&'static MockWorker, WorkerEnvGuard) {
         });
         let app = login::routes(
             axum::Router::new()
-                .route("/catalog", axum::routing::get(mock_catalog))
+                .route("/models", axum::routing::post(mock_models))
+                .route("/usage", axum::routing::post(mock_usage))
                 .route("/run", axum::routing::post(mock_run))
                 .route("/validate-key", axum::routing::post(mock_validate_key))
                 .route("/oauth/token", axum::routing::post(mock_codex_token)),
@@ -194,23 +201,86 @@ pub(super) async fn mock_worker() -> (&'static MockWorker, WorkerEnvGuard) {
     (worker, guard)
 }
 
-pub(super) fn synthetic_catalog() -> Value {
-    json!({
-        "providers": [{
-            "id": "openai-codex",
-            "models": ["gpt-5.6-sol"],
-            "defaultModel": "gpt-5.6-sol",
-            "auth": {
-                "kind": "oauth-code",
-                "name": "ChatGPT",
-                "acceptsApiKey": false,
-                "instructions": null,
-                "authUrl": null,
-                "placeholder": null,
-                "envVars": []
-            }
-        }]
-    })
+/// The claimed material's credential, after checking the worker contract.
+fn read_material(
+    shared: &MockWorkerShared,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<Value, Box<Response>> {
+    if !authorized(shared, headers) {
+        return Err(Box::new(worker_error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+        )));
+    }
+    let Ok(input) = serde_json::from_slice::<Value>(body) else {
+        return Err(Box::new(worker_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        )));
+    };
+    let material = input["material"].clone();
+    if let Some(field) = refresh_capability(&material) {
+        shared
+            .violations
+            .lock()
+            .unwrap()
+            .push(format!("material carries {field}"));
+        return Err(Box::new(worker_error(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+        )));
+    }
+    if material["payload"]["accessToken"] == UNREADABLE_TOKEN {
+        return Err(Box::new(worker_error(
+            StatusCode::BAD_GATEWAY,
+            "listing_failed",
+        )));
+    }
+    Ok(material)
+}
+
+/// Every curated ChatGPT model but one, plus one no catalog names.
+async fn mock_models(
+    State(shared): State<Arc<MockWorkerShared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(response) = read_material(&shared, &headers, &body) {
+        return *response;
+    }
+    let catalog = kordi_model_catalog::Catalog::bundled();
+    let mut models: Vec<Value> = catalog
+        .provider("openai-codex")
+        .and_then(|provider| provider.order.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|id| id != UNLISTED_MODEL)
+        .map(|id| json!({ "id": id }))
+        .collect();
+    models.push(json!({ "id": LISTED_NEW_MODEL, "efforts": ["low", "medium", "ultra"] }));
+    Json(json!({ "complete": true, "models": models })).into_response()
+}
+
+async fn mock_usage(
+    State(shared): State<Arc<MockWorkerShared>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    match read_material(&shared, &headers, &body) {
+        Err(response) => *response,
+        Ok(material) if material["payload"]["apiKey"].is_string() => {
+            Json(json!({ "kind": "usage_based" })).into_response()
+        }
+        Ok(_) => Json(json!({
+            "kind": "windows",
+            "windows": [
+                { "label": "5-hour", "usedPercent": 28.0, "resetsAt": 4102444800000_i64 },
+                { "label": "Weekly", "usedPercent": 59.0, "resetsAt": null },
+            ]
+        }))
+        .into_response(),
+    }
 }
 
 /// The Codex token endpoint. It answers slowly so concurrent refreshes would
@@ -244,10 +314,6 @@ async fn mock_codex_token(State(shared): State<Arc<MockWorkerShared>>, body: Byt
         "expires_in": 3600
     }))
     .into_response()
-}
-
-async fn mock_catalog() -> Json<Value> {
-    Json(synthetic_catalog())
 }
 
 /// Accepts any other key, like `live-server.ts` for a provider without a probe.

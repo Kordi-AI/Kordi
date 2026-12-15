@@ -185,13 +185,14 @@ async fn a_backend_without_omp_answers_differently_from_an_unreachable_worker() 
         assert_eq!(body["errorCode"], "provider_auth_not_configured", "{path}");
     }
 
-    // A configured worker that cannot be reached is a transient failure.
+    // A configured worker that cannot be reached is a transient failure. The
+    // model catalog is built into the server, so it still answers.
     let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", closed.local_addr().unwrap());
     drop(closed);
     std::env::set_var(WORKER_URL_ENV, &url);
     std::env::set_var(WORKER_TOKEN_ENV, "synthetic-unreachable-worker-token");
-    for (method, path) in requests.into_iter().take(3) {
+    for (method, path) in requests.into_iter().skip(1).take(2) {
         let (status, body) = omp_error(&router, &owner.token, method, path).await;
         assert_eq!(status, 503, "{path}: {body}");
         assert_eq!(body["errorCode"], "omp_unavailable", "{path}");

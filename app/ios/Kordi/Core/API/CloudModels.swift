@@ -966,19 +966,23 @@ struct CloudProviderRouteTest: Decodable, Hashable {
 }
 
 struct OMPProviderCatalog: Decodable {
+    /// 2 for the model catalog; absent from older servers.
+    let schema: Int?
     let providers: [OMPProviderCatalogEntry]
 
     private enum CodingKeys: String, CodingKey {
-        case providers, thinkingProfiles
+        case schema, providers, thinkingProfiles
     }
 
-    init(providers: [OMPProviderCatalogEntry]) {
+    init(providers: [OMPProviderCatalogEntry], schema: Int? = nil) {
+        self.schema = schema
         self.providers = providers
     }
 
     /// Providers name a shared `thinkingProfiles` entry per model; resolve them here.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        schema = try? values.decodeIfPresent(Int.self, forKey: .schema)
         let profiles = (try? values.decodeIfPresent([String: OMPModelThinking].self, forKey: .thinkingProfiles)) ?? [:]
         providers = try values.decode([OMPProviderCatalogEntry].self, forKey: .providers)
             .map { $0.resolvingThinkingProfiles(profiles) }
@@ -1037,9 +1041,12 @@ struct OMPProviderCatalogEntry: Decodable, Identifiable, Hashable {
     let auth: OMPProviderAuthPolicy?
     /// OMP's login flow; see `loginPolicy` for the env-only fallback.
     let login: OMPProviderLoginPolicy?
+    /// Text-model ids; for a provider Kordi curates, only the offered ones in picker order.
     let models: [String]
     /// OMP's reasoning efforts per model id; absent in older catalogs.
     let modelThinking: [String: OMPModelThinking]
+    /// Kordi's curated order, for a curated provider only; a listed model outside it is new.
+    let order: [String]?
     private var modelThinkingProfileIDs: [String: String] = [:]
 
     init(
@@ -1049,7 +1056,8 @@ struct OMPProviderCatalogEntry: Decodable, Identifiable, Hashable {
         auth: OMPProviderAuthPolicy? = nil,
         login: OMPProviderLoginPolicy? = nil,
         models: [String],
-        modelThinking: [String: OMPModelThinking] = [:]
+        modelThinking: [String: OMPModelThinking] = [:],
+        order: [String]? = nil
     ) {
         self.id = id
         self.name = name
@@ -1058,10 +1066,11 @@ struct OMPProviderCatalogEntry: Decodable, Identifiable, Hashable {
         self.login = login
         self.models = models
         self.modelThinking = modelThinking
+        self.order = order
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, defaultModel, auth, login, models, modelThinking
+        case id, name, defaultModel, auth, login, models, modelThinking, order
     }
 
     init(from decoder: Decoder) throws {
@@ -1072,6 +1081,7 @@ struct OMPProviderCatalogEntry: Decodable, Identifiable, Hashable {
         auth = try values.decodeIfPresent(OMPProviderAuthPolicy.self, forKey: .auth)
         login = try values.decodeIfPresent(OMPProviderLoginPolicy.self, forKey: .login)
         models = try values.decodeIfPresent([String].self, forKey: .models) ?? []
+        order = try? values.decodeIfPresent([String].self, forKey: .order)
         modelThinking = [:]
         modelThinkingProfileIDs = (try? values.decodeIfPresent([String: String].self, forKey: .modelThinking)) ?? [:]
     }
@@ -1079,7 +1089,7 @@ struct OMPProviderCatalogEntry: Decodable, Identifiable, Hashable {
     func resolvingThinkingProfiles(_ profiles: [String: OMPModelThinking]) -> OMPProviderCatalogEntry {
         OMPProviderCatalogEntry(
             id: id, name: name, defaultModel: defaultModel, auth: auth, login: login, models: models,
-            modelThinking: modelThinkingProfileIDs.compactMapValues { profiles[$0] }
+            modelThinking: modelThinkingProfileIDs.compactMapValues { profiles[$0] }, order: order
         )
     }
 }

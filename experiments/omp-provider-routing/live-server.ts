@@ -12,6 +12,8 @@ import {
   type EndpointFetch,
   type HostResolver,
 } from './custom-endpoint';
+import { listAccountModels, listingFailure, ompProviderId } from './account-models';
+import { readAccountUsage } from './account-usage';
 import { keyValidationFailure, validateHostedApiKey } from './hosted-api-key';
 import { hostedCredential } from './hosted-credential';
 import { catalogAuthKind, LOGIN_ONLY_PROVIDER_IDS, providerLoginPolicy, type ProviderLoginPolicy } from './login-policy';
@@ -29,7 +31,7 @@ type RunRequest = { route: HostedRoute & { thinking?: string }; material: Provid
 const MAX_BODY_LENGTH = 16_384;
 
 /**
- * One provider row as served by `/catalog` and pinned in shared/omp-catalog.
+ * One provider row of the model catalog (shared/model-catalog/catalog.json) before Kordi's overlay.
  * `auth.kind` and `auth.acceptsApiKey` come from the same login policy the worker
  * enforces (login-policy.ts `acceptsHostedApiKey`). `baseUrl` and `api` are the
  * endpoint a claimed credential for this row is used against.
@@ -73,14 +75,6 @@ export function bundledProviderCatalog() {
   return [...bundled, ...loginOnly].map(providerCatalogRow);
 }
 
-let catalogBody: string | undefined;
-
-/** The `/catalog` body. It derives only from the pinned dependency, so it is built once per process. */
-export function catalogResponseBody(): string {
-  catalogBody ??= JSON.stringify({ providers: bundledProviderCatalog() });
-  return catalogBody;
-}
-
 function canonicalProvider(provider: string): string {
   if (provider === 'openai-codex' || provider === 'codex') return 'openai';
   if (provider === 'google-gemini') return 'google';
@@ -116,8 +110,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
   if (canonicalProvider(modelProvider) !== canonicalProvider(material.provider) || !modelID) {
     throw new Error('route_mismatch');
   }
-  const ompProvider = material.provider === 'codex' ? 'openai-codex'
-    : material.provider === 'google-gemini' ? 'google' : material.provider;
+  const ompProvider = ompProviderId(material.provider);
   const credential = await hostedCredential(ompProvider, material.payload);
   if (!credential) throw new Error('credential_missing');
   if (ompProvider === 'openai-codex') ensureCodexClientVersion();
@@ -205,6 +198,33 @@ async function handleValidateKey(input: unknown): Promise<Response> {
   }
 }
 
+function isMaterial(material: unknown): material is RunRequest['material'] {
+  const value = (material ?? {}) as Partial<RunRequest['material']>;
+  return typeof value.provider === 'string' && typeof value.authChoice === 'string'
+    && !!value.payload && typeof value.payload === 'object';
+}
+
+async function handleModels(input: unknown): Promise<Response> {
+  const { material } = (input ?? {}) as { material?: unknown };
+  if (!isMaterial(material)) return errorResponse(400, 'invalid_request');
+  try {
+    return Response.json(await listAccountModels(material), { headers: { 'cache-control': 'no-store' } });
+  } catch (error) {
+    const failure = listingFailure(error);
+    return errorResponse(failure.status, failure.error);
+  }
+}
+
+async function handleUsage(input: unknown): Promise<Response> {
+  const { material } = (input ?? {}) as { material?: unknown };
+  if (!isMaterial(material)) return errorResponse(400, 'invalid_request');
+  try {
+    return Response.json(await readAccountUsage(material), { headers: { 'cache-control': 'no-store' } });
+  } catch {
+    return errorResponse(502, 'usage_failed');
+  }
+}
+
 async function handleRun(input: unknown): Promise<Response> {
   if (!isRunRequest(input)) return errorResponse(400, 'invalid_request');
   try {
@@ -215,21 +235,18 @@ async function handleRun(input: unknown): Promise<Response> {
   }
 }
 
-/** HTTP handler for the worker. Every route except `/health` and `/catalog` requires the bearer. */
+/** HTTP handler for the worker. Every route except `/health` requires the bearer. */
 export function createWorkerFetch(token: string, loginSessions: LoginSessionManager) {
   return async function fetch(request: Request): Promise<Response> {
     const pathname = new URL(request.url).pathname;
     if (request.method === 'GET' && pathname === '/health') {
       return new Response('ok');
     }
-    if (request.method === 'GET' && pathname === '/catalog') {
-      return new Response(catalogResponseBody(), { headers: { 'content-type': 'application/json;charset=utf-8' } });
-    }
     if (pathname === '/login' || pathname.startsWith('/login/')) {
       if (!hasWorkerBearer(request, token)) return errorResponse(401, 'unauthorized');
       return handleLoginRoute(request, loginSessions);
     }
-    if (request.method !== 'POST' || !['/run', '/validate-key'].includes(pathname)) {
+    if (request.method !== 'POST' || !['/run', '/validate-key', '/models', '/usage'].includes(pathname)) {
       return errorResponse(404, 'not_found');
     }
     if (!hasWorkerBearer(request, token)) return errorResponse(401, 'unauthorized');
@@ -241,6 +258,8 @@ export function createWorkerFetch(token: string, loginSessions: LoginSessionMana
     } catch {
       return errorResponse(400, 'invalid_request');
     }
+    if (pathname === '/models') return handleModels(input);
+    if (pathname === '/usage') return handleUsage(input);
     return pathname === '/validate-key' ? handleValidateKey(input) : handleRun(input);
   };
 }

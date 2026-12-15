@@ -3743,6 +3743,7 @@ dependencies = [
  "chrono",
  "kordi-cli",
  "kordi-core",
+ "kordi-model-catalog",
  "kordi-omp-runtime",
  "kordi-provider",
  "kordi-session",
@@ -3786,6 +3787,7 @@ dependencies = [
  "http-body-util",
  "image",
  "kordi-human-simulator",
+ "kordi-model-catalog",
  "kordi-tools",
  "lettre",
  "livekit-api",
@@ -3909,6 +3911,15 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "kordi-model-catalog"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

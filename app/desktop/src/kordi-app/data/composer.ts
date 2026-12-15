@@ -1,7 +1,9 @@
-import { CHATGPT_MODEL_ORDER } from '@/features/cloud/chatgptModelCatalog';
+import { catalogChoice } from '@/features/cloud/modelCatalogChoices';
 
-/** The models a composer lists before any account provides its own. */
-export const composerModelOptions = CHATGPT_MODEL_ORDER;
+/** The models a composer lists before any account provides its own: the model catalog's ChatGPT set. */
+export function composerModelOptions(): readonly string[] {
+  return catalogChoice('openai-codex')?.models ?? [];
+}
 
 export const composerModeOptions = {
   chat: ['Send as Me', 'Send as Research Agent', 'Delegate to Research Agent', 'Internal note'],

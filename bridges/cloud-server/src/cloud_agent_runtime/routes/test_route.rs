@@ -91,38 +91,6 @@ fn same_provider(left: &str, right: &str) -> bool {
     equivalent_provider_ids(Some(left)).is_some_and(|family| family.contains(&right))
 }
 
-pub(super) async fn provider_catalog() -> Response {
-    let Some(worker_url) = std::env::var("KORDI_OMP_ROUTE_WORKER_URL")
-        .ok()
-        .filter(|value| !value.is_empty())
-    else {
-        return omp_not_configured();
-    };
-    let response = reqwest::Client::new()
-        .get(format!("{}/catalog", worker_url.trim_end_matches('/')))
-        .timeout(Duration::from_secs(10))
-        .send()
-        .await;
-    let Ok(response) = response else {
-        return error_response(
-            "omp_unavailable",
-            "The OMP provider catalog could not be reached.",
-            StatusCode::SERVICE_UNAVAILABLE,
-        );
-    };
-    if !response.status().is_success() {
-        return error_response(
-            "omp_unavailable",
-            "The OMP provider catalog could not be loaded.",
-            StatusCode::SERVICE_UNAVAILABLE,
-        );
-    }
-    match response.json::<serde_json::Value>().await {
-        Ok(catalog) => Json(catalog).into_response(),
-        Err(_) => omp_unavailable(),
-    }
-}
-
 pub(super) async fn validate_provider_key(
     Extension(session): Extension<CloudSession>,
     Extension(rate_limiter): Extension<Arc<CloudRateLimiter>>,

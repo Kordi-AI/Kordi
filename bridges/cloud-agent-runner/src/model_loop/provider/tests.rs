@@ -439,7 +439,10 @@ fn another_vendors_model_on_a_known_family_snapshot_is_replaced() {
         json!({ "apiKey": "key", "model": "claude-sonnet-5" }),
     ))
     .unwrap();
-    assert_eq!(openai.model, "gpt-4.1-mini");
+    assert_eq!(
+        Some(openai.model.as_str()),
+        kordi_model_catalog::Catalog::bundled().default_model("openai")
+    );
     let anthropic = OpenAiProviderConfig::from_material(&material(
         "anthropic",
         json!({ "apiKey": "key", "model": "gpt-5.6-sol" }),

@@ -45,22 +45,11 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
 
     var acceptsAPIKeyOnPhone: Bool { acceptsAPIKey }
 
-    /// The model a Claude account opens on when no model was chosen. OMP's
-    /// catalog names Opus 5.5 as Anthropic's default; Kordi uses Sonnet 5.5.
-    static let claudeDefaultModel = "claude-sonnet-5-5"
-
-    static let chatGPTModels = [
-        "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol",
-        "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-    ]
-    static let claudeModels = [claudeDefaultModel, "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
-
-    static func curatedModels(for provider: String) -> [String]? {
-        switch canonicalID(provider) {
-        case "openai": return chatGPTModels
-        case "anthropic": return claudeModels
-        default: return nil
-        }
+    /// Kordi's default for a provider whose models it curates, from the
+    /// bundled model catalog (`openai-codex` for ChatGPT and OpenAI).
+    static func catalogDefaultModel(for provider: String) -> String? {
+        let id = canonicalID(provider) == "openai" ? "openai-codex" : canonicalID(provider)
+        return OMPProviderCatalog.pinned.first { $0.id == id && $0.order != nil }?.defaultModel
     }
 
     /// OMP may report `acceptsApiKey: false` for a provider that still reads a key
@@ -78,7 +67,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
             systemImage: "circle.hexagongrid.fill",
             runtime: .cloudAPI,
             baseURL: "https://api.openai.com/v1",
-            defaultModel: chatGPTModels.first
+            defaultModel: catalogDefaultModel(for: "openai")
         ),
         .init(
             id: "anthropic",
@@ -87,7 +76,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
             systemImage: "asterisk",
             runtime: .cloudAPI,
             baseURL: "https://api.anthropic.com",
-            defaultModel: claudeDefaultModel
+            defaultModel: catalogDefaultModel(for: "anthropic")
         ),
         .init(
             id: "github-copilot",
@@ -171,7 +160,7 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
         let acceptsAPIKey = entry.login != nil || entry.auth != nil
             ? entry.loginPolicy.acceptsAPIKeyMethod
             : local?.acceptsAPIKey ?? !entry.models.isEmpty
-        let models = entry.models.isEmpty ? [] : Self.curatedModels(for: entry.id) ?? entry.models
+        let models = entry.models
         return ProviderAuthenticationDefinition(
             id: entry.id,
             name: entry.auth?.name?.nonEmpty ?? entry.name?.nonEmpty ?? derivedName(entry.id),
@@ -286,20 +275,24 @@ struct ProviderAuthenticationDefinition: Identifiable, Hashable {
 }
 
 extension OMPProviderCatalogEntry {
+    /// The catalog's default, which for a curated provider is Kordi's own.
     var kordiDefaultModel: String? {
-        if !models.isEmpty, let curated = ProviderAuthenticationDefinition.curatedModels(for: id) {
-            return curated.first
-        }
-        return defaultModel?.nonEmpty
+        defaultModel?.nonEmpty
     }
 }
 
 extension OMPProviderCatalog {
-    static let pinnedResourceName = "omp-provider-catalog"
+    static let pinnedResourceName = "catalog"
 
     /// The OMP provider catalog bundled with the app. It is decoded once and used
     /// until a live catalog is fetched, including offline and in preview data.
     static let pinned: [OMPProviderCatalogEntry] = pinnedProviders(in: .main)
+
+    /// The catalog to start from: the last served copy saved on this device,
+    /// else the bundled one.
+    static var current: [OMPProviderCatalogEntry] {
+        ModelCatalogCache.savedProviders() ?? pinned
+    }
 
     static func pinnedProviders(in bundle: Bundle) -> [OMPProviderCatalogEntry] {
         guard let url = bundle.url(forResource: pinnedResourceName, withExtension: "json"),

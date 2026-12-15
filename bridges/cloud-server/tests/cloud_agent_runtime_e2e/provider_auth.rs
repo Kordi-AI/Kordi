@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "provider_auth/account_models.rs"]
+mod account_models;
 #[path = "provider_auth/desktop_claim.rs"]
 mod desktop_claim;
 #[path = "provider_auth/shared_desktop.rs"]

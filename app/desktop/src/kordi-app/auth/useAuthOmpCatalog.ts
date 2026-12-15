@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { isOmpUnavailableError } from '@/features/cloud/ompAvailability';
-import { loadedPinnedOmpCatalog, loadPinnedOmpCatalog, refreshOmpCatalog, type OmpCatalog, type OmpCatalogEntry } from './ompCatalog';
+import { loadedPinnedOmpCatalog, loadPinnedOmpCatalog, refreshOmpCatalog, type OmpCatalog, type ServedOmpCatalog } from './ompCatalog';
 
-type HostedCatalogLoader = (() => Promise<{ providers: OmpCatalogEntry[]; version?: string | null }>) | null;
+type HostedCatalogLoader = (() => Promise<ServedOmpCatalog>) | null;
 
 const emptyCatalog: OmpCatalog = { version: null, providers: [] };
 

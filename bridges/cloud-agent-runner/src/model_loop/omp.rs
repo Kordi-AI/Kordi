@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use kordi_model_catalog::Catalog;
 use kordi_omp_runtime::{
     AuthConfig, AuthKind, Capabilities, EventSink, HostTool, ModelConfig, OmpRuntime, Prompt,
     RunLimits, RunRequest, RuntimeEvent, ToolCall, ToolDefinition, ToolResult, WorkerCommand,
@@ -92,6 +93,9 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
         headers.insert("ChatGPT-Account-ID".to_string(), account_id.clone());
     }
     let search_runtime = auth.web_search_runtime();
+    // The route's own limits (ChatGPT and the API differ), so a model the
+    // runtime's pinned catalog does not know yet still gets its real window.
+    let limits = Catalog::bundled().route_limits(omp_provider(&auth), &auth.model);
     let request = RunRequest {
         run_id: run.run_id.clone(),
         request_id: run.run_id.clone(),
@@ -102,8 +106,8 @@ async fn run_omp_with_config<C: CloudAgentRunClient + Sync>(
             id: auth.model.clone(),
             api: Some(api_for_provider(&auth).to_string()),
             base_url: Some(auth.base_url.clone()),
-            context_window: None,
-            max_tokens: None,
+            context_window: limits.and_then(|limits| u32::try_from(limits.context).ok()),
+            max_tokens: limits.and_then(|limits| u32::try_from(limits.max_output).ok()),
         },
         auth: AuthConfig {
             kind: if auth.api_mode == OpenAiApiMode::ChatCompletions {

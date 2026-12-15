@@ -256,7 +256,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var providerAuthProfiles: [CloudProviderAuthSnapshot] = []
     /// Starts as the catalog bundled with the app and is replaced only by a
     /// successful live fetch.
-    @Published private(set) var ompProviderCatalog: [OMPProviderCatalogEntry] = OMPProviderCatalog.pinned
+    @Published private(set) var ompProviderCatalog: [OMPProviderCatalogEntry] = OMPProviderCatalog.current
+    /// Each hosted account's models and remaining usage, by snapshot id, as the server read them.
+    @Published var hostedAccountModels: [String: HostedAccountModels] = [:]
+    var hostedAccountModelsReadAt: [String: Date] = [:]
     @Published private(set) var hasLiveOMPProviderCatalog = false
     /// The backend answered a provider-auth route with 404 or
     /// `provider_auth_not_configured`. Saved accounts and the bundled catalog
@@ -829,7 +832,9 @@ final class AppModel: ObservableObject {
         appliedRouteAccountFallbacks.removeAll()
         isRefreshingProviderAuthentication = false
         providerAuthenticationErrorMessage = nil
-        ompProviderCatalog = OMPProviderCatalog.pinned
+        ompProviderCatalog = OMPProviderCatalog.current
+        hostedAccountModels = [:]
+        hostedAccountModelsReadAt = [:]
         hasLiveOMPProviderCatalog = false
         ompBackendUnavailable = false
         activeAuthChoiceByProvider = [:]
@@ -1608,7 +1613,7 @@ final class AppModel: ObservableObject {
             return account.modelHint?.nonEmpty
         }
         return account.modelHint?.nonEmpty
-            ?? ProviderAuthenticationDefinition.curatedModels(for: account.provider)?.first
+            ?? ProviderAuthenticationDefinition.catalogDefaultModel(for: account.provider)
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.kordiDefaultModel
             ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.models.first
             ?? provider.defaultModel?.nonEmpty
@@ -1712,7 +1717,10 @@ final class AppModel: ObservableObject {
         // Preview data keeps the bundled catalog without a network request.
         guard let token, !previewMode else { return }
         await refreshOMPProviderCatalog { [api] in
-            try await api.ompProviderCatalog(token: token)
+            let data = try await api.modelCatalogData(token: token, saved: ModelCatalogCache.load())
+            let catalog = try JSONDecoder().decode(OMPProviderCatalog.self, from: data)
+            ModelCatalogCache.save(data)
+            return catalog
         }
     }
 
@@ -1728,9 +1736,13 @@ final class AppModel: ObservableObject {
             return
         }
         ompBackendUnavailable = false
-        guard catalog.providers.contains(where: { !$0.models.isEmpty }) else { return }
+        // A catalog of a schema this app cannot read keeps the current one.
+        guard catalog.schema == nil || catalog.schema == ModelCatalogCache.schema,
+              catalog.providers.contains(where: { !$0.models.isEmpty }) else { return }
         ompProviderCatalog = catalog.providers.map { entry in
-            entry.withLogin(from: OMPProviderCatalog.pinned.first { $0.id == entry.id })
+            let pinned = OMPProviderCatalog.pinned.first { $0.id == entry.id }
+            let curated = catalog.schema == nil ? entry.keepingCuratedModels(from: pinned) : entry
+            return curated.withLogin(from: pinned)
         }
         hasLiveOMPProviderCatalog = true
     }

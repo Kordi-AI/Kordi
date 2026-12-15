@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { CHATGPT_DEFAULT_MODEL } from '../src/features/cloud/chatgptModelCatalog';
+import { catalogChoice } from '../src/features/cloud/modelCatalogChoices';
 import * as composerViewModel from '../src/features/chat/useComposerViewModel';
+
+const chatGpt = catalogChoice('openai-codex')!;
 
 const { preferredModelValueForProviderFromOptions: preferredModel } = composerViewModel;
 
@@ -35,7 +37,7 @@ test('ChatGPT opens on the first offered model in the ChatGPT order, matched by 
     { value: 'openai-codex/gpt-6.1-sol', label: 'GPT-6.1 Sol', provider: 'openai' },
     { value: 'openai-codex/gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'openai' },
   ];
-  assert.equal(preferredModel('openai-codex', modelOptions, []), `openai-codex/${CHATGPT_DEFAULT_MODEL}`);
+  assert.equal(preferredModel('openai-codex', modelOptions, []), `openai-codex/${chatGpt.defaultModel}`);
   assert.equal(preferredModel('openai-codex', modelOptions.slice(0, 2), []), 'openai-codex/gpt-6.1-sol');
 });
 

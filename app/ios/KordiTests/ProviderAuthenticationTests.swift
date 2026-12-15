@@ -99,8 +99,11 @@ final class ProviderAuthenticationTests: XCTestCase {
 
         let pinned = ProviderAuthenticationDefinition.merged(catalog: OMPProviderCatalog.pinned, savedProviderIDs: [])
         let pinnedOpenAI = try XCTUnwrap(pinned.first { $0.id == "openai" })
-        XCTAssertEqual(pinnedOpenAI.models, ProviderAuthenticationDefinition.chatGPTModels)
-        XCTAssertEqual(pinnedOpenAI.defaultModel, "gpt-6.2-sol")
+        let catalogOpenAI = try XCTUnwrap(OMPProviderCatalog.pinned.first { $0.id == "openai" })
+        // A provider Kordi curates lists the catalog's offered models and default as they are.
+        XCTAssertNotNil(catalogOpenAI.order)
+        XCTAssertEqual(pinnedOpenAI.models, catalogOpenAI.models)
+        XCTAssertEqual(pinnedOpenAI.defaultModel, catalogOpenAI.defaultModel)
     }
 
     func testAnthropicOffersSignInAndAPIKeyWhileTokenVariablesDoNotEnableKeys() throws {
@@ -248,15 +251,15 @@ struct ModelReleaseTests {
         #expect(CloudMessageCodec.directEnvelope(body)?.agentRuntimeRoute?.defaultModel == "openai/gpt-6-astra")
     }
 
-    @Test func releasedModelsSortFirstAndNormalizeThinking() {
-        #expect(AgentModelPicker.modelNamesByProvider["openai"] == [
-            "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
-            "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
-        ])
-        #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "openai" })?.defaultModel == "gpt-6.2-sol")
-        #expect(AgentModelPicker.modelNamesByProvider["anthropic"] == [
-            "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5",
-        ])
+    @Test func curatedDefaultsComeFromTheCatalogAndThinkingIsNormalized() {
+        // ChatGPT, OpenAI and Claude follow the model catalog; no list is kept here.
+        #expect(AgentModelPicker.modelNamesByProvider["openai"] == nil)
+        #expect(AgentModelPicker.modelNamesByProvider["anthropic"] == nil)
+        let codex = OMPProviderCatalog.pinned.first { $0.id == "openai-codex" }
+        let anthropic = OMPProviderCatalog.pinned.first { $0.id == "anthropic" }
+        #expect(codex?.order != nil && anthropic?.order != nil)
+        #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "openai" })?.defaultModel == codex?.defaultModel)
+        #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "anthropic" })?.defaultModel == anthropic?.defaultModel)
         for route in ["gpt-6-astra", "openai/gpt-6-astra", "openai-codex/gpt-6-astra", "openai/gpt-6-sol", "openai-codex/gpt-6-luna",
                       "openai-codex/gpt-6.1-sol", "openai/gpt-6.3-astra", "openai-codex/gpt-6.3-astra"] {
             #expect(AgentModelPicker.thinkingLevels(for: route) == ["default", "low", "medium", "high", "xhigh", "max"])

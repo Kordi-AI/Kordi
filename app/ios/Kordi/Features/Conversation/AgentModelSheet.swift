@@ -25,28 +25,21 @@ struct AgentModelPicker: View {
     @State private var showsManualModel = false
     @State private var manualModelID = ""
 
+    /// Models listed first for providers Kordi does not curate; the model
+    /// catalog decides the list for ChatGPT, OpenAI and Claude.
     static let modelNamesByProvider = [
-        "openai": ProviderAuthenticationDefinition.chatGPTModels,
-        "anthropic": ProviderAuthenticationDefinition.claudeModels,
         "google": ["gemini-3.1-pro"],
         "groq": ["llama-3.3-70b-versatile"],
         "openrouter": ["openai/gpt-5"],
         "xai": ["grok-4"],
     ]
     /// OMP's catalog efforts for the model, then its family (gpt-6.1-sol uses
-    /// gpt-6-sol), then the built-in table when the catalog has no entry.
+    /// gpt-6-sol), then every effort when the catalog has no entry.
     static func thinkingLevels(for model: String, catalog: [OMPProviderCatalogEntry] = OMPProviderCatalog.pinned) -> [String] {
         if let efforts = catalogEfforts(for: model, catalog: catalog) {
             return ["default"] + efforts.filter { $0 != "default" }
         }
-        switch model.split(separator: "/").last.map(String.init) {
-        case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
-            return ["default", "low", "medium", "high", "xhigh", "max"]
-        case "claude-fable-5-2", "claude-fable-5-1":
-            return ["default", "minimal", "low", "medium", "high", "xhigh", "max"]
-        default:
-            return ["off", "default", "minimal", "low", "medium", "high", "xhigh", "max"]
-        }
+        return ["off", "default", "minimal", "low", "medium", "high", "xhigh", "max"]
     }
 
     private static func catalogEfforts(for model: String, catalog: [OMPProviderCatalogEntry]) -> [String]? {
@@ -72,7 +65,36 @@ struct AgentModelPicker: View {
         return name.hasPrefix("gpt-6") ? "low" : "default"
     }
 
-    private var thinkingLevels: [String] { Self.thinkingLevels(for: selectedModel, catalog: model.ompProviderCatalog) }
+    private var thinkingLevels: [String] {
+        // A model only the account's listing names carries the efforts the server merged for it.
+        if let efforts = accountRow(selectedModel)?.efforts, !efforts.isEmpty { return ["default"] + efforts }
+        return Self.thinkingLevels(for: selectedModel, catalog: model.ompProviderCatalog)
+    }
+
+    /// The server's rows for the selected account, once read.
+    private var accountModels: HostedAccountModels? {
+        model.hostedAccountModels(provider: selectedProvider, authChoice: selectedAuthChoice)
+    }
+
+    private func accountRow(_ value: String) -> HostedAccountModels.Row? {
+        let id = value.split(separator: "/", maxSplits: 1).last.map(String.init) ?? value
+        return accountModels?.models.first { $0.id == id }
+    }
+
+    /// A model the account's own listing no longer offers stays listed, but off.
+    private func isUnlisted(_ value: String) -> Bool {
+        let id = value.split(separator: "/", maxSplits: 1).last.map(String.init) ?? value
+        return accountModels?.unavailable.contains(id) ?? false
+    }
+
+    private func modelDetail(_ value: String) -> String? {
+        if isUnlisted(value) { return "Not available with this account" }
+        return accountRow(value)?.isNew == true ? "New" : nil
+    }
+
+    private func accountUsage(_ choice: String) -> String? {
+        model.hostedAccountModels(provider: selectedProvider, authChoice: choice)?.usage.summary()
+    }
 
     private var routing: CloudModelRouting { model.runtimeRouting(for: conversation) }
     private var canEdit: Bool { model.canChangeRuntimeRouting(for: conversation) }
@@ -155,6 +177,7 @@ struct AgentModelPicker: View {
             if !model.hasLiveOMPProviderCatalog && !model.ompBackendUnavailable {
                 await model.refreshOMPProviderCatalog()
             }
+            await model.refreshHostedAccountModels()
         }
         .onChange(of: routing) { _, _ in
             if !isSaving && !showsAccountConfirmation { loadSelection() }
@@ -259,8 +282,8 @@ struct AgentModelPicker: View {
 
     private var defaultRouteModel: String? {
         let canonicalProvider = ProviderAuthenticationDefinition.canonicalID(selectedProvider)
-        // ChatGPT's default is the newest model, as in AppModel.preferredModel.
-        let preferred = (canonicalProvider == "openai" ? Self.modelNamesByProvider["openai"]?.first : nil)
+        // The account's own default when the server has read it, else the catalog's.
+        let preferred = accountModels?.defaultModel
             ?? model.authenticationProviderDefinitions.first {
                 ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider
             }?.defaultModel
@@ -288,8 +311,8 @@ struct AgentModelPicker: View {
                 .disabled(!canEdit || defaultRouteModel == nil)
             }
             ForEach(visibleModels, id: \.self) { value in
-                pickerRow(modelLabel(value), selected: Self.sameModel(value, selectedModel)) { chooseModel(value) }
-                    .disabled(!canEdit)
+                pickerRow(modelLabel(value), detail: modelDetail(value), selected: Self.sameModel(value, selectedModel)) { chooseModel(value) }
+                    .disabled(!canEdit || isUnlisted(value))
                     .accessibilityIdentifier("agent-model-option-\(value)")
             }
             if visibleModels.isEmpty { Text("No models found").font(.footnote).foregroundStyle(.secondary) }
@@ -297,7 +320,8 @@ struct AgentModelPicker: View {
                 pickerRow("More models", chevron: true) { showsAllModels = true }
             }
             Divider()
-            pickerRow(selectedAccountIsUnavailable ? "Account unavailable" : accountLabel(selectedAuthChoice), chevron: true) { page = .accounts }
+            pickerRow(selectedAccountIsUnavailable ? "Account unavailable" : accountLabel(selectedAuthChoice),
+                      detail: selectedAccountIsUnavailable ? nil : accountUsage(selectedAuthChoice), chevron: true) { page = .accounts }
                 .accessibilityIdentifier("agent-model-account")
             if showsAllModels {
                 if showsManualModel || isCustomProvider {
@@ -325,7 +349,7 @@ struct AgentModelPicker: View {
             } label: { HStack { Text(providerLabel(selectedProvider)); Spacer(); Image(systemName: "chevron.down") } }
             .font(.subheadline).padding(.horizontal, 12).frame(minHeight: 44).disabled(!canEdit)
             ForEach(accountChoices, id: \.self) { choice in
-                pickerRow(accountLabel(choice), selected: choice == selectedAuthChoice) { chooseAccount(choice) }
+                pickerRow(accountLabel(choice), detail: accountUsage(choice), selected: choice == selectedAuthChoice) { chooseAccount(choice) }
                     .disabled(!canEdit || !model.routeAccountCanBeSaved(choice, provider: selectedProvider))
             }
             if !accountChoices.contains(where: { model.routeAccountCanBeSaved($0, provider: selectedProvider) }) {
@@ -418,9 +442,14 @@ struct AgentModelPicker: View {
         let catalogModels = model.ompProviderCatalog
             .first { $0.id == catalogProvider }?.models ?? []
         let listed = Self.modelNamesByProvider[canonicalProvider] ?? []
+        let catalogEntry = model.ompProviderCatalog.first { $0.id == catalogProvider }
         let names: [String]
-        if let curated = ProviderAuthenticationDefinition.curatedModels(for: canonicalProvider) {
-            names = curated
+        if canonicalProvider != "custom", let rows = selectedAccount.flatMap({ model.hostedAccountModels[$0.snapshotId] })?.models {
+            // The models the account can use now, as the server merged them with the catalog.
+            names = rows.map(\.id)
+        } else if catalogEntry?.order != nil {
+            // A provider Kordi curates: the catalog already lists its offered models in order.
+            names = catalogModels
         } else if catalogModels.isEmpty {
             let fallback = model.authenticationProviderDefinitions.first {
                 ProviderAuthenticationDefinition.canonicalID($0.id) == canonicalProvider

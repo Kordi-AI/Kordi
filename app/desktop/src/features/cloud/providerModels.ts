@@ -1,19 +1,16 @@
-import { CHATGPT_MODEL_ORDER, isChatGptCatalogProvider } from '@/features/cloud/chatgptModelCatalog';
-import { CLAUDE_MODEL_ORDER } from '@/features/cloud/claudeModelCatalog';
+import { catalogChoice } from '@/features/cloud/modelCatalogChoices';
 
 // Which models Kordi offers for a provider and which one it opens on.
-// ChatGPT and OpenAI offer only Kordi's ChatGPT set, and the Anthropic
-// provider only Kordi's Claude set; every other provider offers its whole
-// list. One rule picks the model a provider opens on when nothing chose one.
+// ChatGPT, OpenAI and the Anthropic provider offer the model catalog's
+// curated set; every other provider offers its whole list. One rule picks the
+// model a provider opens on when nothing chose one.
 
 type CatalogDefaults = readonly { id: string; defaultModel?: string | null }[];
 type ModelOption = { value: string; provider?: string | null };
 
-/** The models Kordi offers for a provider, in picker order and its default first; null when every listed model is offered. */
+/** The models Kordi offers for a provider, in picker order; null when every listed model is offered. */
 export function offeredModelOrder(providerId: string): readonly string[] | null {
-  const id = providerId.trim().toLowerCase();
-  if (isChatGptCatalogProvider(id) || id === 'codex') return CHATGPT_MODEL_ORDER;
-  return id === 'anthropic' ? CLAUDE_MODEL_ORDER : null;
+  return catalogChoice(providerId)?.models ?? null;
 }
 
 /** True when Kordi offers the model for the provider. */
@@ -67,18 +64,19 @@ export function withOfferedModelOptions<T extends ModelOption>(options: readonly
 }
 
 /**
- * The model a provider opens on when nothing chose one: Kordi's default for
- * ChatGPT, OpenAI and the Anthropic provider (else the first of Kordi's set
- * the provider lists), else the catalog's default, else the provider's first
- * model. Only a model the provider lists is returned, spelled as listed; null
- * when it lists none.
+ * The model a provider opens on when nothing chose one: Kordi's curated
+ * default for ChatGPT, OpenAI and the Anthropic provider (else the first
+ * curated model the provider lists; a new model is never the default), else
+ * the catalog's default, else the provider's first model. Only a model the
+ * provider lists is returned, spelled as listed; null when it lists none.
  */
 export function providerDefaultModel(providerId: string, models: readonly string[], catalogDefault?: string | null): string | null {
   const listed = (model: string | null | undefined) => {
     const wanted = model?.trim().toLowerCase();
     return wanted ? models.find((item) => item.trim().toLowerCase() === wanted) ?? null : null;
   };
-  const kordiDefault = offeredModelOrder(providerId)?.map(listed).find(Boolean);
+  const choice = catalogChoice(providerId);
+  const kordiDefault = choice ? [choice.defaultModel, ...choice.order].map(listed).find(Boolean) : null;
   return kordiDefault ?? listed(catalogDefault) ?? models[0] ?? null;
 }
 

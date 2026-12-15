@@ -225,7 +225,7 @@ test('a browser chat with no stored route shows and sends the hosted account def
   assert.equal(composerModelChipLabels({ model: initialComposerSelections.chat.model, thinking: initialComposerSelections.chat.thinking, hasProvider: true }).model, 'Default');
 
   const { providers: catalog } = await loadPinnedOmpCatalog();
-  const accounts = hostedRouteAccounts([{ authChoice: 'cloud-login:work', label: 'Work', provider: 'openai-codex', model: null, needsReconnect: false }], catalog, new Set());
+  const accounts = hostedRouteAccounts([{ snapshotId: 'snap_work', authChoice: 'cloud-login:work', label: 'Work', provider: 'openai-codex', model: null, needsReconnect: false }], catalog, new Set());
   const chatModelOptions = hostedModelOptions(accounts, catalog).map((option) => ({ ...option, label: modelDisplayName(option.value, option.label) }));
   const args = {
     activeLoginProviderId: null,

@@ -37,6 +37,23 @@ fn codex_default_model_is_the_shared_chatgpt_default_and_a_known_codex_model() {
 }
 
 #[test]
+fn the_last_resort_defaults_match_the_model_catalog() {
+    let catalog = kordi_model_catalog::Catalog::bundled();
+    assert_eq!(
+        catalog.default_model("openai-codex"),
+        Some(kordi_core::agent_session::DEFAULT_OPENAI_MODEL_ID)
+    );
+    assert_eq!(
+        catalog.default_model("openai"),
+        Some(kordi_core::agent_session::DEFAULT_OPENAI_MODEL_ID)
+    );
+    assert_eq!(
+        catalog.default_model("anthropic"),
+        Some(kordi_core::agent_session::DEFAULT_ANTHROPIC_MODEL_ID)
+    );
+}
+
+#[test]
 fn codex_snapshot_without_a_model_uses_a_model_the_account_serves() {
     let config = OpenAiProviderConfig::from_material(&codex_material(json!({
         "apiMode": "openai-codex-oauth",

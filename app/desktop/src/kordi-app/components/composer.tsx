@@ -173,7 +173,7 @@ export function composerThinkingLabel(value: string) {
 export type CompactComposerModelMenuSaveInput = ComposerRoute;
 
 export function CompactComposerModelMenu({ scope, selection, providerOptions = [],
-  modelOptions = composerModelOptions.map((value) => ({ value, label: value })),
+  modelOptions = composerModelOptions().map((value) => ({ value, label: value })),
   defaultOpen = false, onSave, confirmAccountChanges = true, sharedRoute,
 }: {
   scope: ComposerScope;
@@ -192,7 +192,7 @@ export function CompactComposerModelMenu({ scope, selection, providerOptions = [
 }
 
 export function ComposerModelControls({ scope, selection, onSelectValue, onSelectProviderChoice,
-  providerOptions = [], modelOptions = composerModelOptions.map((value) => ({ value, label: value })),
+  providerOptions = [], modelOptions = composerModelOptions().map((value) => ({ value, label: value })),
   onSelectRoute, onSignIn, confirmAccountChanges = false, sharedRoute,
 }: {
   scope: ComposerScope;

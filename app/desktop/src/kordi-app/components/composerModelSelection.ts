@@ -17,6 +17,10 @@ export type ComposerProviderOption = {
   /** Listed but not selectable, for example a hosted account that needs reconnecting. */
   disabled?: boolean;
   disabledReason?: string;
+  /** How much of the account's usage is left, as the provider reported it. */
+  usage?: string | null;
+  /** Model ids (without provider) the account's own listing no longer offers. */
+  unavailableModels?: readonly string[];
 };
 
 export type ComposerModelOption = {
@@ -28,6 +32,8 @@ export type ComposerModelOption = {
   thinkingLevels?: string[];
   /** The model its provider opens on when nothing chose one (see `providerDefaultModel`). */
   providerDefault?: boolean;
+  /** Offered although Kordi has not curated it yet. */
+  isNew?: boolean;
 };
 
 export type ComposerModelSelection = {

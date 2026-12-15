@@ -1,0 +1,95 @@
+name: Model catalog refresh
+
+# Keeps the model catalog (shared/model-catalog/catalog.json) current. When npm
+# has a newer @oh-my-pi/pi-catalog, the route worker's newer-descriptor source
+# moves to it, the catalog is regenerated with the curated overlay, the worker
+# and catalog tests run, and a pull request opens for review. A merge and a
+# server deploy then serve the new catalog to every client. The OMP runtime
+# packages in shared/omp-runtime are bumped by hand, because they need license
+# evidence. A pull request opened with this workflow's token does not start
+# CI on its own; close and reopen it to run the checks.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: model-catalog-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh model catalog
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Install pinned Bun runtime
+        run: npm install --global bun@1.4.4
+
+      - name: Find a newer pi-catalog
+        id: version
+        working-directory: experiments/omp-provider-routing
+        run: |
+          current="$(node -p "require('./package.json').dependencies['@kordi/codex-catalog'].split('@').pop()")"
+          latest="$(npm view @oh-my-pi/pi-catalog version)"
+          echo "current=$current" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          if [ "$(printf '%s\n%s\n' "$current" "$latest" | sort -V | tail -n1)" = "$current" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "update=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Regenerate the catalog
+        if: steps.version.outputs.update == 'true'
+        working-directory: experiments/omp-provider-routing
+        env:
+          LATEST: ${{ steps.version.outputs.latest }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            pkg.dependencies['@kordi/codex-catalog'] = 'npm:@oh-my-pi/pi-catalog@' + process.env.LATEST;
+            fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          "
+          bun install
+          bun run export-catalog
+          bun test
+
+      - name: Open a pull request
+        if: steps.version.outputs.update == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.version.outputs.latest }}
+        run: |
+          if git diff --quiet; then
+            echo "The newer catalog changes nothing Kordi lists."
+            exit 0
+          fi
+          branch="models/catalog-refresh-$LATEST"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch is already open."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --create "$branch"
+          git add experiments/omp-provider-routing/package.json experiments/omp-provider-routing/bun.lock shared/model-catalog/catalog.json
+          git commit --message "Refresh the model catalog from pi-catalog $LATEST"
+          git push origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "models/catalog-refresh-$LATEST" \
+            --body "Refreshes the model catalog from @oh-my-pi/pi-catalog $LATEST. The generator, the worker tests and the catalog sync test passed in the refresh job. Close and reopen this pull request to run CI. Link the tracking issue before merging."
