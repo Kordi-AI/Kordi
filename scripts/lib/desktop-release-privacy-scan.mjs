@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 
 import { findPrivateIdentifiers, PRIVATE_IDENTIFIER_HASHES } from './private-identifiers.mjs';
 
@@ -16,32 +15,10 @@ const SENSITIVE_PATTERNS = [
 // Former hosts and addresses are compared by hash (scripts/lib/private-identifier-hashes.json)
 // so the scanner does not publish them. rg extracts address-shaped strings for that check.
 const IPV4_SHAPED = '(?:[0-9]{1,3}\\.){3}[0-9]{1,3}';
-// The bundled agent runtime is third-party code whose own source text and upstream
-// build paths contain these generic strings. Its files get every other pattern plus
-// the build host's home directory, which is what a real leak from this build would carry.
-const VENDORED_RUNTIME_SOURCE_PATTERNS = new Set([
-  '/Users/',
-  '/private/tmp',
-  'accountId["\x27]?\\s*[:=]\\s*["\x27][^"\x27]+',
-  'sessionToken',
-]);
-const VENDORED_RUNTIME_GLOBS = ['**/Contents/MacOS/kordi-omp', '**/Contents/MacOS/pi_natives.*.node'];
-
+// The Mac app bundles no third-party agent runtime, so every file gets every pattern.
 export function releaseTreeScanArguments(root) {
   const args = ['--text', '--hidden', '--no-ignore', '--no-messages', '-n'];
   for (const pattern of SENSITIVE_PATTERNS) args.push('-e', pattern);
-  for (const glob of VENDORED_RUNTIME_GLOBS) args.push('--glob', `!${glob}`);
-  args.push(root);
-  return args;
-}
-
-export function vendoredRuntimeScanArguments(root, { homeDirectory = homedir() } = {}) {
-  const args = ['--text', '--hidden', '--no-ignore', '--no-messages', '-n'];
-  for (const pattern of SENSITIVE_PATTERNS) {
-    if (!VENDORED_RUNTIME_SOURCE_PATTERNS.has(pattern)) args.push('-e', pattern);
-  }
-  if (homeDirectory.length > 1) args.push('-e', homeDirectory.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  for (const glob of VENDORED_RUNTIME_GLOBS) args.push('--glob', glob);
   args.push(root);
   return args;
 }

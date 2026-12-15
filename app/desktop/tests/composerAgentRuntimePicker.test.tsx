@@ -66,10 +66,23 @@ function pillLabel() {
   return document.querySelector('[data-composer-agent-runtime] button')?.getAttribute('aria-label');
 }
 
-test('reported limits read as one short line', () => {
-  assert.equal(agentRuntimeLimitsText(claude), '5-hour 12% · Weekly 41%');
-  assert.equal(agentRuntimeLimitsText({ ...claude, limits: [] }), null);
-  assert.equal(agentRuntimeLimitsText(runtimes[0]), null);
+test('reported limits read as what is left, in one short line', () => {
+  const now = Date.UTC(2026, 11, 14, 18, 0);
+  assert.equal(agentRuntimeLimitsText({ ...claude, limitsObservedAtMs: now - 5 * 60_000 }, now), '5-hour 88% left · Weekly 59% left');
+  assert.equal(agentRuntimeLimitsText({ ...claude, limits: [] }, now), null);
+  assert.equal(agentRuntimeLimitsText(runtimes[0], now), null);
+
+  const resetsAt = Math.floor(Date.UTC(2026, 11, 17, 15, 0) / 1000);
+  const used = (usedPercent: number, reset: number | null = null) => ({
+    ...claude, limitsObservedAtMs: now, limits: [{ label: 'Weekly', usedPercent, resetsAt: reset }],
+  });
+  assert.match(agentRuntimeLimitsText(used(100, resetsAt), now) ?? '', /^Weekly limit reached · resets \S+ \d{1,2}:00/);
+  assert.equal(agentRuntimeLimitsText(used(100), now), 'Weekly limit reached');
+  assert.equal(agentRuntimeLimitsText(used(99.6), now), 'Weekly <1% left');
+
+  // A reading older than an hour says when it was taken.
+  const stale = agentRuntimeLimitsText({ ...used(83), limitsObservedAtMs: now - 3 * 60 * 60_000 }, now) ?? '';
+  assert.match(stale, /^Weekly 17% left · as of (?:\S+ )?\d{1,2}:00/);
 });
 
 test('the composer offers the runtime’s own models and saves the chosen one with the chat', async () => {
@@ -104,7 +117,7 @@ test('the composer offers the runtime’s own models and saves the chosen one wi
     await waitFor(() => Boolean(lookupButton('Sonnet')), 'the model list');
     assert.ok(calls.some((call) => call.command === 'desktop_agent_runtime_models' && call.args?.runtime === 'claude'));
     assert.match(document.body.textContent ?? '', /Claude Code model/);
-    assert.match(document.body.textContent ?? '', /Ready · 2\.1\.332 · 5-hour 12% · Weekly 41%/);
+    assert.match(document.body.textContent ?? '', /Ready · 2\.1\.332 · 5-hour 88% left · Weekly 59% left/);
 
     const sonnet = await buttonNamed('Sonnet');
     await act(async () => { sonnet.click(); });
@@ -125,6 +138,45 @@ test('the composer offers the runtime’s own models and saves the chosen one wi
     await waitFor(() => Boolean(document.querySelector('[role="dialog"]')), 'the menu');
     await settle();
     assert.doesNotMatch(document.body.textContent ?? '', /Gemini CLI model/);
+  } finally {
+    await act(async () => { root.unmount(); });
+    restore();
+  }
+});
+
+test('with no agent ready, the composer shows how to install one instead of a runtime', async () => {
+  const installOptions = [
+    { runtime: 'claude', label: 'Claude Code', command: 'curl -fsSL https://claude.ai/install.sh | bash', url: 'https://code.claude.com/docs/en/setup', signIn: 'claude' },
+    { runtime: 'codex', label: 'Codex', command: 'npm install -g @openai/codex', url: 'https://github.com/openai/codex', signIn: 'codex' },
+  ];
+  const missing = [
+    { id: 'claude', label: 'Claude Code', installed: false, path: null, version: null, signedIn: null },
+    { id: 'codex', label: 'Codex', installed: false, path: null, version: null, signedIn: null },
+  ];
+  const restore = installDom(async (command) => {
+    if (command === 'desktop_chat_agent_runtime') {
+      return { chatChoice: null, chatModel: null, effective: 'none', notice: 'No agent CLI is ready on this Mac.', runtimes: missing, builtInAvailable: false, installOptions };
+    }
+    throw new Error(`unexpected ${command}`);
+  });
+  const root = createRoot(document.getElementById('root')!);
+  try {
+    await act(async () => {
+      root.render(createElement(ComposerAgentRuntimePicker, { sessionId: 'session:b', running: false },
+        createElement('span', null, 'Kordi model controls')));
+    });
+    await waitFor(() => pillLabel() === 'Agent runtime, No agent', 'the no-agent state');
+    assert.doesNotMatch(document.body.textContent ?? '', /Kordi model controls/);
+
+    const pill = document.querySelector<HTMLButtonElement>('[data-composer-agent-runtime] button')!;
+    await act(async () => { pill.click(); });
+    await waitFor(() => Boolean(document.querySelector('[data-agent-runtime-install]')), 'the install steps');
+    const steps = document.querySelector('[data-agent-runtime-install]');
+    assert.ok(steps, 'install steps are shown');
+    assert.match(steps.textContent ?? '', /curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash/);
+    assert.match(steps.textContent ?? '', /npm install -g @openai\/codex/);
+    assert.match(document.body.textContent ?? '', /No agent is ready on this Mac\. Install one:/);
+    assert.ok(Array.from(steps.querySelectorAll('a')).some((link) => link.getAttribute('href') === 'https://code.claude.com/docs/en/setup'));
   } finally {
     await act(async () => { root.unmount(); });
     restore();

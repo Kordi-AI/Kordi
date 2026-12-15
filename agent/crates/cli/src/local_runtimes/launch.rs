@@ -22,6 +22,9 @@ pub(crate) enum Access {
     Full,
     /// Writes stay in the project; anything more asks the owner.
     Project,
+    /// Someone else's request, or a read-only agent: the runtime's own tools
+    /// are off and only Kordi's tools, with their own checks, are offered.
+    KordiToolsOnly,
 }
 
 pub(crate) struct LaunchRequest {

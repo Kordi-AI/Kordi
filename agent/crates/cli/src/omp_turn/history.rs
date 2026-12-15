@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) const RAW_OMP_MESSAGE: &str = "omp_message";
+pub(crate) use crate::omp_message::RAW_OMP_MESSAGE;
 
 pub(super) type PreparedHistory = (
     Vec<serde_json::Value>,

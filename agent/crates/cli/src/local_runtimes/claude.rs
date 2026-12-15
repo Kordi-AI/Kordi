@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::events::{DriverEvent, KORDI_MCP_SERVER, PermissionAsk, PlanStep, TurnStop};
-use super::launch::{LaunchRequest, PrivateDir, RuntimeProcess};
+use super::launch::{Access, LaunchRequest, PrivateDir, RuntimeProcess};
 use super::usage::{claude_limits, claude_usage};
 
 const LABEL: &str = "Claude Code";
@@ -42,6 +42,57 @@ impl<E: Into<anyhow::Error>> From<E> for Attempt {
     }
 }
 
+/// The command line for one turn. `mcp_config` is the path of Kordi's MCP
+/// server configuration.
+pub(crate) fn launch_args(
+    request: &LaunchRequest,
+    mcp_config: &str,
+    resume: Option<&str>,
+) -> Vec<String> {
+    let mut args = [
+        "-p",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-prompt-tool",
+        "stdio",
+    ]
+    .map(String::from)
+    .to_vec();
+    if request.access == Access::KordiToolsOnly {
+        // No built-in tools and no MCP servers but Kordi's; Kordi denies
+        // every other permission question.
+        args.extend(
+            [
+                "--tools",
+                "",
+                "--strict-mcp-config",
+                "--permission-mode",
+                "default",
+            ]
+            .map(String::from),
+        );
+    } else {
+        args.extend(["--permission-mode", "acceptEdits"].map(String::from));
+    }
+    args.push("--mcp-config".into());
+    args.push(mcp_config.to_string());
+    if !request.instructions.trim().is_empty() {
+        args.push("--append-system-prompt".into());
+        args.push(request.instructions.clone());
+    }
+    if let Some(model) = &request.model {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(session) = resume {
+        args.extend(["--resume".into(), session.to_string()]);
+    }
+    args
+}
+
 async fn drive(
     request: &LaunchRequest,
     events: &mpsc::UnboundedSender<DriverEvent>,
@@ -58,33 +109,7 @@ async fn drive(
         }
     });
     let mcp_path = dir.write_private("mcp.json", &mcp_config.to_string())?;
-    let mut args = [
-        "-p",
-        "--input-format",
-        "stream-json",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--include-partial-messages",
-        "--permission-prompt-tool",
-        "stdio",
-        "--permission-mode",
-        "acceptEdits",
-    ]
-    .map(String::from)
-    .to_vec();
-    args.push("--mcp-config".into());
-    args.push(mcp_path.display().to_string());
-    if !request.instructions.trim().is_empty() {
-        args.push("--append-system-prompt".into());
-        args.push(request.instructions.clone());
-    }
-    if let Some(model) = &request.model {
-        args.extend(["--model".into(), model.clone()]);
-    }
-    if let Some(session) = resume {
-        args.extend(["--resume".into(), session.to_string()]);
-    }
+    let args = launch_args(request, &mcp_path.display().to_string(), resume);
     let mut process = RuntimeProcess::spawn(request, &args, &[])?;
     let mut stdin = process
         .child

@@ -17,6 +17,8 @@ tauri-build = { version = "2", features = [] }
 anyhow.workspace = true
 async-trait = "0.1"
 kordi-core.workspace = true
+# The Mac app has no built-in runtime: it runs only agent CLIs installed on
+# the Mac. Other desktop targets keep Kordi's OMP worker (see below).
 kordi-cli = { path = "../../../agent/crates/cli", default-features = false, features = ["desktop-runtime"] }
 kordi-session = { path = "../../../agent/crates/session" }
 kordi-tools = { path = "../../../agent/crates/tools" }
@@ -56,6 +58,9 @@ objc2-quick-look-ui = { version = "0.3.2", default-features = false, features = 
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-graphics", "NSBitmapImageRep", "NSImageRep", "NSPanel", "NSWindow", "NSResponder", "NSGraphics"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGImage"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+kordi-cli = { path = "../../../agent/crates/cli", default-features = false, features = ["desktop-runtime", "omp-worker"] }
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

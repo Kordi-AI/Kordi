@@ -4,8 +4,9 @@ import { Check } from 'lucide-react';
 
 import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
 import { cn } from '@/lib/utils';
+import { AgentRuntimeInstallSteps } from './AgentRuntimeInstallSteps';
 import {
-  AGENT_RUNTIMES_WITH_MODELS, LIVE_AGENT_RUNTIME_STATE, agentRuntimeLimitsText, agentRuntimeStatus,
+  AGENT_RUNTIMES_WITH_MODELS, LIVE_AGENT_RUNTIME_STATE, NO_AGENT_RUNTIME, agentRuntimeLimitsText, agentRuntimeStatus,
   chooseChatAgentRuntime, fetchAgentRuntimeModels, fetchChatAgentRuntime, fetchLiveAgentRuntime,
   type AgentRuntimeModel, type DesktopChatAgentRuntime, type LiveAgentRuntime,
 } from './agentRuntimeStatus';
@@ -137,7 +138,8 @@ export function ComposerAgentRuntimePicker({ sessionId, running, children }: {
   // A chosen model belongs to the runtime it was chosen with.
   const chatModel = chat?.chatChoice === chat?.effective ? chat?.chatModel ?? null : null;
   const modelLabel = chatModel ? modelList.find((model) => model.id === chatModel)?.label ?? chatModel : null;
-  const runtimeLabel = turnRuntime?.label ?? effective?.label ?? 'Kordi';
+  const noAgent = chat?.effective === NO_AGENT_RUNTIME;
+  const runtimeLabel = turnRuntime?.label ?? effective?.label ?? (noAgent ? 'No agent' : 'Kordi');
   const label = !turnRuntime && modelLabel ? `${runtimeLabel} · ${modelLabel}` : runtimeLabel;
   const liveState = turnRuntime ? LIVE_AGENT_RUNTIME_STATE[turnRuntime.state] ?? null : null;
   const switching = turnRuntime && chat && turnRuntime.id !== chat.effective
@@ -151,14 +153,20 @@ export function ComposerAgentRuntimePicker({ sessionId, running, children }: {
     className="app-transient-surface app-transient-scroll app-compact-model-menu app-composer-model-menu-layer app-dense-menu app-model-picker"
     style={position}>
     <div className="app-model-picker-heading app-dense-menu-header"><strong>Agent runtime</strong></div>
-    {chat?.notice ? <p role="status" className="app-model-picker-message">{chat.notice}</p> : null}
+    {noAgent ? <>
+      <p role="status" className="app-model-picker-message">
+        {chat?.chatChoice ? `${runtimes.find((runtime) => runtime.id === chat.chatChoice)?.label ?? 'The chosen agent'} cannot answer yet. Choose another agent, or install one:` : 'No agent is ready on this Mac. Install one:'}
+      </p>
+      <AgentRuntimeInstallSteps options={chat?.installOptions ?? []} className="px-2" />
+      <div className="app-model-picker-divider" />
+    </> : chat?.notice ? <p role="status" className="app-model-picker-message">{chat.notice}</p> : null}
     {switching ? <p role="status" className="app-model-picker-message">{switching}</p> : null}
     {/* Every runtime fits without scrolling; there are only a handful. */}
     <div className="app-model-picker-list" style={{ maxHeight: 420 }}>
       <button type="button" className="app-transient-action-row app-model-picker-row" disabled={saving}
         onClick={() => void choose(null)}>
         <span>Settings default<small className="app-transient-metadata">
-          {chat?.chatChoice ? 'Follow the Agent runtime setting' : `Now ${effective?.label ?? 'Kordi'}`}</small></span>
+          {chat?.chatChoice ? 'Follow the Agent runtime setting' : `Now ${runtimeLabel}`}</small></span>
         {!chat?.chatChoice ? <Check size={14} /> : null}
       </button>
       {runtimes.map((runtime) => {

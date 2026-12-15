@@ -47,9 +47,16 @@ async fn a_runtime_that_exits_before_its_session_starts_is_a_start_failure_that_
         tokio_util::sync::CancellationToken::new(),
     );
     let (events, _received) = mpsc::unbounded_channel();
-    let error = run_turn_inner(&config, &events, "hello".into(), &EXITS_AT_ONCE, None)
-        .await
-        .unwrap_err();
+    let error = run_turn_inner(
+        &config,
+        &events,
+        "hello".into(),
+        &EXITS_AT_ONCE,
+        None,
+        false,
+    )
+    .await
+    .unwrap_err();
     assert!(error.downcast_ref::<StartFailure>().is_some(), "{error}");
     let conn = conn.lock().await;
     let entries = kordi_session::tree::active_path(&conn, &session_id).unwrap();

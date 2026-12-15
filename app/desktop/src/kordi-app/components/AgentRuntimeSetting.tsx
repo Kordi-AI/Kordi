@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { invokeDesktop } from '@/lib/desktopInvoke';
-import { agentRuntimeLimitsText, agentRuntimeStatus, type DesktopAgentRuntime } from './agentRuntimeStatus';
+import { AgentRuntimeInstallSteps } from './AgentRuntimeInstallSteps';
+import {
+  agentRuntimeLimitsText, agentRuntimeStatus, type AgentRuntimeInstallOption, type DesktopAgentRuntime,
+} from './agentRuntimeStatus';
 import { SettingsRow, SettingsSelect } from './settingsLayout';
 
 type DesktopAgentRuntimes = {
   selected: string;
   defaultRuntime: string;
   runtimes: DesktopAgentRuntime[];
+  /** False in the Mac app, which has no built-in runtime. */
+  builtInAvailable?: boolean;
+  installOptions?: AgentRuntimeInstallOption[];
 };
 
 function optionLabel(runtime: DesktopAgentRuntime) {
@@ -47,22 +53,28 @@ export function AgentRuntimeSetting() {
   }, []);
 
   const runtimes = state?.runtimes ?? [];
+  const builtIn = state?.builtInAvailable ?? true;
   const automatic = runtimes.find((runtime) => runtime.id !== 'kordi' && runtime.id !== 'auto'
     && agentRuntimeStatus(runtime).ready);
   const selected = runtimes.find((runtime) => runtime.id === state?.selected);
+  const fallback = builtIn ? 'Kordi' : 'no agent';
   const description = error
     ?? (state?.selected === 'auto'
-      ? `Uses the first ready agent: Claude Code, then Codex, then the others. Now ${automatic?.label ?? 'Kordi'}.`
+      ? `Uses the first ready agent: Claude Code, then Codex, then the others. Now ${automatic?.label ?? fallback}.`
       : selected && selected.id !== 'kordi'
         ? `Your turns run on ${selected.label} with its own sign-in and model.`
         : 'Your turns run on Kordi’s built-in runtime.');
+  const others = builtIn
+    ? 'Requests from other people always use Kordi.'
+    : 'Requests from other people run only on Claude Code, limited to Kordi’s tools.';
+  const installOptions = state && !builtIn && !automatic ? state.installOptions ?? [] : [];
 
   return (
     <>
       <SettingsRow
         className="app-settings-option-row"
         title="Agent runtime"
-        description={`${description} Each chat can switch it from the composer. Requests from other people always use Kordi.`}
+        description={`${description} Each chat can switch it from the composer. ${others}`}
         control={(
           <SettingsSelect
             label="Agent runtime"
@@ -74,6 +86,15 @@ export function AgentRuntimeSetting() {
           />
         )}
       />
+      {installOptions.length > 0 ? (
+        <SettingsRow
+          className="app-settings-option-row"
+          title="Install an agent"
+          description="No agent is ready on this Mac. Install one, sign in, then check again."
+        >
+          <AgentRuntimeInstallSteps options={installOptions} />
+        </SettingsRow>
+      ) : null}
       {runtimes.filter((runtime) => runtime.id !== 'kordi' && runtime.id !== 'auto').map((runtime) => {
         const status = agentRuntimeStatus(runtime);
         const where = runtime.path
@@ -85,7 +106,7 @@ export function AgentRuntimeSetting() {
             key={runtime.id}
             className="app-settings-option-row"
             title={runtime.label}
-            description={limits ? `${where} · Used: ${limits}` : where}
+            description={limits ? `${where} · ${limits}` : where}
             control={<span className={status.ready ? 'text-[13px] font-medium' : 'text-[13px] text-[color:var(--utility-muted-text)]'}>{status.text}</span>}
           />
         );

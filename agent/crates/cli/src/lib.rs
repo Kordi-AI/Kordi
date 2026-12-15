@@ -7,6 +7,8 @@ mod input_files;
 mod live_models;
 pub mod local_runtimes;
 pub mod memory_remote;
+mod omp_message;
+#[cfg(feature = "omp-worker")]
 mod omp_turn;
 #[allow(dead_code)]
 mod reflection_runtime;

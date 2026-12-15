@@ -33,6 +33,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             None,
             &settings(Some("kordi")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "kordi"
@@ -43,6 +44,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             None,
             &settings(Some("codex")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "codex"
@@ -53,6 +55,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             Some("claude"),
             &settings(Some("codex")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "claude"
@@ -63,6 +66,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             Some("claude"),
             &settings(Some("codex")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "omp"
@@ -73,6 +77,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             Some("  "),
             &settings(Some("gemini")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "gemini"
@@ -83,6 +88,7 @@ fn precedence_is_override_then_session_then_setting_then_default() {
             Some("kordi"),
             &settings(Some("gemini")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )),
         "kordi"
@@ -93,7 +99,14 @@ fn precedence_is_override_then_session_then_setting_then_default() {
 fn by_default_the_first_ready_cli_runs_claude_code_then_codex_then_the_others() {
     let default = settings(None);
     assert_eq!(
-        id(resolve(None, None, &default, DEFAULT_AGENT_RUNTIME, ready)),
+        id(resolve(
+            None,
+            None,
+            &default,
+            DEFAULT_AGENT_RUNTIME,
+            true,
+            ready
+        )),
         "claude"
     );
     assert_eq!(
@@ -102,6 +115,7 @@ fn by_default_the_first_ready_cli_runs_claude_code_then_codex_then_the_others() 
             None,
             &default,
             DEFAULT_AGENT_RUNTIME,
+            true,
             only(&["codex", "omp"])
         )),
         "codex"
@@ -112,6 +126,7 @@ fn by_default_the_first_ready_cli_runs_claude_code_then_codex_then_the_others() 
             None,
             &default,
             DEFAULT_AGENT_RUNTIME,
+            true,
             only(&["gemini", "omp"])
         )),
         "omp"
@@ -126,11 +141,12 @@ fn by_default_the_first_ready_cli_runs_claude_code_then_codex_then_the_others() 
             None,
             &default,
             DEFAULT_AGENT_RUNTIME,
+            true,
             claude_signed_out
         )),
         "codex"
     );
-    let nothing = resolve(None, None, &default, DEFAULT_AGENT_RUNTIME, only(&[])).unwrap();
+    let nothing = resolve(None, None, &default, DEFAULT_AGENT_RUNTIME, true, only(&[])).unwrap();
     assert_eq!(nothing.choice, AgentRuntimeChoice::BuiltIn);
     assert_eq!(nothing.notice, None, "no CLI is no surprise worth a notice");
 }
@@ -142,6 +158,7 @@ fn a_chosen_cli_that_cannot_run_falls_back_to_the_built_in_runtime_and_says_so()
         None,
         &settings(Some("claude")),
         DEFAULT_AGENT_RUNTIME,
+        true,
         only(&[]),
     )
     .unwrap();
@@ -157,6 +174,7 @@ fn a_chosen_cli_that_cannot_run_falls_back_to_the_built_in_runtime_and_says_so()
         Some("gemini"),
         &settings(None),
         DEFAULT_AGENT_RUNTIME,
+        true,
         |_| Availability::SignedOut,
     )
     .unwrap();
@@ -168,6 +186,7 @@ fn a_chosen_cli_that_cannot_run_falls_back_to_the_built_in_runtime_and_says_so()
             None,
             &settings(Some("cursor")),
             DEFAULT_AGENT_RUNTIME,
+            true,
             ready
         )
         .is_err()
@@ -183,7 +202,7 @@ fn the_model_for_the_chosen_cli_comes_from_its_own_entry() {
     settings
         .agent_runtime_models
         .insert("codex".into(), "gpt-5".into());
-    match resolve(None, None, &settings, DEFAULT_AGENT_RUNTIME, ready)
+    match resolve(None, None, &settings, DEFAULT_AGENT_RUNTIME, true, ready)
         .unwrap()
         .choice
     {
@@ -207,4 +226,48 @@ fn local_runtimes_serve_only_turns_that_already_have_owner_shell_access() {
         &["search_sessions", "read_session"]
     ));
     assert!(!local_runtime_allowed(Yolo, &["read", "bash"]));
+}
+
+#[test]
+fn without_the_built_in_runtime_a_turn_no_cli_can_take_says_what_to_install() {
+    let resolve = |session: Option<&str>, availability: fn(&RuntimeSpec) -> Availability| {
+        resolve(
+            None,
+            session,
+            &settings(None),
+            DEFAULT_AGENT_RUNTIME,
+            false,
+            availability,
+        )
+        .unwrap()
+    };
+    let notice = |resolution: Resolution| resolution.notice.unwrap_or_default();
+    let nothing = resolve(None, |_| Availability::Missing);
+    assert_eq!(nothing.choice, AgentRuntimeChoice::Unavailable);
+    let text = notice(nothing);
+    assert!(text.starts_with("No agent CLI is ready on this Mac."));
+    assert!(text.contains("curl -fsSL https://claude.ai/install.sh | bash"));
+    assert!(text.contains("npm install -g @openai/codex"));
+
+    // A saved choice of the built-in runtime reads as Automatic.
+    assert_eq!(
+        resolve(Some("kordi"), |spec| match spec.id {
+            "codex" => Availability::Ready,
+            _ => Availability::Missing,
+        })
+        .choice
+        .id(),
+        "codex"
+    );
+
+    // A chosen CLI that cannot run is not replaced by another one.
+    let missing = resolve(Some("claude"), |spec| match spec.id {
+        "claude" => Availability::Missing,
+        _ => Availability::Ready,
+    });
+    assert_eq!(missing.choice, AgentRuntimeChoice::Unavailable);
+    assert!(notice(missing).starts_with("Claude Code is not installed on this Mac."));
+    let signed_out = resolve(Some("codex"), |_| Availability::SignedOut);
+    assert_eq!(signed_out.choice, AgentRuntimeChoice::Unavailable);
+    assert!(notice(signed_out).contains("Sign in by running `codex` in a terminal"));
 }

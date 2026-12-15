@@ -11,7 +11,7 @@ use kordi_core::types::{
 };
 
 use super::load_session_messages;
-use crate::omp_turn::RAW_OMP_MESSAGE;
+use crate::omp_message::RAW_OMP_MESSAGE;
 
 const FINAL: &str = "Please paste the Slack channel link you want me to check. \
 The Slack app is open, but I cannot read a channel without its link.";
