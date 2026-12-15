@@ -78,3 +78,28 @@ export function alreadyInGroupMessage(names: string[]): string {
     ? `${names[0].trim()} is already in this group.`
     : 'They are already in this group.';
 }
+
+/** The line under "Make group admin" or "Remove admin role" when the server refuses the change. */
+export function groupAdminChangeFailureMessage(error: unknown): string {
+  if (isGroupClosedError(error)) return GROUP_CLOSED_SEND_FAILURE;
+  if (error instanceof CloudAuthError) {
+    switch (error.serverCode) {
+      case 'GROUP_ADMIN_REQUIRED': return 'Only group admins can change admins.';
+      case 'last_group_admin': return 'A group needs at least one admin. Make someone else an admin first.';
+      case 'group_owner_stays_admin': return 'The group owner stays an admin.';
+    }
+    if (error.code === 'invalid_session' || error.status === 401) return groupMemberAddFailureMessage('signed-out');
+    if (error.status === 0) return groupMemberAddFailureMessage('offline');
+    // A server from before admin changes has no such route.
+    if (error.status === 404) return "Kordi's server can't change admins yet. Nothing changed.";
+  }
+  return "Couldn't change the admin role right now. Nothing changed; try again.";
+}
+
+/** The not-an-admin line for adding people, naming the admin when the group has exactly one. */
+export function notAdminAddMessage(adminNames: string[]): string {
+  const names = adminNames.map((name) => name.trim()).filter(Boolean);
+  return names.length === 1
+    ? `Only group admins can add people. Ask ${names[0]} to add them.`
+    : groupMemberAddFailureMessage('not-admin');
+}

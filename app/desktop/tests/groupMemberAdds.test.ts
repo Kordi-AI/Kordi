@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { prepareGroupAdminChange } from '../src/app/groupAdminChanges';
 import { addPeopleToGroup, type GroupMemberAddDeps } from '../src/app/groupMemberAdds';
 import { CloudAuthClient, type CloudAccount } from '../src/features/cloud/authClient';
 import type { ChatSyncConversation, ChatSyncGroupMemberAdd } from '../src/features/cloud/chatSyncTypes';
 import { buildCloudAuthError } from '../src/features/cloud/cloudAuthError';
 import type { SendCloudGroupControlInput } from '../src/features/cloud/cloudGroupControl.types';
-import { GroupMemberAddError, groupMemberAddError } from '../src/features/cloud/groupMemberAddFailure';
+import { GroupMemberAddError, groupAdminChangeFailureMessage, groupMemberAddError } from '../src/features/cloud/groupMemberAddFailure';
+import { submitGroupAddPeople } from '../src/pages/groupAddPeopleSubmit';
 import type { AddCanonicalGroupMembersRequest, CanonicalSessionState, Contact } from '../src/kordi-app/types';
 import { cloudAccountAvatarFixture as avatar } from './helpers/cloudAccountAvatarFixture';
 
@@ -155,4 +157,60 @@ test('someone the group already has joins the local roster without a new joined 
   assert.deepEqual(await attempt.run(), { alreadyInGroupNames: ['Rowan'] });
   assert.deepEqual(attempt.roster.map((request) => [request.identityIds, request.joinEvents]), [[['human:acct_newcomer'], []]]);
   assert.deepEqual(attempt.announcements, []);
+});
+
+test('admin changes go to the server, and refusals name their reason', async () => {
+  const requests: Array<{ url: string; body: { admin: boolean } }> = [];
+  const answers = [
+    () => refusal(403, 'GROUP_ADMIN_REQUIRED'),
+    () => refusal(409, 'last_group_admin'),
+    () => json(200, { conversation: group([member(ME, 'owner'), member(NEWCOMER, 'admin')]) }),
+  ];
+  const client = new CloudAuthClient({
+    baseUrl: 'http://srv',
+    fetchImpl: async (input, init) => {
+      requests.push({ url: input.toString().replace('http://srv', ''), body: JSON.parse(String(init?.body)) });
+      return answers.shift()!();
+    },
+  });
+  const change = (admin: boolean) => client.chat.setGroupAdmin('token', { groupSpaceId: `group:${SESSION}`, accountId: NEWCOMER, admin })
+    .then(() => 'changed', groupAdminChangeFailureMessage);
+  assert.equal(await change(true), 'Only group admins can change admins.');
+  assert.equal(await change(false), 'A group needs at least one admin. Make someone else an admin first.');
+  assert.equal(await change(true), 'changed');
+  assert.deepEqual(requests.map((request) => [request.url, request.body.admin]), [
+    [`/v2/chat/group-spaces/${encodeURIComponent(SESSION)}/members/${NEWCOMER}/admin`, true],
+    [`/v2/chat/group-spaces/${encodeURIComponent(SESSION)}/members/${NEWCOMER}/admin`, false],
+    [`/v2/chat/group-spaces/${encodeURIComponent(SESSION)}/members/${NEWCOMER}/admin`, true],
+  ]);
+});
+
+test('a member who cannot add people is told which admin to ask', async () => {
+  const refuse = async () => { throw new GroupMemberAddError('not-admin'); };
+  const submit = (adminNames: string[]) => submitGroupAddPeople({
+    sessionIds: [SESSION], contactIds: [newcomer.id], groupSpaceId: SESSION, groundingAccountIds: [],
+    onAddMembers: refuse, adminNames,
+  }).catch((error: Error) => error.message);
+  assert.equal(await submit(['Avery']), 'Only group admins can add people. Ask Avery to add them.');
+  assert.equal(await submit(['Avery', 'Rowan']), 'Only group admins can add people. Ask an admin to add them.');
+});
+
+test('an admin change the server does not make leaves this device unchanged', async () => {
+  const state = {
+    ...canonicalState,
+    sessions: [{ id: SESSION, kind: 'group', createdByIdentityId: 'human:acct_admin', metadata: {} }],
+    identities: [{ id: 'human:acct_newcomer', kind: 'human', displayName: 'Rowan', humanId: NEWCOMER }],
+  } as unknown as CanonicalSessionState;
+  const change = (server: () => Promise<unknown>) => prepareGroupAdminChange({
+    canonicalState: state, account, groupSessionIds: [SESSION], identityId: 'human:acct_newcomer', isAdmin: true,
+    setServerAdmin: server,
+  });
+  // A server from before admin changes answers 404 with no body: nothing may change here.
+  await assert.rejects(change(async () => { throw buildCloudAuthError(404, null, 'Not found'); }),
+    { message: "Kordi's server can't change admins yet. Nothing changed." });
+  await assert.rejects(change(async () => { throw buildCloudAuthError(403, { error: { code: 'GROUP_ADMIN_REQUIRED', message: 'no' } }, 'no'); }),
+    { message: 'Only group admins can change admins.' });
+  const accepted = await change(async () => ({}));
+  assert.equal(accepted.serverChanged, true);
+  assert.deepEqual(accepted.nextAdminIds, ['human:acct_admin', 'human:acct_newcomer']);
 });
