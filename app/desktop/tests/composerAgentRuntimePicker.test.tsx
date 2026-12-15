@@ -43,11 +43,27 @@ async function settle() {
   }
 }
 
-function buttonNamed(name: string) {
-  const button = Array.from(document.querySelectorAll('button'))
+// Each step loads through an async import, which takes longer under load, so
+// a step waits for what it expects rather than for a fixed number of ticks.
+async function waitFor(check: () => boolean, what: string) {
+  for (let waited = 0; waited < 5_000 && !check(); waited += 10) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+  }
+  assert.ok(check(), `timed out waiting for ${what}`);
+}
+
+function lookupButton(name: string) {
+  return Array.from(document.querySelectorAll('button'))
     .find((candidate) => candidate.textContent?.trim().startsWith(name));
-  assert.ok(button, `missing button ${name}`);
-  return button;
+}
+
+async function buttonNamed(name: string) {
+  await waitFor(() => Boolean(lookupButton(name)), `button ${name}`);
+  return lookupButton(name)!;
+}
+
+function pillLabel() {
+  return document.querySelector('[data-composer-agent-runtime] button')?.getAttribute('aria-label');
 }
 
 test('reported limits read as one short line', () => {
@@ -80,30 +96,33 @@ test('the composer offers the runtime’s own models and saves the chosen one wi
       root.render(createElement(ComposerAgentRuntimePicker, { sessionId: 'session:a', running: false },
         createElement('span', null, 'Kordi model controls')));
     });
-    await settle();
+    await waitFor(() => pillLabel() === 'Agent runtime, Claude Code', 'the chat runtime');
     assert.doesNotMatch(document.body.textContent ?? '', /Kordi model controls/);
 
-    await act(async () => { buttonNamed('Claude Code').click(); });
-    await settle();
+    const pill = await buttonNamed('Claude Code');
+    await act(async () => { pill.click(); });
+    await waitFor(() => Boolean(lookupButton('Sonnet')), 'the model list');
     assert.ok(calls.some((call) => call.command === 'desktop_agent_runtime_models' && call.args?.runtime === 'claude'));
     assert.match(document.body.textContent ?? '', /Claude Code model/);
     assert.match(document.body.textContent ?? '', /Ready · 2\.1\.332 · 5-hour 12% · Weekly 41%/);
 
-    await act(async () => { buttonNamed('Sonnet').click(); });
-    await settle();
+    const sonnet = await buttonNamed('Sonnet');
+    await act(async () => { sonnet.click(); });
+    await waitFor(() => pillLabel() === 'Agent runtime, Claude Code · Sonnet', 'the chosen model');
     const saved = calls.findLast((call) => call.command === 'desktop_set_chat_agent_runtime');
     assert.deepEqual(saved?.args, { sessionId: 'session:a', runtime: 'claude', model: 'sonnet' });
-    const pill = document.querySelector('[data-composer-agent-runtime] button');
-    assert.equal(pill?.getAttribute('aria-label'), 'Agent runtime, Claude Code · Sonnet');
 
     // A runtime that cannot list its models offers no model section.
-    await act(async () => { buttonNamed('Claude Code').click(); });
-    await settle();
-    await act(async () => { buttonNamed('Gemini CLI').click(); });
-    await settle();
+    const reopened = await buttonNamed('Claude Code');
+    await act(async () => { reopened.click(); });
+    const gemini = await buttonNamed('Gemini CLI');
+    await act(async () => { gemini.click(); });
+    await waitFor(() => pillLabel() === 'Agent runtime, Gemini CLI', 'the switch to Gemini CLI');
     assert.deepEqual(calls.findLast((call) => call.command === 'desktop_set_chat_agent_runtime')?.args,
       { sessionId: 'session:a', runtime: 'gemini', model: null });
-    await act(async () => { buttonNamed('Gemini CLI').click(); });
+    const geminiPill = await buttonNamed('Gemini CLI');
+    await act(async () => { geminiPill.click(); });
+    await waitFor(() => Boolean(document.querySelector('[role="dialog"]')), 'the menu');
     await settle();
     assert.doesNotMatch(document.body.textContent ?? '', /Gemini CLI model/);
   } finally {
