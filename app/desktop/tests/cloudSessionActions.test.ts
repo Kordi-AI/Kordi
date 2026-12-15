@@ -410,22 +410,6 @@ test('direct agent fallback retries until the owner Mac answers or goes offline'
   assert.match(source, /window\.setTimeout\(recheck, recheckMs\)/);
 });
 
-test('adding existing group members publishes Cloud authorization before the local batch commit', () => {
-  const handler = readFileSync(
-    new URL('../src/app/useKordiGroupMemberInvites.ts', import.meta.url),
-    'utf8',
-  );
-  const inviteIndex = handler.indexOf('await publishCloudGroupInvites');
-  const commitIndex = handler.indexOf('await addCanonicalGroupMembersFast');
-  assert.ok(inviteIndex >= 0, 'expected Cloud invite publication');
-  assert.ok(commitIndex > inviteIndex, 'expected local membership commit after Cloud invite acknowledgement');
-  assert.match(handler, /await Promise\.all\(groupSessionIds\.map/);
-  assert.match(handler, /memberJoins: cloudMemberJoins/);
-  assert.match(handler, /joinEvents: joinEvents\.map/);
-  assert.doesNotMatch(handler, /await addCanonicalSessionParticipants/);
-  assert.doesNotMatch(handler, /nextState = await updateCanonicalSessionMetadata/);
-});
-
 test('cloud group hosted-agent sends render processing in the final response slot', () => {
   const source = cloudAgentAvailabilitySource();
   assert.match(source, /msg:cloud-agent-processing:\$\{candidate\.requestMessage\.id\}[\s\S]*\$\{candidate\.targetAccountId\}/);

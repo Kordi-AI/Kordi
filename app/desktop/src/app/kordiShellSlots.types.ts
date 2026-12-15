@@ -2,7 +2,7 @@ import type { KordiShellComposerRouteArgs } from './kordiShellComposerRoute.type
 import type { Dispatch, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode, SetStateAction } from 'react';
 import type { ComposerMentionOption } from '@/kordi-app/components';
 import type { CreateCloudAgentInput, UpdateCloudAgentInput } from '@/features/cloud/cloudAgentsClient';
-import type { CloudSessionPin } from '@/features/cloud/authClient';
+import type { CloudSessionPin } from '@/features/cloud/authClient'; import type { GroupMemberAddResult } from '@/features/cloud/groupMemberAddFailure';
 import type { UseCloudSessionResult } from '@/features/cloud/useCloudSession';
 import type {
   AttachmentItem as ComposerAttachmentItem,
@@ -110,7 +110,7 @@ export type AssembleKordiShellSlotsArgs = KordiShellComposerRouteArgs & KordiShe
   handleRenameChatGroup: (sessionIds: string[], name: string) => Promise<void>;
   handleUpdateChatGroupAvatar: (sessionIds: string[], dataUrl: string | null) => Promise<void>;
   handleRenameChatSession: (sessionId: string, title: string) => Promise<void>;
-  handleAddChatGroupMembers: (sessionIds: string[], contactIds: string[]) => Promise<void>;
+  handleAddChatGroupMembers: (sessionIds: string[], contactIds: string[]) => Promise<GroupMemberAddResult | void>;
   handleRemoveChatGroupMember: (sessionIds: string[], identityId: string) => Promise<void>;
   handleSetChatGroupAdmin: (sessionIds: string[], identityId: string, isAdmin: boolean) => Promise<void>;
   handleArchiveChatSession: (sessionId: string) => Promise<void>;

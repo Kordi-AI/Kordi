@@ -358,6 +358,7 @@ export function useCloudGroupControlSender({
             messageKind: payload.message?.messageKind,
             voiceMessage: payloadVoiceMessage,
             ...(clientCreatedAt ? { clientCreatedAt } : {}),
+            ...(input.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
             conversationKind: 'group',
             memberAccountIds: targetAccountIds,
             ...(input.transient ? { transient: true } : {}),

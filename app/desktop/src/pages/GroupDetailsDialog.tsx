@@ -11,6 +11,7 @@ import type {
   CloudGroupInvitationSummary,
 } from '@/features/cloud/authClient';
 import type { GroupGroundingPerson } from '@/features/commonGround/groupPeople';
+import type { GroupMemberAddResult } from '@/features/cloud/groupMemberAddFailure';
 import { GroupAvatarEditor } from '@/kordi-app/components/GroupAvatarEditor';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
 import {
@@ -28,7 +29,7 @@ import { GroupManagePage, GroupMenuHeading } from '@/pages/GroupManagePage';
 import { GroupNameInline } from '@/pages/GroupNameInline';
 import { GroupProfileHeader } from '@/pages/GroupProfileHeader';
 import { GroupInvitationSharePanel } from '@/pages/GroupInvitationSharePanel';
-import { GroupAddPeopleList } from '@/pages/GroupAddPeopleList';
+import { GroupAddPeopleList } from '@/pages/GroupAddPeopleList'; import { submitGroupAddPeople } from '@/pages/groupAddPeopleSubmit';
 import { GroupAddPeopleTabs, type GroupAddPeopleMode } from '@/pages/GroupAddPeopleTabs';
 import { useGroupGroundingPeople } from '@/pages/groupGroundingPeople';
 import {
@@ -65,7 +66,7 @@ export type GroupDetailsDialogProps = {
   onCreateChannel?: (name: string) => Promise<void>;
   onRename: (sessionIds: string[], name: string) => Promise<void> | void;
   onUpdateAvatar?: (sessionIds: string[], dataUrl: string | null) => Promise<void> | void;
-  onAddMembers: (sessionIds: string[], contactIds: string[]) => Promise<void> | void;
+  onAddMembers: (sessionIds: string[], contactIds: string[]) => Promise<GroupMemberAddResult | void> | void;
   onRemoveMember: (sessionIds: string[], identityId: string) => Promise<void> | void;
   onSetAdmin: (sessionIds: string[], identityId: string, isAdmin: boolean) => Promise<void> | void;
   onAddContact?: (accountId: string) => Promise<void> | void;
@@ -119,6 +120,7 @@ export function GroupDetailsDialog({
   const [confirmingRemovalId, setConfirmingRemovalId] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [addStatus, setAddStatus] = useState<string | null>(null);
   const [gridFocusId, setGridFocusId] = useState<string | null>(null);
   const [showAllMembers, setShowAllMembers] = useState(false);
   // Manage is a second level inside the panel, like the account menu's organization list.
@@ -318,17 +320,18 @@ export function GroupDetailsDialog({
     ? gridFocusId
     : gridItemIds[0] ?? null;
 
-  const runAction = async (
+  const runAction = async <T,>(
     actionId: string,
-    action: () => Promise<void> | void,
-    onSuccess?: () => void,
+    action: () => Promise<T> | T,
+    onSuccess?: (result: T) => void,
   ) => {
     if (pendingAction) return;
     setPendingAction(actionId);
     setActionError(null);
+    setAddStatus(null);
     try {
-      await action();
-      onSuccess?.();
+      const result = await action();
+      onSuccess?.(result);
     } catch (error) {
       setActionError(groupActionErrorMessage(error));
     } finally {
@@ -350,6 +353,7 @@ export function GroupDetailsDialog({
   };
 
   const toggleAddContact = (contactId: string) => {
+    setAddStatus(null);
     setSelectedContactIds((current) => (
       current.includes(contactId)
         ? current.filter((id) => id !== contactId)
@@ -433,6 +437,7 @@ export function GroupDetailsDialog({
               <GroupAddPeopleTabs mode={addPeopleMode} onSelect={(mode) => {
                 setAddPeopleMode(mode);
                 setActionError(null);
+                setAddStatus(null);
               }} />
 
               {showingPeople ? (
@@ -449,20 +454,15 @@ export function GroupDetailsDialog({
                   grounding={grounding}
                   disabled={!canInvitePeople}
                   pendingAction={pendingAction}
-                  onSubmit={() => {
-                    void runAction(
-                      'add-members',
-                      async () => {
-                        if (selectedAddContactIds.length) await onAddMembers(groupMembershipSessionIds, selectedAddContactIds);
-                        if (grounding.selected.length && onInviteGroundingPeople) await onInviteGroundingPeople(groupSpaceId, grounding.selected);
-                      },
-                      () => {
-                        setSelectedContactIds([]);
-                        grounding.reset();
-                        setPage('main');
-                      },
-                    );
-                  }}
+                  status={addStatus}
+                  onSubmit={() => void runAction('add-members', () => submitGroupAddPeople({
+                    sessionIds: groupMembershipSessionIds, contactIds: selectedAddContactIds, groupSpaceId,
+                    groundingAccountIds: grounding.selected, onAddMembers, onInviteGroundingPeople,
+                  }), (status) => {
+                    setSelectedContactIds([]);
+                    grounding.reset();
+                    if (status) setAddStatus(status); else setPage('main');
+                  })}
                 />
               ) : (
                 <GroupInvitationSharePanel

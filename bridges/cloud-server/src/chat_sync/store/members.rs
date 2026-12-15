@@ -2,7 +2,28 @@ use super::service_members::{is_service_member, service_member_ids, without_serv
 use super::support::*;
 use super::*;
 
+/// A member who is not an owner or admin tried to change who is in a group.
+pub const GROUP_ADMIN_REQUIRED_CODE: &str = "GROUP_ADMIN_REQUIRED";
+/// An added person is not one of the adder's contacts.
+pub const CONTACT_REQUIRED_CODE: &str = "CONTACT_REQUIRED";
+/// An added person has no Kordi account.
+pub const PERSON_UNAVAILABLE_CODE: &str = "PERSON_UNAVAILABLE";
+/// The group already has the most members it can hold.
+pub const GROUP_FULL_CODE: &str = "GROUP_FULL";
+
 pub async fn add_conversation_members(
+    pool: &PgPool,
+    account_id: &str,
+    conversation_id: Uuid,
+    request: AddConversationMembersRequest,
+) -> Result<ConversationSnapshot, StoreError> {
+    retry_transient_conflicts(|| {
+        add_conversation_members_once(pool, account_id, conversation_id, request.clone())
+    })
+    .await
+}
+
+async fn add_conversation_members_once(
     pool: &PgPool,
     account_id: &str,
     conversation_id: Uuid,
@@ -57,8 +78,14 @@ pub async fn add_conversation_members(
     let Some((kind, role)) = authorization else {
         return Err(StoreError::Forbidden);
     };
-    if kind != "group" || (role != "owner" && role != "admin") {
+    if kind != "group" {
         return Err(StoreError::Forbidden);
+    }
+    if role != "owner" && role != "admin" {
+        return Err(StoreError::Denied {
+            code: GROUP_ADMIN_REQUIRED_CODE,
+            message: "Only group owners and admins can add or remove people.",
+        });
     }
     super::closed_state::require_open(&mut transaction, conversation_id).await?;
     let current = active_member_ids(&mut transaction, conversation_id).await?;
@@ -82,7 +109,10 @@ pub async fn add_conversation_members(
     };
     let people = without_service_members(current.clone()).len();
     if people + missing.len() - removed.len() > MAX_GROUP_MEMBERS {
-        return Err(StoreError::InvalidInput("group member count is invalid"));
+        return Err(StoreError::Conflict {
+            code: GROUP_FULL_CODE,
+            message: "This group is full.",
+        });
     }
     if !missing.is_empty() {
         let accounts: (i64,) =
@@ -91,9 +121,10 @@ pub async fn add_conversation_members(
                 .fetch_one(&mut *transaction)
                 .await?;
         if accounts.0 != missing.len() as i64 {
-            return Err(StoreError::InvalidInput(
-                "one or more conversation members do not exist",
-            ));
+            return Err(StoreError::Denied {
+                code: PERSON_UNAVAILABLE_CODE,
+                message: "This person's Kordi account is unavailable.",
+            });
         }
         let contacts: (i64,) = query_as(
             "SELECT COUNT(*) FROM cloud_contacts
@@ -104,7 +135,10 @@ pub async fn add_conversation_members(
         .fetch_one(&mut *transaction)
         .await?;
         if contacts.0 != missing.len() as i64 {
-            return Err(StoreError::Forbidden);
+            return Err(StoreError::Denied {
+                code: CONTACT_REQUIRED_CODE,
+                message: "Only your contacts can be added to a group.",
+            });
         }
         crate::safety::blocks::refuse_blocked_peers(&mut transaction, account_id, &missing).await?;
         for member in &missing {

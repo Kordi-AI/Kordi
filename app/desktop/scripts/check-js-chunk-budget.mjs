@@ -159,10 +159,12 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // 6.087 MB.
 // Keeping Add people steady while Grounding loads measures 6087.01 kB in the browser test build.
 // The Beta 14 What's New entry brings the unsigned desktop build to 6088.10 kB, so it moves to 6.090 MB.
+// Adding people on the server first, with a reason for each refusal, adds about 4.9 kB (6092.78 kB measured
+// locally, about 0.2 kB under the CI build), so it moves to 6.094 MB.
 // Local agent runtimes (the composer's runtime picker with its live state and model list, the Agent runtime
-// settings tab with usage limits, and their runtime client) add 9.8 kB (6097.93 kB measured locally), so it
-// moves to 6.099 MB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_099_000;
+// settings tab with usage limits, and their runtime client) add 10 kB (6102.79 kB measured locally, about
+// 0.2 kB under the CI build), so it moves to 6.104 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_104_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
@@ -245,9 +247,11 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // The same Chats list grid on every rail page adds about 1.4 kB there (6138.3 kB measured locally), so it moves
 // to 6.140 MB.
 // The Beta 14 What's New entry adds about 0.7 kB (6140.66 kB measured with the CI build settings), so it moves to 6.142 MB.
-// The same local agent runtime picker and settings code add 9.9 kB there (6150.55 kB measured locally), so it
-// moves to 6.152 MB.
-const MAX_WEB_APP_DIST_BYTES = 6_152_000;
+// Adding people on the server first adds the same 4.9 kB there (6146.09 kB in the cloud-edition build the
+// browser tests use), so it moves to 6.147 MB.
+// The same local agent runtime picker and settings code add 10 kB there (6156.07 kB in the cloud-edition
+// build), so it moves to 6.157 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_157_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;
