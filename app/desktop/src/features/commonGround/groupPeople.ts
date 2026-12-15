@@ -64,17 +64,23 @@ type InviteReply = { invited?: unknown[]; added?: unknown[]; skipped?: Array<{ r
 export async function inviteGroundingPeople(groupSpaceId: string, accountIds: string[]): Promise<void> {
   const headers = { ...await bearer(), 'content-type': 'application/json' };
   let sent = 0;
-  let limited = false;
+  const reasons = new Set<unknown>();
   for (let start = 0; start < accountIds.length; start += INVITE_BATCH) {
     const reply = await defaultCloudAuthClient().request<InviteReply>(
       '/v1/cloud/common-ground/group-invitations',
       { method: 'POST', headers, body: JSON.stringify({ groupSpaceId, accountIds: accountIds.slice(start, start + INVITE_BATCH) }) },
       'Could not send the invitations.',
     );
+    // An invitation already waiting counts as sent: inviting again changes nothing.
     sent += (reply?.invited?.length ?? 0) + (reply?.added?.length ?? 0);
-    limited ||= (reply?.skipped ?? []).some((entry) => entry?.reason === 'limit');
+    for (const entry of reply?.skipped ?? []) reasons.add(entry?.reason);
   }
-  if (sent === 0 && accountIds.length) {
-    throw new Error(limited ? 'You have too many pending invitations. Try again later.' : "These people can't be invited.");
-  }
+  if (sent === 0 && accountIds.length) throw new Error(groundingInviteRefusal(reasons));
+}
+
+function groundingInviteRefusal(reasons: ReadonlySet<unknown>): string {
+  if (reasons.has('limit')) return 'You have too many pending invitations. Try again later.';
+  if (reasons.size === 1 && reasons.has('member')) return 'They are already in this group.';
+  if (reasons.size === 1 && reasons.has('declined')) return 'They declined an earlier invitation.';
+  return "These people can't be invited.";
 }

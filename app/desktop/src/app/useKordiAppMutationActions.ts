@@ -76,6 +76,7 @@ export function useKordiAppMutationActions({
     },
     cloud: {
       sendCloudGroupControl,
+      addCloudGroupMembers,
       hideCloudSession,
       unhideCloudSession,
       setCloudSessionPinned,
@@ -232,6 +233,7 @@ export function useKordiAppMutationActions({
     canonicalState: canonicalSessionState,
     contactById: peopleContactById,
     isNativeShell,
+    addCloudGroupMembers,
     sendCloudGroupControl,
     setCanonicalState: setCanonicalSessionState,
     setDesktopError: setDesktopChatError,

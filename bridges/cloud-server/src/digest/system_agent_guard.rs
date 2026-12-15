@@ -183,6 +183,10 @@ pub async fn clear_saved_conflicts(
     if account_ids.is_empty() {
         return Ok(());
     }
+    // A rewritten digest appends a hint: the heads go before the digest rows.
+    crate::chat_sync::store::lock_account_sync_heads(tx, account_ids)
+        .await
+        .map_err(|_| sqlx_core::Error::Protocol("Could not publish digest update.".into()))?;
     let digests: Vec<(String, Value, Value, i64)> = query_as(
         "SELECT account_id, snapshot_json, COALESCE(snapshot_input_json, '{}'), revision
          FROM cloud_account_digests

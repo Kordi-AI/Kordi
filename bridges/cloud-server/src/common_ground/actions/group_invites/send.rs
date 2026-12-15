@@ -113,8 +113,11 @@ pub(in crate::common_ground) async fn invite_to_group(
         };
         match chat::add_conversation_members(pool, viewer, group.conversation_id, request).await {
             Ok(_) => {}
-            Err(StoreError::Forbidden) => return forbidden(),
-            Err(StoreError::InvalidInput("group member count is invalid")) => return group_full(),
+            Err(StoreError::Forbidden | StoreError::Denied { .. }) => return forbidden(),
+            Err(StoreError::Conflict {
+                code: chat::GROUP_FULL_CODE,
+                ..
+            }) => return group_full(),
             Err(error) => {
                 eprintln!("[common-ground] Could not add contacts to a group: {error:?}");
                 return err(

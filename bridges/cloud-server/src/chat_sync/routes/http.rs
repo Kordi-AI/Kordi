@@ -16,19 +16,6 @@ pub(super) fn error_response(
     (status, Json(json!({ "error": error }))).into_response()
 }
 
-pub(super) fn rate_limited_response(retry_after: std::time::Duration) -> Response {
-    let mut response = error_response(
-        StatusCode::TOO_MANY_REQUESTS,
-        "RATE_LIMITED",
-        "Too many requests. Try again shortly.",
-        None,
-    );
-    if let Ok(value) = retry_after.as_secs().max(1).to_string().parse() {
-        response.headers_mut().insert("Retry-After", value);
-    }
-    response
-}
-
 pub(super) enum RuntimeRequirementError {
     CursorUnavailable,
 }
@@ -110,6 +97,10 @@ pub(super) fn store_error(context: &str, error: StoreError) -> Response {
             },
             Some(json!({ "bootstrap_required": true })),
         ),
+        StoreError::Database(error) if crate::chat_sync::store::is_transient_conflict(&error) => {
+            eprintln!("[chat-sync] {context}: {error}");
+            busy_response()
+        }
         StoreError::Database(error) => {
             eprintln!("[chat-sync] {context}: {error}");
             error_response(
@@ -120,6 +111,9 @@ pub(super) fn store_error(context: &str, error: StoreError) -> Response {
             )
         }
         StoreError::Conflict { code, message } => channels::conflict_response(code, message),
+        StoreError::Denied { code, message } => {
+            error_response(StatusCode::FORBIDDEN, code, message, None)
+        }
         StoreError::InvariantViolation(message) => {
             eprintln!("[chat-sync] {context}: invariant violation: {message}");
             error_response(
