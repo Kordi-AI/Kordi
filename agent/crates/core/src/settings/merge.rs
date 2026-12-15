@@ -65,6 +65,9 @@ pub(super) fn merge_settings(global: &Settings, project: &Settings) -> Settings 
         storage: merge_storage(&global.storage, &project.storage),
         memory: merge_memory(&global.memory, &project.memory),
         connectors: global.connectors.clone(),
+        agent_runtime: global.agent_runtime.clone(),
+        agent_runtime_models: global.agent_runtime_models.clone(),
+        agent_runtime_commands: global.agent_runtime_commands.clone(),
     }
 }
 

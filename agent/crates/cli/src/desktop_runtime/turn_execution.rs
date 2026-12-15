@@ -78,6 +78,20 @@ impl DesktopRuntimeSession {
         self.setup.tool_ctx.connector_tools = runtime;
     }
 
+    /// This session's agent runtime over the `agentRuntime` setting, such
+    /// as `claude` or `kordi`; `None` follows the setting.
+    pub fn set_agent_runtime(&mut self, runtime: Option<&str>) -> Result<()> {
+        self.profile_options.agent_runtime = match runtime {
+            Some(runtime) => crate::local_runtimes::normalize_runtime_setting(runtime)?,
+            None => None,
+        };
+        Ok(())
+    }
+
+    pub fn agent_runtime(&self) -> Option<&str> {
+        self.profile_options.agent_runtime.as_deref()
+    }
+
     /// The host's interactive approval prompt, used by connector `act`
     /// tools. `None` refuses every call that needs approval.
     pub fn set_tool_approval_hook(&mut self, hook: Option<kordi_tools::RequestToolApprovalFn>) {
@@ -236,7 +250,7 @@ impl DesktopRuntimeSession {
             execution_policy,
             scoped,
             workspace,
-            self.skip_workspace_instructions,
+            self.profile_options.skip_workspace_instructions,
         );
         if self.setup.ephemeral_auth.is_some() {
             // The spawned turn owns its private copy. Drop the session's copy
@@ -244,9 +258,11 @@ impl DesktopRuntimeSession {
             self.clear_ephemeral_provider_auth();
         }
         let turn_config = turn_config?;
+        let runtime = self.profile_options.agent_runtime.clone();
         let (turn_event_tx, turn_event_rx) = mpsc::unbounded_channel::<TurnEvent>();
         let handle = tokio::spawn(async move {
-            crate::agent_runtime::run_turn(turn_config, turn_event_tx, prompt_text).await
+            crate::agent_runtime::run_session_turn(turn_config, turn_event_tx, prompt_text, runtime)
+                .await
         });
 
         Ok(DesktopRuntimeTurn {

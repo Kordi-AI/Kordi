@@ -43,6 +43,19 @@ pub struct DesktopRuntimeProfile {
     /// session that resumes later needs this route to run on the same account.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_route: Option<DesktopRuntimeTurnRoute>,
+    /// The agent runtime this session's turns use over the `agentRuntime`
+    /// setting, such as the runtime of the turn that started it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<String>,
+}
+
+/// What a session keeps from its runtime profile for its turns.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ProfileOptions {
+    /// See [`DesktopRuntimeProfile::skip_workspace_instructions`].
+    pub(super) skip_workspace_instructions: bool,
+    /// See [`DesktopRuntimeProfile::runtime`].
+    pub(super) agent_runtime: Option<String>,
 }
 
 /// A request route remembered for a background session. It names a model and
@@ -85,7 +98,10 @@ impl DesktopRuntimeSession {
 
     fn from_profiled_setup(setup: SessionRuntimeSetup, profile: &DesktopRuntimeProfile) -> Self {
         let mut session = Self::from_setup(setup, false);
-        session.skip_workspace_instructions = profile.skip_workspace_instructions;
+        session.profile_options = ProfileOptions {
+            skip_workspace_instructions: profile.skip_workspace_instructions,
+            agent_runtime: profile.runtime.clone(),
+        };
         session
     }
 }

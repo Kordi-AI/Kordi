@@ -82,6 +82,30 @@ pub struct Settings {
     /// turn on a source that reads the owner's personal data.
     #[serde(default, skip_serializing_if = "ConnectorsSettings::is_default")]
     pub connectors: ConnectorsSettings,
+    /// The runtime this Mac's agent turns run on: `kordi` (the built-in
+    /// runtime), `auto`, or an installed agent CLI such as `claude` or
+    /// `codex`. Global only, like connectors.
+    #[serde(
+        default,
+        alias = "agentRuntime",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_runtime: Option<String>,
+    /// A model per local agent runtime, such as `{"claude": "sonnet"}`.
+    #[serde(
+        default,
+        alias = "agentRuntimeModels",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub agent_runtime_models: std::collections::BTreeMap<String, String>,
+    /// The command to run per local agent runtime, for a CLI outside the
+    /// searched folders, such as `{"claude": "~/bin/claude"}`.
+    #[serde(
+        default,
+        alias = "agentRuntimeCommands",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub agent_runtime_commands: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -296,6 +320,9 @@ impl Default for Settings {
             storage: StorageSettings::default(),
             memory: MemorySettings::default(),
             connectors: ConnectorsSettings::default(),
+            agent_runtime: None,
+            agent_runtime_models: Default::default(),
+            agent_runtime_commands: Default::default(),
         }
     }
 }

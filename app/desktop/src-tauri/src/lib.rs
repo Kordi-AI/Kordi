@@ -1,3 +1,4 @@
+mod agent_runtimes;
 mod app_icon;
 mod auth;
 mod auth_window;
@@ -280,6 +281,11 @@ pub fn run() {
             auth::desktop_save_api_key,
             auth::desktop_set_local_provider_port,
             auth::desktop_logout,
+            agent_runtimes::desktop_agent_runtimes,
+            agent_runtimes::desktop_set_agent_runtime,
+            agent_runtimes::desktop_chat_agent_runtime,
+            agent_runtimes::desktop_set_chat_agent_runtime,
+            agent_runtimes::desktop_agent_runtime_models,
             auth::desktop_remove_auth_profile,
             auth::desktop_set_active_auth_profile,
             auth::desktop_set_active_auth_choice,

@@ -140,6 +140,7 @@ pub(super) async fn start_message(
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
     let cancel = tokio_util::sync::CancellationToken::new();
 

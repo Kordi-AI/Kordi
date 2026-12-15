@@ -1360,6 +1360,42 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "agent-client-protocol",
+      "version": "5.9.0",
+      "license": "Apache-2.0",
+      "source": "https://static.crates.io/crates/agent-client-protocol/agent-client-protocol-5.9.0.crate",
+      "authors": [
+        "Zed <hi@zed.dev>"
+      ],
+      "evidence": "manifest-and-canonical-license",
+      "notices": []
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "agent-client-protocol-derive",
+      "version": "5.9.0",
+      "license": "Apache-2.0",
+      "source": "https://static.crates.io/crates/agent-client-protocol-derive/agent-client-protocol-derive-5.9.0.crate",
+      "authors": [
+        "Zed <hi@zed.dev>"
+      ],
+      "evidence": "manifest-and-canonical-license",
+      "notices": []
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "agent-client-protocol-schema",
+      "version": "1.25.0",
+      "license": "Apache-2.0",
+      "source": "https://static.crates.io/crates/agent-client-protocol-schema/agent-client-protocol-schema-1.25.0.crate",
+      "authors": [
+        "Zed <hi@zed.dev>"
+      ],
+      "evidence": "manifest-and-canonical-license",
+      "notices": []
+    },
+    {
+      "ecosystem": "cargo",
       "name": "ahash",
       "version": "0.8.12",
       "license": "MIT OR Apache-2.0",
@@ -3294,6 +3330,23 @@
         {
           "file": "LICENSE-MIT",
           "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "convert_case",
+      "version": "0.10.0",
+      "license": "MIT",
+      "source": "https://static.crates.io/crates/convert_case/convert_case-0.10.0.crate",
+      "authors": [
+        "rutrum <dave@rutrum.net>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "aed7b1758e35afa0cd0fde059d61950747ca11cd0e5e169cb21c11608daed772"
         }
       ]
     },
@@ -5433,6 +5486,27 @@
     },
     {
       "ecosystem": "cargo",
+      "name": "fixedbitset",
+      "version": "0.5.9",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://static.crates.io/crates/fixedbitset/fixedbitset-0.5.9.crate",
+      "authors": [
+        "bluss"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "ce592787ff2321feab698a4c612237f4378cc658ebb1d472913e5802cc47afb4"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
       "name": "flate2",
       "version": "1.1.9",
       "license": "MIT OR Apache-2.0",
@@ -5737,6 +5811,27 @@
         {
           "file": "LICENSE-MIT",
           "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "futures-concurrency",
+      "version": "7.7.1",
+      "license": "MIT OR Apache-2.0",
+      "source": "https://static.crates.io/crates/futures-concurrency/futures-concurrency-7.7.1.crate",
+      "authors": [
+        "Yoshua Wuyts <yoshuawuyts@gmail.com>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "LICENSE-APACHE",
+          "sha256": "e4705ddab847449a2cdcb3c88b005ea10330aa249d9148ca2eef9c84c5d29895"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "24e5860bf589d8501643e6ea51ffb3df66db2867492b09033d486183efbfa970"
         }
       ]
     },
@@ -7793,6 +7888,48 @@
       "version": "0.2.38",
       "license": "Unlicense OR MIT",
       "source": "https://static.crates.io/crates/jiff-static/jiff-static-0.2.38.crate",
+      "authors": [
+        "Andrew Gallant <jamslam@gmail.com>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jiff-tzdb",
+      "version": "0.1.10",
+      "license": "Unlicense OR MIT",
+      "source": "https://static.crates.io/crates/jiff-tzdb/jiff-tzdb-0.1.10.crate",
+      "authors": [
+        "Andrew Gallant <jamslam@gmail.com>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "COPYING",
+          "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+        },
+        {
+          "file": "LICENSE-MIT",
+          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "jiff-tzdb-platform",
+      "version": "0.1.3",
+      "license": "Unlicense OR MIT",
+      "source": "https://static.crates.io/crates/jiff-tzdb-platform/jiff-tzdb-platform-0.1.3.crate",
       "authors": [
         "Andrew Gallant <jamslam@gmail.com>"
       ],
@@ -13167,9 +13304,9 @@
     {
       "ecosystem": "cargo",
       "name": "serde_with",
-      "version": "3.18.0",
+      "version": "3.22.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://static.crates.io/crates/serde_with/serde_with-3.18.0.crate",
+      "source": "https://static.crates.io/crates/serde_with/serde_with-3.22.0.crate",
       "authors": [
         "Jonas Bushart",
         "Marcin Kaźmierczak"
@@ -13189,9 +13326,9 @@
     {
       "ecosystem": "cargo",
       "name": "serde_with_macros",
-      "version": "3.18.0",
+      "version": "3.22.0",
       "license": "MIT OR Apache-2.0",
-      "source": "https://static.crates.io/crates/serde_with_macros/serde_with_macros-3.18.0.crate",
+      "source": "https://static.crates.io/crates/serde_with_macros/serde_with_macros-3.22.0.crate",
       "authors": [
         "Jonas Bushart"
       ],
@@ -14061,6 +14198,40 @@
         {
           "file": "LICENSE",
           "sha256": "1e697ce8d21401fbf1bddd9b5c3fd4c4c79ae1e3bdf51f81761c85e11d5a89cd"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "strum",
+      "version": "0.28.0",
+      "license": "MIT",
+      "source": "https://static.crates.io/crates/strum/strum-0.28.0.crate",
+      "authors": [
+        "Peter Glotfelty <peter.glotfelty@microsoft.com>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "8bce3b45e49ecd1461f223b46de133d8f62cd39f745cfdaf81bee554b908bd42"
+        }
+      ]
+    },
+    {
+      "ecosystem": "cargo",
+      "name": "strum_macros",
+      "version": "0.28.0",
+      "license": "MIT",
+      "source": "https://static.crates.io/crates/strum_macros/strum_macros-0.28.0.crate",
+      "authors": [
+        "Peter Glotfelty <peter.glotfelty@microsoft.com>"
+      ],
+      "evidence": "upstream-notices",
+      "notices": [
+        {
+          "file": "LICENSE",
+          "sha256": "8bce3b45e49ecd1461f223b46de133d8f62cd39f745cfdaf81bee554b908bd42"
         }
       ]
     },

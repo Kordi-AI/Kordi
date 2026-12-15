@@ -21,6 +21,7 @@ import {
   ComposerSlashMenu,
 } from '@/kordi-app/components';
 import { ComposerAttachmentAddMenu, ComposerAttachmentList } from '@/kordi-app/components/composerAttachments';
+import { ComposerAgentRuntimePicker } from '@/kordi-app/components/ComposerAgentRuntimePicker';
 import { cn } from '@/lib/utils';
 import { ComposerDropSurface } from './chatsPage.composerDropSurface';
 import { CollaborationRoutingControls } from '@/pages/chatsPage.collaborationRoutingControls';
@@ -408,6 +409,8 @@ export function MainComposer({
               && localRouting.paneKind === 'agent'
               && !collaborationRouting.enabled
               && !useCompactRouteMenu ? (
+                <ComposerAgentRuntimePicker running={display.activeLiveTurnIsRunning}
+                  sessionId={typeof localRouting.configTarget === 'string' ? localRouting.configTarget : localRouting.configTarget?.sessionId}>
                 <ComposerModelControls
                   scope="chat"
                   selection={composerSelection}
@@ -436,6 +439,7 @@ export function MainComposer({
                   compact={display.showCompanionPane}
                   onSignIn={display.onOpenAuthentication}
                 />
+                </ComposerAgentRuntimePicker>
               ) : !editingMessage && !voiceSurfaceActive && canConfigureModelRoute
                 && collaborationRouting.enabled
                 && !useCompactRouteMenu

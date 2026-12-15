@@ -1,3 +1,4 @@
+import { AgentRuntimeSetting } from '@/kordi-app/components/AgentRuntimeSetting';
 import { MessageLayoutSetting } from '@/kordi-app/components/MessageLayoutSetting';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
@@ -221,9 +222,10 @@ export function CloudAccountSettingsDialog({
     memoryAvailable: memoryClient !== null,
     blockedAvailable,
     updatesAvailable: isNativeShell,
+    agentRuntimeAvailable: isNativeShell,
   });
   const visibleTab: CloudAccountSettingsTabId =
-    (activeTab === 'connectors' && !connectorsClient) || (activeTab === 'memory' && !memoryClient) || (activeTab === 'blocked' && !blockedAvailable) || (activeTab === 'updates' && !isNativeShell) ? 'profile' : activeTab;
+    (activeTab === 'connectors' && !connectorsClient) || (activeTab === 'memory' && !memoryClient) || (activeTab === 'blocked' && !blockedAvailable) || ((activeTab === 'updates' || activeTab === 'agentRuntime') && !isNativeShell) ? 'profile' : activeTab;
 
   const selectTab = (tabId: CloudAccountSettingsTabId) => {
     if (tabId !== 'connectors') clearConnectorsLinkSelection();
@@ -278,6 +280,14 @@ export function CloudAccountSettingsDialog({
               : item}
             themeMode={themeMode} onSelectThemeMode={setThemeMode} />
         ))}
+      </SettingsSection>
+    </div>
+  );
+
+  const agentRuntimePanel = (
+    <div className="app-cloud-account-settings-section app-settings-option-list max-w-[680px]">
+      <SettingsSection title="This Mac">
+        <AgentRuntimeSetting />
       </SettingsSection>
     </div>
   );
@@ -349,7 +359,7 @@ export function CloudAccountSettingsDialog({
           </div>
           <ScrollArea className="min-h-0 flex-1">
             <div className="pb-8 pl-4 pr-3 pt-5">
-              {visibleTab === 'profile' ? profilePanel : visibleTab === 'devices' ? devicesPanel : visibleTab === 'auth' ? authPanel : visibleTab === 'notifications' ? notificationsPanel : visibleTab === 'privacy' ? <AiConsentSettingsPanel /> : visibleTab === 'connectors' ? connectorsPanel : visibleTab === 'memory' ? memoryPanel : visibleTab === 'usage' ? usagePanel : visibleTab === 'blocked' ? <BlockedAccountsPanel /> : visibleTab === 'updates' ? <div className="app-cloud-account-settings-section max-w-[680px]"><UpdatesSettingsPanel /></div> : appearancePanel}
+              {visibleTab === 'profile' ? profilePanel : visibleTab === 'devices' ? devicesPanel : visibleTab === 'auth' ? authPanel : visibleTab === 'agentRuntime' ? agentRuntimePanel : visibleTab === 'notifications' ? notificationsPanel : visibleTab === 'privacy' ? <AiConsentSettingsPanel /> : visibleTab === 'connectors' ? connectorsPanel : visibleTab === 'memory' ? memoryPanel : visibleTab === 'usage' ? usagePanel : visibleTab === 'blocked' ? <BlockedAccountsPanel /> : visibleTab === 'updates' ? <div className="app-cloud-account-settings-section max-w-[680px]"><UpdatesSettingsPanel /></div> : appearancePanel}
             </div>
           </ScrollArea>
         </div>

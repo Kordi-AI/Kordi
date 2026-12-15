@@ -49,6 +49,7 @@ fn make_cli(overrides: CliOverrides) -> crate::Cli {
         tools: None,
         no_tools: false,
         list_models: None,
+        list_runtimes: false,
         models: None,
         extensions: overrides.extensions,
         verbose: false,

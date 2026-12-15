@@ -94,6 +94,18 @@ pub enum TurnEvent {
     },
     Error(String),
     Status(String),
+    /// The local agent runtime handling the turn and what it is doing:
+    /// `starting`, `working`, `waiting_for_permission` or `fell_back`.
+    #[allow(
+        dead_code,
+        reason = "the desktop shows the runtime; the terminal only its notes"
+    )]
+    Runtime {
+        id: String,
+        label: String,
+        state: &'static str,
+        detail: Option<String>,
+    },
 }
 
 mod hooks;

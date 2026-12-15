@@ -75,6 +75,21 @@ pub struct DesktopChatTurnSnapshot {
     /// Why the turn was stopped, recorded by whatever stopped it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<DesktopTurnStopReason>,
+    /// The local agent runtime handling the turn, when it is not Kordi's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DesktopChatTurnRuntime>,
+}
+
+/// A local agent runtime's part in a turn, for the composer and status line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopChatTurnRuntime {
+    pub id: String,
+    pub label: String,
+    /// `starting`, `working`, `waiting_for_permission` or `fell_back`.
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// Why a turn was stopped. The first reason recorded for a turn wins.

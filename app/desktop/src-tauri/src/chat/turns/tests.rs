@@ -29,6 +29,7 @@ async fn new_admission_preserves_recent_terminal_snapshots_for_publishers() {
                 transcript_refresh_required: false,
                 background_follow_up: None,
                 stop_reason: None,
+                runtime: None,
             })),
             cancel: tokio_util::sync::CancellationToken::new(),
             execution_lease_deadline: Arc::new(Mutex::new(None)),
@@ -119,6 +120,7 @@ fn persisted_abort_completes_only_its_mounted_live_turn() {
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     };
 
     assert!(!reconcile_persisted_cancelled_turn(
@@ -162,6 +164,7 @@ fn tool_result_before_start_keeps_the_background_session_result() {
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
     let result = "Background session: {\"sessionId\":\"child\",\"title\":\"Count lines\",\"status\":\"running\"}";
     apply_desktop_turn_event(
@@ -229,6 +232,7 @@ fn a_retry_shows_the_provider_reason_until_it_ends() {
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
     let reason = "Codex is at capacity, please try again later (code=turn_rate_limit_exceeded)";
     apply_desktop_turn_event(
@@ -274,6 +278,7 @@ async fn a_server_lease_longer_than_forty_seconds_keeps_the_turn_running() {
             transcript_refresh_required: false,
             background_follow_up: None,
             stop_reason: None,
+            runtime: None,
         })),
         cancel: tokio_util::sync::CancellationToken::new(),
         execution_lease_deadline: Arc::new(Mutex::new(None)),
@@ -361,6 +366,7 @@ fn streamed_text_starts_a_paragraph_after_a_tool_call_or_message_start() {
         transcript_refresh_required: false,
         background_follow_up: None,
         stop_reason: None,
+        runtime: None,
     }));
     for event in [
         TurnEvent::TextStart,
@@ -406,6 +412,7 @@ async fn a_deleted_account_stops_unfinished_turns_as_a_sign_out() {
                 transcript_refresh_required: false,
                 background_follow_up: None,
                 stop_reason: None,
+                runtime: None,
             })),
             cancel: tokio_util::sync::CancellationToken::new(),
             execution_lease_deadline: Arc::new(Mutex::new(None)),

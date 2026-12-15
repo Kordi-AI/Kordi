@@ -75,6 +75,17 @@ impl TuiController {
                 self.publish_status();
             }
             TurnEvent::Done { .. } => {}
+            TurnEvent::Runtime {
+                state: "fell_back",
+                detail,
+                ..
+            } => {
+                self.send_command(TuiCommand::PushNote {
+                    level: TuiNoteLevel::Status,
+                    text: detail.unwrap_or_default(),
+                });
+            }
+            TurnEvent::Runtime { .. } => {}
             TurnEvent::Status(message) => {
                 let is_auto_success = is_auto_compaction_status(&message);
                 let is_auto_terminal = is_auto_compaction_terminal_status(&message);

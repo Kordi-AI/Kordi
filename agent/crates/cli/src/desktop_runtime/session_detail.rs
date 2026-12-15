@@ -393,7 +393,9 @@ fn current_context_window_status(setup: &SessionRuntimeSetup) -> ContextWindowSt
         .map(active_path_context_state)
         .unwrap_or_default();
     let suppress_runtime_usage = active_path_context.latest_entry_is_compaction;
-    let context_window = setup.model.context_window;
+    // A local agent CLI reports its own context use and window.
+    let local = crate::local_runtimes::runtime_context(&setup.conn, &setup.session_id);
+    let context_window = local.map_or(setup.model.context_window, |(_, window)| window);
     let active_path_tokens = if suppress_runtime_usage {
         None
     } else {
@@ -401,7 +403,10 @@ fn current_context_window_status(setup: &SessionRuntimeSetup) -> ContextWindowSt
     };
 
     resolve_context_window_status(&ContextResolutionInput {
-        runtime_usage: None,
+        runtime_usage: local.map(|(tokens, _)| kordi_monitor::RuntimeContextUsage {
+            tokens: Some(tokens),
+            percent: None,
+        }),
         active_path_tokens,
         has_contextful_active_path: active_path_context.has_contextful_entries,
         context_window,

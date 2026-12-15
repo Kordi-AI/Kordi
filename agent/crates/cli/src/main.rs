@@ -11,6 +11,7 @@ mod omp_turn;
 
 mod input_files;
 mod live_models;
+mod local_runtimes;
 mod login;
 #[allow(dead_code)]
 mod memory_remote;
@@ -122,6 +123,10 @@ struct Cli {
     /// List available models (with optional search)
     #[arg(long)]
     list_models: Option<Option<String>>,
+
+    /// List the agent runtimes this computer can run turns on
+    #[arg(long)]
+    list_runtimes: bool,
 
     /// Models for Ctrl+P cycling (comma-separated patterns)
     #[arg(long)]
@@ -374,6 +379,11 @@ async fn main() -> Result<()> {
                 println!("  {name:20} {desc}");
             }
         }
+        return Ok(());
+    }
+
+    if cli.list_runtimes {
+        local_runtimes::print_runtimes().await;
         return Ok(());
     }
 
