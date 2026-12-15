@@ -7,12 +7,10 @@ import { spawnSync } from 'node:child_process';
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = dirname(scriptDir);
 const workspaceRoot = resolve(desktopRoot, '..', '..');
-const ompSidecarName = 'kordi-omp';
-const ompSidecarStartTimeoutMs = 30_000;
-
-// The OMP runtime ships as a compiled sidecar plus the native addon it loads from the same directory.
-export function expectedCloudExecutables(arch = process.arch) {
-  return new Set(['kordi-desktop', 'kordi', ompSidecarName, `pi_natives.darwin-${arch}.node`]);
+// The Mac app runs only agent CLIs installed on the Mac, so it ships no OMP
+// worker or native addon next to the app and its CLI.
+export function expectedCloudExecutables() {
+  return new Set(['kordi-desktop', 'kordi']);
 }
 
 export function defaultDmgBundleDir({ cargoTargetDir = process.env.CARGO_TARGET_DIR ?? '' } = {}) {
@@ -47,8 +45,8 @@ export function validateDmgVolumeLayout(volumePath, { appName }) {
   return appBundlePath;
 }
 
-export function validateCloudAppExecutables(appBundlePath, { arch = process.arch } = {}) {
-  const expected = expectedCloudExecutables(arch);
+export function validateCloudAppExecutables(appBundlePath) {
+  const expected = expectedCloudExecutables();
   const executableDir = join(appBundlePath, 'Contents', 'MacOS');
   if (!existsSync(executableDir) || !lstatSync(executableDir).isDirectory()) {
     throw new Error(`Missing Contents/MacOS in app bundle: ${appBundlePath}`);
@@ -68,24 +66,6 @@ export function validateCloudAppExecutables(appBundlePath, { arch = process.arch
   }
   if (unexpected.length > 0) {
     throw new Error(`Cloud app bundle contains unexpected executables: ${unexpected.join(', ')}`);
-  }
-}
-
-// A hardened-runtime signature without the JIT entitlement lets the sidecar pass
-// notarization and then fail on its first line, so start the bundled binary itself.
-export function assertOmpSidecarStarts(appBundlePath, { timeoutMs = ompSidecarStartTimeoutMs } = {}) {
-  const sidecarPath = join(appBundlePath, 'Contents', 'MacOS', ompSidecarName);
-  const started = spawnSync(sidecarPath, [], { input: '', encoding: 'utf8', timeout: timeoutMs });
-  const firstLine = (started.stdout ?? '').split('\n')[0];
-  let ready = false;
-  try {
-    ready = JSON.parse(firstLine).type === 'ready';
-  } catch {
-    ready = false;
-  }
-  if (!ready) {
-    const detail = (started.stderr || started.error?.message || `exit status ${started.status}`).trim();
-    throw new Error(`Bundled ${ompSidecarName} did not report ready: ${detail.split('\n')[0]}`);
   }
 }
 
@@ -175,7 +155,7 @@ export function verifyDmgArtifact({ dmgPath, bundleDir, appName }) {
   const artifact = dmgPath ? resolve(dmgPath) : findNewestDmg(bundleDir, { appName });
   const mounted = mountDmg(artifact);
   try {
-    assertOmpSidecarStarts(validateDmgVolumeLayout(mounted.mountPoint, { appName }));
+    validateDmgVolumeLayout(mounted.mountPoint, { appName });
   } finally {
     detachDmg(mounted.device);
   }

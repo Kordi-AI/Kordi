@@ -50,8 +50,8 @@ pub use report::print_runtimes;
 pub use selection::Availability;
 #[allow(unused_imports, reason = "the desktop app lists and chooses runtimes")]
 pub use selection::{
-    AUTO_PREFERENCE, AUTO_RUNTIME, BUILT_IN_RUNTIME, DEFAULT_AGENT_RUNTIME,
-    normalize_runtime_setting,
+    AUTO_PREFERENCE, AUTO_RUNTIME, BUILT_IN_AVAILABLE, BUILT_IN_RUNTIME, DEFAULT_AGENT_RUNTIME,
+    INSTALL_OPTIONS, InstallOption, install_steps, normalize_runtime_setting,
 };
 pub(crate) use selection::{AgentRuntimeChoice, default_runtime, local_runtime_allowed, resolve};
 pub(crate) use turn::{StartFailure, finish_turn, run_turn_inner, runtime_event};
@@ -59,8 +59,12 @@ pub(crate) use turn::{StartFailure, finish_turn, run_turn_inner, runtime_event};
 pub use usage::{LimitWindow, RuntimeLimits, runtime_limits};
 
 /// Whether `spec` can take a turn now. Runs the CLI's status command the
-/// first time, so call it off async threads.
+/// first time, so call it off async threads. Test builds report every CLI
+/// missing, so the suite never starts one installed on the computer.
 pub fn availability(spec: &RuntimeSpec) -> Availability {
+    if cfg!(test) {
+        return Availability::Missing;
+    }
     match discovery::find_runtime(spec) {
         None => Availability::Missing,
         Some(path) => match sign_in::signed_in(spec, &path) {
@@ -70,14 +74,17 @@ pub fn availability(spec: &RuntimeSpec) -> Availability {
     }
 }
 
+/// What [`effective_runtime`] reports when no runtime can take the turn.
+pub const NO_RUNTIME: &str = "none";
+
 /// The label a person sees for a runtime id, the built-in one included.
 pub fn runtime_label(id: &str) -> &'static str {
     catalog::spec(id).map_or("Kordi", |spec| spec.label)
 }
 
-/// The runtime a chat's next owner turn runs on: a CLI id or the built-in
-/// one, and the notice a fallback would show. Checks sign-in, so call it off
-/// async threads.
+/// The runtime a chat's next owner turn runs on: a CLI id, the built-in
+/// one, or [`NO_RUNTIME`], and the notice a fallback would show. Checks
+/// sign-in, so call it off async threads.
 pub fn effective_runtime(chat_choice: Option<&str>) -> anyhow::Result<(String, Option<String>)> {
     let settings = kordi_core::settings::Settings::load_global();
     let resolution = resolve(
@@ -85,11 +92,13 @@ pub fn effective_runtime(chat_choice: Option<&str>) -> anyhow::Result<(String, O
         chat_choice,
         &settings,
         default_runtime(),
+        BUILT_IN_AVAILABLE,
         availability,
     )?;
     let id = match resolution.choice {
         AgentRuntimeChoice::BuiltIn => BUILT_IN_RUNTIME,
         AgentRuntimeChoice::Local { spec, .. } => spec.id,
+        AgentRuntimeChoice::Unavailable => NO_RUNTIME,
     };
     Ok((id.to_string(), resolution.notice))
 }

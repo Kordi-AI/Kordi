@@ -7,6 +7,8 @@ mod agent_runtime;
 mod agents_md;
 mod compaction_exec;
 mod extensions;
+mod omp_message;
+#[cfg(feature = "omp-worker")]
 mod omp_turn;
 
 mod input_files;

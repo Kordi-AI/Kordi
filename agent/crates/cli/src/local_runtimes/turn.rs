@@ -109,7 +109,12 @@ pub(crate) async fn run_turn_inner(
     prompt: String,
     spec: &'static RuntimeSpec,
     model: Option<String>,
+    restricted: bool,
 ) -> Result<()> {
+    // Only Claude Code can run with its own tools turned off.
+    if restricted && spec.protocol != RuntimeProtocol::ClaudeStreamJson {
+        anyhow::bail!("{} cannot run with only Kordi's tools", spec.label);
+    }
     let executable = find_runtime(spec)
         .ok_or_else(|| StartFailure(format!("{} is not installed", spec.label)))?;
     let mut instructions = config.system_prompt.clone();
@@ -156,7 +161,9 @@ pub(crate) async fn run_turn_inner(
         full: prepared.full,
         mcp_url: endpoint.url.clone(),
         mcp_token: endpoint.token.clone(),
-        access: if config.tool_ctx.execution_policy == ExecutionPolicy::Yolo {
+        access: if restricted {
+            Access::KordiToolsOnly
+        } else if config.tool_ctx.execution_policy == ExecutionPolicy::Yolo {
             Access::Full
         } else {
             Access::Project
@@ -318,8 +325,9 @@ impl<'a> KordiTools<'a> {
     }
 
     /// Answers a runtime's permission question with the owner's policy:
-    /// Kordi's own tools apply their own checks; full access approves;
-    /// otherwise the owner is asked, and with no one to ask, it is declined.
+    /// Kordi's own tools apply their own checks; full access approves; a
+    /// turn limited to Kordi's tools declines everything else; otherwise the
+    /// owner is asked, and with no one to ask, it is declined.
     fn answer(&self, ask: PermissionAsk, access: Access, spec: &'static RuntimeSpec) {
         let PermissionAsk {
             tool_name,
@@ -328,8 +336,12 @@ impl<'a> KordiTools<'a> {
             reason,
             reply,
         } = ask;
-        if access == Access::Full || lock(&self.transcript).kordi_tool(&tool_name).is_some() {
+        if lock(&self.transcript).kordi_tool(&tool_name).is_some() || access == Access::Full {
             let _ = reply.send(true);
+            return;
+        }
+        if access == Access::KordiToolsOnly {
+            let _ = reply.send(false);
             return;
         }
         let Some(approve) = self.config.tool_ctx.request_approval.clone() else {

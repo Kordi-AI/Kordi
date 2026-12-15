@@ -11,9 +11,12 @@ description = "Command-line interface for Kordi."
 publish = false
 
 [features]
-default = ["cli"]
+default = ["cli", "omp-worker"]
 cli = ["dep:clap", "dep:crossterm", "dep:kordi-tui", "dep:kordi-human-simulator"]
 desktop-runtime = []
+# Kordi's built-in runtime: turns on the packaged OMP worker. The Mac app
+# builds without it and runs only agent CLIs installed on the Mac.
+omp-worker = []
 
 [[bin]]
 name = "kordi"

@@ -162,7 +162,9 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // Local agent runtimes (the composer's runtime picker with its live state and model list, the Agent runtime
 // settings tab with usage limits, and their runtime client) add 9.8 kB (6097.93 kB measured locally), so it
 // moves to 6.099 MB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_099_000;
+// The install steps shown when no agent CLI is ready, and limits shown as what is left, add 2.4 kB
+// (6100.31 kB measured locally), so it moves to 6.102 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_102_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
@@ -247,7 +249,8 @@ const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIS
 // The Beta 14 What's New entry adds about 0.7 kB (6140.66 kB measured with the CI build settings), so it moves to 6.142 MB.
 // The same local agent runtime picker and settings code add 9.9 kB there (6150.55 kB measured locally), so it
 // moves to 6.152 MB.
-const MAX_WEB_APP_DIST_BYTES = 6_152_000;
+// The same install steps and limit text add 2.4 kB there (6152.93 kB measured locally), so it moves to 6.155 MB.
+const MAX_WEB_APP_DIST_BYTES = 6_155_000;
 // Offline picker artwork replaces hundreds of runtime image requests. Give
 // these four known atlases a separate cap without relaxing the app/code budget.
 const MAX_NOTO_THUMBNAIL_BYTES = 2_600_000;

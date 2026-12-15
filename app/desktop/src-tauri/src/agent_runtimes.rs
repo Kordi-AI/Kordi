@@ -1,15 +1,18 @@
-//! The runtime this Mac's agent turns run on: Kordi's built-in runtime or an
-//! agent CLI installed on this computer, such as Claude Code or Codex. Each
-//! runtime shows whether it is found, where, which version, whether it is
-//! signed in and its usage limits, and a chat can switch runtime and model.
+//! The runtime this Mac's agent turns run on: an agent CLI installed on this
+//! computer, such as Claude Code or Codex, or Kordi's built-in runtime where
+//! the app has one (the Mac app does not). Each runtime shows whether it is
+//! found, where, which version, whether it is signed in and its usage limits,
+//! and a chat can switch runtime and model. With no CLI ready, the install
+//! steps for one are shown instead.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use kordi_cli::local_runtimes::{
     chat_choice, discover, effective_runtime, normalize_runtime_setting, runtime_limits,
-    runtime_models, set_chat_choice, DiscoveredRuntime, LimitWindow, RuntimeModel, AUTO_PREFERENCE,
-    AUTO_RUNTIME, BUILT_IN_RUNTIME, DEFAULT_AGENT_RUNTIME,
+    runtime_models, set_chat_choice, DiscoveredRuntime, InstallOption, LimitWindow, RuntimeModel,
+    AUTO_PREFERENCE, AUTO_RUNTIME, BUILT_IN_AVAILABLE, BUILT_IN_RUNTIME, DEFAULT_AGENT_RUNTIME,
+    INSTALL_OPTIONS,
 };
 use kordi_core::settings::Settings;
 
@@ -23,6 +26,8 @@ pub struct DesktopAgentRuntimes {
     selected: String,
     default_runtime: String,
     runtimes: Vec<DesktopAgentRuntime>,
+    built_in_available: bool,
+    install_options: &'static [InstallOption],
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -37,8 +42,9 @@ pub struct DesktopAgentRuntime {
     signed_in: Option<bool>,
     /// The command comes from `agent_runtime_commands`.
     custom_command: bool,
-    /// The usage limits the runtime last reported.
+    /// The usage limits the runtime last reported, and when (Unix ms).
     limits: Vec<LimitWindow>,
+    limits_observed_at_ms: Option<i64>,
 }
 
 /// One chat's runtime: its own choice, and what its next turn runs on.
@@ -47,9 +53,12 @@ pub struct DesktopAgentRuntime {
 pub struct DesktopChatAgentRuntime {
     chat_choice: Option<String>,
     chat_model: Option<String>,
+    /// A runtime id, or `none` when no runtime can take the next turn.
     effective: String,
     notice: Option<String>,
     runtimes: Vec<DesktopAgentRuntime>,
+    built_in_available: bool,
+    install_options: &'static [InstallOption],
 }
 
 fn built_in(id: &str, label: &str) -> DesktopAgentRuntime {
@@ -79,7 +88,10 @@ async fn runtimes(refresh: bool) -> Vec<DesktopAgentRuntime> {
             found
         }
     };
-    let mut runtimes = vec![built_in(BUILT_IN_RUNTIME, "Kordi")];
+    let mut runtimes = Vec::new();
+    if BUILT_IN_AVAILABLE {
+        runtimes.push(built_in(BUILT_IN_RUNTIME, "Kordi"));
+    }
     // Installed CLIs, plus the main ones even when missing.
     runtimes.extend(
         found
@@ -87,12 +99,15 @@ async fn runtimes(refresh: bool) -> Vec<DesktopAgentRuntime> {
             .filter(|runtime| {
                 runtime.path.is_some() || AUTO_PREFERENCE.contains(&runtime.id.as_str())
             })
-            .map(|runtime| DesktopAgentRuntime {
+            .map(|runtime| {
+                let limits = runtime_limits(&runtime.id);
+                (runtime, limits)
+            })
+            .map(|(runtime, limits)| DesktopAgentRuntime {
                 installed: runtime.path.is_some(),
                 path: runtime.path.map(|path| path.display().to_string()),
-                limits: runtime_limits(&runtime.id)
-                    .map(|limits| limits.windows)
-                    .unwrap_or_default(),
+                limits_observed_at_ms: limits.as_ref().map(|limits| limits.observed_at_ms),
+                limits: limits.map(|limits| limits.windows).unwrap_or_default(),
                 id: runtime.id,
                 label: runtime.label,
                 version: runtime.version,
@@ -107,19 +122,28 @@ async fn runtimes(refresh: bool) -> Vec<DesktopAgentRuntime> {
 pub async fn desktop_agent_runtimes(refresh: Option<bool>) -> Result<DesktopAgentRuntimes, String> {
     let selected = Settings::load_global()
         .agent_runtime
+        .filter(|selected| BUILT_IN_AVAILABLE || selected != BUILT_IN_RUNTIME)
         .unwrap_or_else(|| DEFAULT_AGENT_RUNTIME.to_string());
     let mut runtimes = runtimes(refresh.unwrap_or(false)).await;
-    runtimes.insert(1, built_in(AUTO_RUNTIME, "Automatic"));
+    runtimes.insert(
+        usize::from(BUILT_IN_AVAILABLE),
+        built_in(AUTO_RUNTIME, "Automatic"),
+    );
     Ok(DesktopAgentRuntimes {
         selected,
         default_runtime: DEFAULT_AGENT_RUNTIME.into(),
         runtimes,
+        built_in_available: BUILT_IN_AVAILABLE,
+        install_options: INSTALL_OPTIONS,
     })
 }
 
 #[tauri::command]
 pub async fn desktop_set_agent_runtime(runtime: String) -> Result<DesktopAgentRuntimes, String> {
     let runtime = normalize_runtime_setting(&runtime).map_err(|error| error.to_string())?;
+    if !BUILT_IN_AVAILABLE && runtime.as_deref() == Some(BUILT_IN_RUNTIME) {
+        return Err("Kordi's built-in runtime is not part of this app".into());
+    }
     let mut settings = Settings::load_global();
     settings.agent_runtime = runtime;
     settings.save_global().map_err(|error| error.to_string())?;
@@ -144,6 +168,8 @@ pub async fn desktop_chat_agent_runtime(
         effective,
         notice,
         runtimes: runtimes(refresh.unwrap_or(false)).await,
+        built_in_available: BUILT_IN_AVAILABLE,
+        install_options: INSTALL_OPTIONS,
     })
 }
 
@@ -155,6 +181,9 @@ pub async fn desktop_set_chat_agent_runtime(
     runtime: Option<String>,
     model: Option<String>,
 ) -> Result<DesktopChatAgentRuntime, String> {
+    if !BUILT_IN_AVAILABLE && runtime.as_deref() == Some(BUILT_IN_RUNTIME) {
+        return Err("Kordi's built-in runtime is not part of this app".into());
+    }
     set_chat_choice(&session_id, runtime.as_deref(), model.as_deref())
         .map_err(|error| error.to_string())?;
     desktop_chat_agent_runtime(session_id, None).await

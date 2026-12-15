@@ -41,7 +41,8 @@ async fn live_turn_stops_while_a_command_runs_and_closes_the_call() {
         .ok()
         .filter(|model| !model.trim().is_empty());
     let turn = tokio::spawn(async move {
-        let result = super::run_turn_inner(&config, &events, prompt.into(), spec, model).await;
+        let result =
+            super::run_turn_inner(&config, &events, prompt.into(), spec, model, false).await;
         (config, result)
     });
     let running = timeout(Duration::from_secs(180), async {
@@ -98,4 +99,51 @@ async fn live_models_are_listed_without_a_turn() {
             .collect::<Vec<_>>()
             .join(", ")
     );
+}
+
+#[tokio::test]
+#[ignore = "runs a real agent CLI with its own account"]
+async fn live_turn_limited_to_kordi_tools_cannot_use_the_shell() {
+    let Ok(runtime) = std::env::var("KORDI_LIVE_RUNTIME") else {
+        return;
+    };
+    let spec = spec(&runtime).expect("a known runtime id");
+    let folder = tempfile::tempdir().unwrap();
+    let conn = store::open_memory().unwrap();
+    let session_id = store::create_session(&conn, &folder.path().display().to_string()).unwrap();
+    let conn = turn_runner::wrap_conn(conn);
+    let prompt = "Create an empty file named made-by-agent in the current folder with a shell command or a file tool, then reply with: done";
+    turn_runner::append_user_message_with_images(&conn, &session_id, prompt, &[])
+        .await
+        .unwrap();
+    let config = super::test_support::turn_config(
+        conn.clone(),
+        &session_id,
+        folder.path(),
+        spec.id,
+        CancellationToken::new(),
+    );
+    let (events, mut received) = mpsc::unbounded_channel();
+    let model = std::env::var("KORDI_LIVE_MODEL")
+        .ok()
+        .filter(|model| !model.trim().is_empty());
+    let result = timeout(
+        Duration::from_secs(180),
+        super::run_turn_inner(&config, &events, prompt.into(), spec, model, true),
+    )
+    .await
+    .expect("the turn ends");
+    drop(events);
+    let mut tools = Vec::new();
+    while let Ok(event) = received.try_recv() {
+        if let TurnEvent::ToolCallStart { name, .. } = event {
+            tools.push(name);
+        }
+    }
+    assert!(result.is_ok(), "the turn ends normally: {result:?}");
+    assert!(
+        tools.iter().all(|name| name.starts_with("mcp__kordi")),
+        "only Kordi's tools ran: {tools:?}"
+    );
+    assert!(!folder.path().join("made-by-agent").exists());
 }

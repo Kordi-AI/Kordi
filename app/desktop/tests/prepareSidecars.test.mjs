@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { ompExternalBins } from '../scripts/omp-sidecar-config.mjs';
+import { bundlesOmpWorker, ompExternalBins } from '../scripts/omp-sidecar-config.mjs';
 
 const source = readFileSync(new URL('../scripts/prepare-sidecars.mjs', import.meta.url), 'utf8');
 const workspaceConfig = JSON.parse(
@@ -30,18 +30,24 @@ test('Cloud desktop does not build, copy, sign, or package the Bridges CLI', () 
   assert.equal(cloudTauriConfig.bundle, undefined);
 });
 
-test('OMP standalone build and its version-matched native addon ship together', () => {
+test('OMP standalone build and its version-matched native addon ship together where the worker ships', () => {
+  assert.match(source, /if \(bundlesOmpWorker\(\)\) \{\n\s+const ompRuntimeDir/);
   assert.match(source, /build-standalone\.mjs/);
   assert.match(source, /binariesDir, targetTriple/);
 });
 
+test('the Mac app bundles no OMP worker and builds its CLI without the built-in runtime', () => {
+  assert.equal(bundlesOmpWorker('darwin'), false);
+  assert.equal(bundlesOmpWorker('linux'), true);
+  assert.deepEqual(ompExternalBins('aarch64-apple-darwin', 'darwin', 'arm64'), ['binaries/kordi']);
+  assert.deepEqual(ompExternalBins('x86_64-apple-darwin', 'darwin', 'x64'), ['binaries/kordi']);
+  assert.match(source, /bundlesOmpWorker\(\) \? \[\] : \['--no-default-features', '--features', 'cli'\]/);
+});
+
 test('OMP sidecars use the native addon for the exact target platform', () => {
-  assert.deepEqual(ompExternalBins('aarch64-apple-darwin', 'darwin', 'arm64'), [
-    'binaries/kordi', 'binaries/kordi-omp', 'binaries/pi_natives.darwin-arm64.node',
-  ]);
   assert.deepEqual(ompExternalBins('x86_64-unknown-linux-gnu', 'linux', 'x64'), [
     'binaries/kordi', 'binaries/kordi-omp', 'binaries/pi_natives.linux-x64.node',
   ]);
   assert.deepEqual(ompExternalBins('x86_64-pc-windows-msvc', 'win32', 'x64'), ['binaries/kordi']);
-  assert.throws(() => ompExternalBins('x86_64-apple-darwin', 'darwin', 'arm64'));
+  assert.throws(() => ompExternalBins('x86_64-unknown-linux-gnu', 'linux', 'arm64'));
 });

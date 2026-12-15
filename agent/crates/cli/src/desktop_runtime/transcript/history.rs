@@ -12,7 +12,7 @@ use super::super::{
 use super::historical_turn::{
     HistoricalTurnBuilder, flush_historical_turn, tool_artifact_path, tool_detail_label, tool_layer,
 };
-use crate::omp_turn::RAW_OMP_MESSAGE;
+use crate::omp_message::RAW_OMP_MESSAGE;
 
 pub(super) fn append_agent_message(
     out: &mut Vec<DesktopChatMessage>,

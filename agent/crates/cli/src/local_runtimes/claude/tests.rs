@@ -120,3 +120,34 @@ fn an_edit_result_carries_its_patch_as_a_unified_diff() {
         ]
     );
 }
+
+#[test]
+fn a_turn_limited_to_kordi_tools_starts_claude_without_its_own_tools() {
+    let spec: &'static crate::local_runtimes::RuntimeSpec = &crate::local_runtimes::RUNTIMES[0];
+    let mut request = LaunchRequest::probe(spec, "/bin/claude".into());
+    request.instructions = "Be Kordi.".into();
+    let owner = launch_args(&request, "/private/mcp.json", Some("s1"));
+    assert!(
+        owner
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "acceptEdits"])
+    );
+    assert!(!owner.contains(&"--tools".to_string()));
+    assert!(owner.windows(2).any(|pair| pair == ["--resume", "s1"]));
+
+    request.access = Access::KordiToolsOnly;
+    let restricted = launch_args(&request, "/private/mcp.json", None);
+    assert!(restricted.windows(2).any(|pair| pair == ["--tools", ""]));
+    assert!(restricted.contains(&"--strict-mcp-config".to_string()));
+    assert!(
+        restricted
+            .windows(2)
+            .any(|pair| pair == ["--mcp-config", "/private/mcp.json"])
+    );
+    assert!(
+        restricted
+            .windows(2)
+            .any(|pair| pair == ["--permission-mode", "default"])
+    );
+    assert!(!restricted.contains(&"acceptEdits".to_string()));
+}

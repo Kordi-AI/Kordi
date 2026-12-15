@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { writeOmpTauriOverlay } from './omp-sidecar-config.mjs';
+import { bundlesOmpWorker, writeOmpTauriOverlay } from './omp-sidecar-config.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -100,9 +100,11 @@ const kordiRuntimeManifestPath =
   ?? 'crates/cli/Cargo.toml';
 
 console.log('[kordi] Building Kordi runtime sidecar...');
+// Without the OMP worker, the CLI is built without its built-in runtime too.
+const runtimeFeatures = bundlesOmpWorker() ? [] : ['--no-default-features', '--features', 'cli'];
 run(
   'cargo',
-  ['build', '--release', '--manifest-path', kordiRuntimeManifestPath],
+  ['build', '--release', '--manifest-path', kordiRuntimeManifestPath, ...runtimeFeatures],
   kordiRuntimeRepo
 );
 
@@ -115,7 +117,7 @@ copyBinary(
   `kordi-${targetTriple}`
 );
 
-if (process.platform !== 'win32') {
+if (bundlesOmpWorker()) {
   const ompRuntimeDir = resolve(appRoot, '../../shared/omp-runtime');
   run('bun', ['install', '--frozen-lockfile'], ompRuntimeDir);
   console.log('[kordi] Building OMP runtime sidecar...');

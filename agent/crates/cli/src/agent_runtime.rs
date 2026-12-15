@@ -3,14 +3,17 @@
 //! A turn runs on Kordi's built-in OMP worker, the legacy Rust loop (for
 //! development), or an agent CLI installed on this computer. A CLI that is
 //! missing, signed out or fails to start hands the turn to the built-in
-//! runtime, and the chat says so.
+//! runtime, and the chat says so. A build without the built-in runtime (the
+//! Mac app) does not answer such a turn and says what to install instead.
 
 use anyhow::{Result, bail};
 use kordi_core::settings::Settings;
 use kordi_hooks::Event;
 use tokio::sync::mpsc;
 
-use crate::local_runtimes::{self, AgentRuntimeChoice, Availability, RuntimeSpec, StartFailure};
+use crate::local_runtimes::{
+    self, AgentRuntimeChoice, Availability, RuntimeProtocol, RuntimeSpec, StartFailure,
+};
 use crate::turn_runner::{self, TurnConfig, TurnEvent};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,18 +22,22 @@ enum AgentTurnEngine {
     Omp,
     /// The legacy in-process Rust loop, for development only.
     Rust,
-    /// An agent CLI installed on this computer.
+    /// An agent CLI installed on this computer. A restricted turn (someone
+    /// else's request, or a read-only agent) gets only Kordi's tools.
     Local {
         spec: &'static RuntimeSpec,
         model: Option<String>,
+        restricted: bool,
     },
+    /// No runtime can take the turn; the message says why.
+    Unavailable(String),
 }
 
 impl AgentTurnEngine {
     fn runtime_id(&self) -> Option<&'static str> {
         match self {
             Self::Omp => Some(local_runtimes::BUILT_IN_RUNTIME),
-            Self::Rust => None,
+            Self::Rust | Self::Unavailable(_) => None,
             Self::Local { spec, .. } => Some(spec.id),
         }
     }
@@ -60,6 +67,7 @@ struct EngineInputs<'a> {
     settings: &'a Settings,
     execution_policy: kordi_tools::ExecutionPolicy,
     tool_names: &'a [&'a str],
+    built_in_available: bool,
 }
 
 fn select_engine(
@@ -70,23 +78,50 @@ fn select_engine(
     if let Some(engine) = engine_override(inputs.engine_override)? {
         return Ok(plan(engine, None));
     }
-    // Shared and restricted turns never reach a local CLI, so its choice
-    // (or its absence) cannot affect them.
-    if !local_runtimes::local_runtime_allowed(inputs.execution_policy, inputs.tool_names) {
+    // Shared and restricted turns stay on the built-in runtime where there
+    // is one, so the chat's CLI choice (or its absence) cannot affect them.
+    let owner = local_runtimes::local_runtime_allowed(inputs.execution_policy, inputs.tool_names);
+    if !owner && inputs.built_in_available {
         return Ok(plan(AgentTurnEngine::Omp, None));
     }
-    let resolution = local_runtimes::resolve(
+    let mut resolution = local_runtimes::resolve(
         inputs.runtime_override,
         inputs.session_runtime,
         inputs.settings,
         inputs.default_runtime,
+        inputs.built_in_available,
         availability,
     )?;
     let engine = match resolution.choice {
         AgentRuntimeChoice::BuiltIn => AgentTurnEngine::Omp,
-        AgentRuntimeChoice::Local { spec, model } => AgentTurnEngine::Local { spec, model },
+        AgentRuntimeChoice::Local { spec, model } if owner => AgentTurnEngine::Local {
+            spec,
+            model,
+            restricted: false,
+        },
+        AgentRuntimeChoice::Local { spec, model } => restricted_engine(spec, model),
+        AgentRuntimeChoice::Unavailable => {
+            AgentTurnEngine::Unavailable(resolution.notice.take().unwrap_or_default())
+        }
     };
     Ok(plan(engine, resolution.notice))
+}
+
+/// Someone else's request, or a read-only agent, without the built-in
+/// runtime. Only Claude Code can run with its own tools turned off, so the
+/// other runtimes refuse the turn rather than widen its access.
+fn restricted_engine(spec: &'static RuntimeSpec, model: Option<String>) -> AgentTurnEngine {
+    if spec.protocol == RuntimeProtocol::ClaudeStreamJson {
+        return AgentTurnEngine::Local {
+            spec,
+            model,
+            restricted: true,
+        };
+    }
+    AgentTurnEngine::Unavailable(format!(
+        "This request was not run. On this Mac, requests from other people and read-only agents run only on Claude Code, which Kordi can limit to Kordi's own tools. This chat uses {}.",
+        spec.label
+    ))
 }
 
 /// Chooses the engine off the async threads: it reads settings and may ask
@@ -121,6 +156,7 @@ async fn plan_turn(config: &TurnConfig, session_runtime: Option<String>) -> Resu
                 settings: &Settings::load_merged(&cwd),
                 execution_policy: policy,
                 tool_names: &tool_names,
+                built_in_available: local_runtimes::BUILT_IN_AVAILABLE,
             },
             local_runtimes::availability,
         )?;
@@ -131,7 +167,7 @@ async fn plan_turn(config: &TurnConfig, session_runtime: Option<String>) -> Resu
 
 /// A model chosen in the chat applies while the chat runs on that runtime.
 fn with_chat_model(mut plan: EnginePlan, chat: Option<&local_runtimes::ChatChoice>) -> EnginePlan {
-    if let (AgentTurnEngine::Local { spec, model }, Some(chat)) = (&mut plan.engine, chat)
+    if let (AgentTurnEngine::Local { spec, model, .. }, Some(chat)) = (&mut plan.engine, chat)
         && chat.runtime == spec.id
         && chat.model.is_some()
     {
@@ -181,19 +217,80 @@ async fn note_switch(
     }
 }
 
-/// The note for a CLI that could not start, if `error` is that.
+/// The note for a CLI that could not start, if `error` is that and the
+/// built-in runtime can take the turn instead.
 fn start_failure_notice(
     error: &anyhow::Error,
     spec: &RuntimeSpec,
     cancelled: bool,
+    built_in_available: bool,
 ) -> Option<String> {
     let failure = error
         .downcast_ref::<StartFailure>()
-        .filter(|_| !cancelled)?;
+        .filter(|_| !cancelled && built_in_available)?;
     Some(format!(
         "{} could not start ({failure}), so this turn uses Kordi's built-in runtime.",
         spec.label
     ))
+}
+
+/// Ends a turn no runtime can take, with its reason as the reply.
+async fn fail_turn(
+    config: &TurnConfig,
+    event_tx: &mpsc::UnboundedSender<TurnEvent>,
+    message: String,
+) -> Result<()> {
+    let _ = turn_runner::append_assistant_error_message(
+        &config.conn,
+        &config.session_id,
+        &config.model,
+        &message,
+    )
+    .await;
+    let _ = event_tx.send(TurnEvent::Error(message.clone()));
+    Err(anyhow::anyhow!(message))
+}
+
+/// Kordi's built-in runtime, in builds that have it.
+async fn run_built_in(
+    config: TurnConfig,
+    event_tx: mpsc::UnboundedSender<TurnEvent>,
+    prompt: String,
+) -> (TurnConfig, Result<()>) {
+    #[cfg(feature = "omp-worker")]
+    {
+        crate::omp_turn::run_turn(config, event_tx, prompt).await
+    }
+    #[cfg(not(feature = "omp-worker"))]
+    {
+        let _ = prompt;
+        let result = fail_turn(&config, &event_tx, built_in_missing()).await;
+        (config, result)
+    }
+}
+
+async fn run_built_in_inner(
+    config: &TurnConfig,
+    event_tx: &mpsc::UnboundedSender<TurnEvent>,
+    prompt: &str,
+) -> Result<()> {
+    #[cfg(feature = "omp-worker")]
+    {
+        crate::omp_turn::run_turn_inner(config, event_tx, prompt.to_owned()).await
+    }
+    #[cfg(not(feature = "omp-worker"))]
+    {
+        let _ = prompt;
+        fail_turn(config, event_tx, built_in_missing()).await
+    }
+}
+
+#[cfg(not(feature = "omp-worker"))]
+fn built_in_missing() -> String {
+    format!(
+        "Kordi's built-in runtime is not part of this app. {}",
+        local_runtimes::install_steps()
+    )
 }
 
 #[allow(dead_code, reason = "the desktop runtime library runs session turns")]
@@ -231,15 +328,33 @@ pub(crate) async fn run_session_turn(
         record_notice(&config, &event_tx, notice).await;
     }
     match plan.engine {
-        AgentTurnEngine::Omp => crate::omp_turn::run_turn(config, event_tx, prompt).await,
+        AgentTurnEngine::Omp => run_built_in(config, event_tx, prompt).await,
         AgentTurnEngine::Rust => turn_runner::run_turn(config, event_tx, prompt).await,
-        AgentTurnEngine::Local { spec, model } => {
-            let result =
-                local_runtimes::run_turn_inner(&config, &event_tx, prompt.clone(), spec, model)
-                    .await;
+        AgentTurnEngine::Unavailable(message) => {
+            let result = fail_turn(&config, &event_tx, message).await;
+            (config, result)
+        }
+        AgentTurnEngine::Local {
+            spec,
+            model,
+            restricted,
+        } => {
+            let result = local_runtimes::run_turn_inner(
+                &config,
+                &event_tx,
+                prompt.clone(),
+                spec,
+                model,
+                restricted,
+            )
+            .await;
             if let Err(error) = &result
-                && let Some(notice) =
-                    start_failure_notice(error, spec, config.cancel.is_cancelled())
+                && let Some(notice) = start_failure_notice(
+                    error,
+                    spec,
+                    config.cancel.is_cancelled(),
+                    local_runtimes::BUILT_IN_AVAILABLE,
+                )
             {
                 let _ = event_tx.send(local_runtimes::runtime_event(
                     spec,
@@ -247,7 +362,7 @@ pub(crate) async fn run_session_turn(
                     Some(notice.clone()),
                 ));
                 record_notice(&config, &event_tx, &notice).await;
-                return crate::omp_turn::run_turn(config, event_tx, prompt).await;
+                return run_built_in(config, event_tx, prompt).await;
             }
             local_runtimes::finish_turn(&config, &event_tx, &result, spec).await;
             (config, result)
@@ -267,24 +382,36 @@ pub(crate) async fn run_print_turn(
         record_notice(config, event_tx, notice).await;
     }
     let result = match plan.engine {
-        AgentTurnEngine::Omp => {
-            crate::omp_turn::run_turn_inner(config, event_tx, prompt.to_owned()).await
-        }
+        AgentTurnEngine::Omp => run_built_in_inner(config, event_tx, prompt).await,
         AgentTurnEngine::Rust => turn_runner::run_turn_inner(config, event_tx, prompt).await,
-        AgentTurnEngine::Local { spec, model } => {
-            match local_runtimes::run_turn_inner(config, event_tx, prompt.to_owned(), spec, model)
-                .await
+        AgentTurnEngine::Unavailable(message) => fail_turn(config, event_tx, message).await,
+        AgentTurnEngine::Local {
+            spec,
+            model,
+            restricted,
+        } => {
+            match local_runtimes::run_turn_inner(
+                config,
+                event_tx,
+                prompt.to_owned(),
+                spec,
+                model,
+                restricted,
+            )
+            .await
             {
-                Err(error) => {
-                    match start_failure_notice(&error, spec, config.cancel.is_cancelled()) {
-                        Some(notice) => {
-                            record_notice(config, event_tx, &notice).await;
-                            crate::omp_turn::run_turn_inner(config, event_tx, prompt.to_owned())
-                                .await
-                        }
-                        None => Err(error),
+                Err(error) => match start_failure_notice(
+                    &error,
+                    spec,
+                    config.cancel.is_cancelled(),
+                    local_runtimes::BUILT_IN_AVAILABLE,
+                ) {
+                    Some(notice) => {
+                        record_notice(config, event_tx, &notice).await;
+                        run_built_in_inner(config, event_tx, prompt).await
                     }
-                }
+                    None => Err(error),
+                },
                 result => result,
             }
         }

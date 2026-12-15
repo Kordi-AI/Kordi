@@ -130,6 +130,8 @@ async fn open_thread(rpc: &mut Rpc, request: &LaunchRequest) -> Result<(String, 
     let (approval, sandbox) = match request.access {
         Access::Full => ("never", "danger-full-access"),
         Access::Project => ("on-request", "workspace-write"),
+        // Never reached: such turns do not start Codex. Fail closed anyway.
+        Access::KordiToolsOnly => ("never", "read-only"),
     };
     let config = json!({
         format!("mcp_servers.{KORDI_MCP_SERVER}.url"): request.mcp_url,
@@ -196,6 +198,10 @@ fn answer_request(
     };
     if access == Access::Full {
         rpc.respond(id, accept);
+        return;
+    }
+    if access == Access::KordiToolsOnly {
+        rpc.respond(id, decline);
         return;
     }
     let command = params

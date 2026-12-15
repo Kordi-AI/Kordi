@@ -18,7 +18,7 @@ test('checks every architecture minimum and supports older deployment commands',
 test('bundle gate detects the original app12/runtime13 mismatch and nested native dependencies', (t) => {
   const app = mkdtempSync(join(tmpdir(), 'kordi-minimum-'));
   t.after(() => rmSync(app, { recursive: true, force: true }));
-  const binaries = ['Contents/MacOS/kordi-desktop', 'Contents/MacOS/kordi-omp', 'Contents/Frameworks/Native.framework/Versions/A/Native'];
+  const binaries = ['Contents/MacOS/kordi-desktop', 'Contents/MacOS/kordi', 'Contents/Frameworks/Native.framework/Versions/A/Native'];
   for (const binary of binaries) {
     mkdirSync(join(app, binary, '..'), { recursive: true });
     writeFileSync(join(app, binary), Buffer.from('cffaedfe', 'hex'));

@@ -10,10 +10,16 @@ export function hostTargetTriple() {
   return triple;
 }
 
+/** Whether the desktop app for `platform` bundles Kordi's OMP worker. The Mac
+ * app does not: it runs only agent CLIs installed on the Mac. */
+export function bundlesOmpWorker(platform = process.platform) {
+  return platform === 'linux';
+}
+
 export function ompExternalBins(targetTriple, platform = process.platform, arch = process.arch) {
-  // The pinned native addon is validated for macOS/Linux. Windows keeps the
-  // legacy Rust sidecar until OMP's addon placement and worker lifecycle are tested there.
-  if (platform === 'win32') return ['binaries/kordi'];
+  // The pinned native addon is validated for Linux. Windows keeps the legacy
+  // Rust sidecar until OMP's addon placement and worker lifecycle are tested there.
+  if (!bundlesOmpWorker(platform)) return ['binaries/kordi'];
   const expectedArch = arch === 'arm64' ? 'aarch64' : arch === 'x64' ? 'x86_64' : arch;
   const expectedOs = platform === 'darwin' ? 'apple-darwin' : 'unknown-linux';
   if (!targetTriple.startsWith(`${expectedArch}-`) || !targetTriple.includes(expectedOs)) {

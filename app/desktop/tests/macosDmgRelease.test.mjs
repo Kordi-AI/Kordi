@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import {
-  assertOmpSidecarStarts,
   defaultDmgBundleDir,
   validateDmgVolumeLayout,
 } from '../scripts/assert-macos-dmg-release.mjs';
@@ -23,15 +22,6 @@ function addCloudAppExecutables(volume) {
   mkdirSync(executableDir, { recursive: true });
   writeFileSync(join(executableDir, 'kordi-desktop'), '', { mode: 0o755 });
   writeFileSync(join(executableDir, 'kordi'), '', { mode: 0o755 });
-  writeFileSync(join(executableDir, 'kordi-omp'), '', { mode: 0o755 });
-  writeFileSync(join(executableDir, `pi_natives.darwin-${process.arch}.node`), '');
-}
-
-function writeOmpSidecar(volume, script) {
-  const path = join(volume, 'Kordi.app', 'Contents', 'MacOS', 'kordi-omp');
-  writeFileSync(path, `#!/bin/sh\n${script}\n`);
-  chmodSync(path, 0o755);
-  return join(volume, 'Kordi.app');
 }
 
 test('defaultDmgBundleDir respects CARGO_TARGET_DIR used by Tauri builds when it has bundles', () => {
@@ -81,35 +71,18 @@ test('validateDmgVolumeLayout rejects a legacy Bridges executable in the Cloud a
   );
 });
 
-test('validateDmgVolumeLayout rejects a Cloud app without the agent sidecar addon', () => {
+test('validateDmgVolumeLayout rejects a Mac app that still bundles the OMP worker', () => {
   const volume = makeVolume();
+  addCloudAppExecutables(volume);
   const executableDir = join(volume, 'Kordi.app', 'Contents', 'MacOS');
-  mkdirSync(executableDir, { recursive: true });
-  for (const name of ['kordi-desktop', 'kordi', 'kordi-omp']) {
-    writeFileSync(join(executableDir, name), '', { mode: 0o755 });
-  }
+  writeFileSync(join(executableDir, 'kordi-omp'), '', { mode: 0o755 });
+  writeFileSync(join(executableDir, `pi_natives.darwin-${process.arch}.node`), '');
   symlinkSync('/Applications', join(volume, 'Applications'));
 
   assert.throws(
     () => validateDmgVolumeLayout(volume, { appName: 'Kordi' }),
-    /missing expected executables: pi_natives\.darwin-/,
+    /unexpected executables: kordi-omp, pi_natives\.darwin-/,
   );
-});
-
-test('assertOmpSidecarStarts accepts a sidecar that reports ready', () => {
-  const volume = makeVolume();
-  addCloudAppExecutables(volume);
-  const app = writeOmpSidecar(volume, `echo '{"schemaVersion":1,"type":"ready"}'`);
-
-  assert.doesNotThrow(() => assertOmpSidecarStarts(app));
-});
-
-test('assertOmpSidecarStarts rejects a sidecar that fails before ready', () => {
-  const volume = makeVolume();
-  addCloudAppExecutables(volume);
-  const app = writeOmpSidecar(volume, 'echo "SharedArrayBuffer is not defined" >&2; exit 1');
-
-  assert.throws(() => assertOmpSidecarStarts(app), /did not report ready: SharedArrayBuffer is not defined/);
 });
 
 test('validateDmgVolumeLayout rejects a DMG volume without the app bundle', () => {

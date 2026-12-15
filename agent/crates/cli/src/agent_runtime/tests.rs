@@ -12,6 +12,7 @@ fn inputs<'a>(settings: &'a Settings, engine: &'a str) -> EngineInputs<'a> {
         settings,
         execution_policy: Yolo,
         tool_names: OWNER_TOOLS,
+        built_in_available: true,
     }
 }
 
@@ -24,6 +25,7 @@ fn engine_id(plan: EnginePlan) -> &'static str {
         AgentTurnEngine::Omp => "omp-worker",
         AgentTurnEngine::Rust => "rust",
         AgentTurnEngine::Local { spec, .. } => spec.id,
+        AgentTurnEngine::Unavailable(_) => "none",
     }
 }
 
@@ -103,14 +105,16 @@ fn shared_and_restricted_turns_stay_on_the_built_in_runtime() {
 fn only_a_start_failure_hands_the_turn_to_the_built_in_runtime() {
     let spec = crate::local_runtimes::RUNTIMES[0];
     let failure = anyhow::Error::new(StartFailure("not signed in".into()));
-    let notice = start_failure_notice(&failure, &spec, false).unwrap();
+    let notice = start_failure_notice(&failure, &spec, false, true).unwrap();
     assert_eq!(
         notice,
         "Claude Code could not start (not signed in), so this turn uses Kordi's built-in runtime."
     );
-    assert_eq!(start_failure_notice(&failure, &spec, true), None);
+    // Without the built-in runtime, the error itself ends the turn.
+    assert_eq!(start_failure_notice(&failure, &spec, false, false), None);
+    assert_eq!(start_failure_notice(&failure, &spec, true, true), None);
     assert_eq!(
-        start_failure_notice(&anyhow::anyhow!("API error mid-turn"), &spec, false),
+        start_failure_notice(&anyhow::anyhow!("API error mid-turn"), &spec, false, true),
         None
     );
 }
@@ -122,6 +126,7 @@ fn a_model_chosen_in_the_chat_applies_only_while_the_chat_runs_on_that_runtime()
         engine: AgentTurnEngine::Local {
             spec: claude,
             model: model.map(str::to_string),
+            restricted: false,
         },
         notice: None,
     };
@@ -142,4 +147,54 @@ fn a_model_chosen_in_the_chat_applies_only_while_the_chat_runs_on_that_runtime()
         plan(None)
     );
     assert_eq!(with_chat_model(plan(None), None), plan(None));
+}
+
+#[test]
+fn without_the_built_in_runtime_owner_turns_need_a_ready_cli() {
+    let settings = Settings::default();
+    let mut owner = inputs(&settings, "");
+    owner.built_in_available = false;
+    let plan = select_engine(owner, |_| Availability::Missing).unwrap();
+    match plan.engine {
+        AgentTurnEngine::Unavailable(message) => {
+            assert!(message.starts_with("No agent CLI is ready on this Mac."));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(plan.notice, None);
+}
+
+#[test]
+fn without_the_built_in_runtime_other_peoples_turns_run_on_claude_code_with_only_kordi_tools() {
+    let settings = Settings::default();
+    let restricted = |runtime: &'static str, shared: bool| {
+        let mut turn = inputs(&settings, "");
+        turn.built_in_available = false;
+        turn.session_runtime = Some(runtime);
+        if shared {
+            turn.execution_policy = Shared;
+        } else {
+            turn.tool_names = &["search_sessions", "read_session"];
+        }
+        select_engine(turn, ready).unwrap().engine
+    };
+    for shared in [true, false] {
+        match restricted("claude", shared) {
+            AgentTurnEngine::Local {
+                spec, restricted, ..
+            } => assert!(spec.id == "claude" && restricted),
+            other => panic!("unexpected {other:?}"),
+        }
+        for runtime in ["codex", "omp", "gemini"] {
+            match restricted(runtime, shared) {
+                AgentTurnEngine::Unavailable(message) => {
+                    assert!(
+                        message.starts_with("This request was not run."),
+                        "{message}"
+                    );
+                }
+                other => panic!("{runtime}: unexpected {other:?}"),
+            }
+        }
+    }
 }
