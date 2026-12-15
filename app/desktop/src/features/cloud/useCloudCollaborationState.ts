@@ -32,7 +32,7 @@ import {
   useCloudAgentCancellation,
   useCloudAgentRequestCancellation,
 } from './useCloudAgentCancellation';
-import { useCloudDirectAgentExecution } from './useCloudDirectAgentExecution';
+import { useCloudDirectAgentExecution } from './useCloudDirectAgentExecution'; import { useCloudGroupMemberAdds } from './useCloudGroupMemberAdds';
 import { useCloudSelfAgentExecution } from './useCloudSelfAgentExecution';
 import { useCloudSelfAgentForwardSync } from './useCloudSelfAgentForwardSync';
 import { useCloudSelfAgentMetadataSync } from './useCloudSelfAgentMetadataSync';
@@ -577,7 +577,7 @@ export function useCloudCollaborationState({
       stateRef: canonicalSessionStateRef,
     },
     reportWarning: reportCloudAgentExecutionWarning,
-  });
+  }); const addCloudGroupMembers = useCloudGroupMemberAdds(account, client);
   const {
     refreshActivity: refreshCloudSessionActivity,
     publishTask: publishCloudTaskActivity,
@@ -642,7 +642,7 @@ export function useCloudCollaborationState({
     mergedCollaborationState: cloudCollaborationState,
     prepareCloudForwardAttachments, sendCloudCollaborationMessage, editCloudMessage, deleteCloudMessage,
     updateCloudCollaborationSessionTitle,
-    sendCloudGroupControl,
+    sendCloudGroupControl, addCloudGroupMembers,
     setCloudMessageReaction,
     recordCloudSessionFork,
     updateCloudSessionPin, prepareCloudSessionPin,

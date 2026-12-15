@@ -27,6 +27,7 @@ import type {
 } from '@/pages/CloudAccountSettingsDialog';
 import type { AddContactLookupResult } from '@/pages/ChatCreateDialog';
 import type { SessionActionTarget } from '@/pages/SessionActionOverlays';
+import type { GroupMemberAddResult } from '@/features/cloud/groupMemberAddFailure';
 
 export type WorkspaceSidebarConversation = {
   id: string;
@@ -111,7 +112,7 @@ export type WorkspaceSidebarChats = {
   onRenameChatGroup: (sessionIds: string[], name: string) => Promise<void> | void;
   onUpdateChatGroupAvatar: (sessionIds: string[], dataUrl: string | null) => Promise<void> | void;
   onRenameChatSession: (sessionId: string, title: string) => void;
-  onAddChatGroupMembers: (sessionIds: string[], contactIds: string[]) => Promise<void> | void;
+  onAddChatGroupMembers: (sessionIds: string[], contactIds: string[]) => Promise<GroupMemberAddResult | void> | void;
   onRemoveChatGroupMember: (
     sessionIds: string[],
     identityId: string,

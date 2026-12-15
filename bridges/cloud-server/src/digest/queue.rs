@@ -50,7 +50,16 @@ pub(super) async fn queue(
         // A quick check never thinks, whichever model the owner chose.
         route.thinking = Some(TRIAGE_THINKING.to_string());
     }
+    // A ready owner Mac runs the digest first; the cloud runner waits until
+    // `desktop_preferred_until` and then runs it if no Mac claimed it.
+    let preferred_until = super::desktop::preferred_until(pool, account).await?;
     let mut tx = pool.begin().await?;
+    if preferred_until.is_some() {
+        // The announcement below appends a hint: its sync head goes first.
+        crate::chat_sync::store::lock_account_sync_heads(&mut tx, &[account.to_string()])
+            .await
+            .map_err(|_| sqlx_core::Error::Protocol("Could not announce the digest run.".into()))?;
+    }
     let run = format!("{}{}", super::RUN_PREFIX, Uuid::new_v4().simple());
     let value = serde_json::to_value(input).unwrap();
     let changed = match hash {
@@ -66,9 +75,6 @@ pub(super) async fn queue(
     let now = Utc::now().to_rfc3339();
     // Digest runs are background runs (read-only connector tools) whose
     // output only the owner reads.
-    // A ready owner Mac runs the digest first; the cloud runner waits until
-    // `desktop_preferred_until` and then runs it if no Mac claimed it.
-    let preferred_until = super::desktop::preferred_until(pool, account).await?;
     query("INSERT INTO cloud_agent_fallback_runs (run_id,idempotency_key,request_message_id,session_id,owner_account_id,requester_account_id,status,prompt,system_prompt,runtime_route_json,created_at,updated_at,run_trigger,connector_audience,desktop_preferred_until) VALUES($1,$1,$1,$2,$3,$3,'queued',$4,$5,$6,$7,$7,'background','owner_private',$8)")
         .bind(&run).bind(&session).bind(account).bind(serde_json::to_string(input).unwrap()).bind(system_prompt).bind(serde_json::to_value(&route).unwrap()).bind(now).bind(preferred_until).execute(&mut *tx).await?;
     if preferred_until.is_some() {

@@ -399,6 +399,9 @@ pub async fn complete(pool: &PgPool, run: &str, runner: &str, text: &str) -> Res
     if changed.rows_affected() == 0 {
         return Err(sqlx_core::Error::RowNotFound);
     }
+    crate::chat_sync::store::lock_account_sync_heads(&mut tx, std::slice::from_ref(&account))
+        .await
+        .map_err(|_| sqlx_core::Error::Protocol("Could not publish digest update.".into()))?;
     query("UPDATE cloud_account_digests SET snapshot_json=$2,snapshot_input_json=input_json,active_run_id=NULL,error_code=NULL,failure_count=0,revision=revision+1,updated_at=now(),last_full_at=CASE WHEN $4 THEN now() ELSE last_full_at END WHERE account_id=$1 AND active_run_id=$3").bind(&account).bind(serde_json::to_value(output).unwrap()).bind(run).bind(input.changes.is_none()).execute(&mut *tx).await?;
     crate::chat_sync::store::append_account_hint(
         &mut tx,
