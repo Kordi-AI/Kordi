@@ -167,8 +167,8 @@ const MAX_JS_CHUNK_BYTES = Number.parseInt(process.env.KORDI_MAX_JS_CHUNK_BYTES 
 // settings tab with usage limits, and their runtime client) add 10 kB (6105.17 kB measured locally, about
 // 0.2 kB under the CI build), so it moves to 6.106 MB.
 // The install steps shown when no agent CLI is ready, and limits shown as what is left, add about 2.4 kB
-// (6107.55 kB measured locally), so it moves to 6.108 MB.
-const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_108_000;
+// (6108.06 kB in the production build the browser tests use), so it moves to 6.109 MB.
+const MAX_DESKTOP_DIST_BYTES = Number.parseInt(process.env.KORDI_MAX_DESKTOP_DIST_BYTES ?? '', 10) || 6_109_000;
 // The separate browser target adds cookie transport, IndexedDB projections and
 // URL navigation. Its bounded allowance does not change desktop packaging.
 // AI consent, blocking and per-person permissions add 12 kB to the browser target too.
