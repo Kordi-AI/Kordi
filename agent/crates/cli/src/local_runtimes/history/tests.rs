@@ -70,14 +70,19 @@ impl Session {
             session,
             covered,
             (Some(1_200), Some(200_000)),
+            Some("digest-1"),
         ));
     }
 
     fn attachment_note(&mut self, text: &str) {
+        self.hidden_note("attachment_context", text);
+    }
+
+    fn hidden_note(&mut self, custom_type: &str, text: &str) {
         let base = self.base();
         self.append(SessionEntry::CustomMessage {
             base,
-            custom_type: "attachment_context".into(),
+            custom_type: custom_type.into(),
             content: vec![ContentBlock::Text { text: text.into() }],
             display: false,
             details: None,
@@ -205,4 +210,20 @@ fn an_edited_earlier_message_starts_a_fresh_runtime_session() {
     let full = prepared.full.unwrap();
     assert!(full.contains("first") && full.contains("one"));
     assert!(!full.contains("two"));
+}
+
+#[test]
+fn hidden_kordi_notes_reach_the_runtime_as_context() {
+    let mut session = Session::new();
+    session.user("first");
+    session.assistant("one");
+    session.hidden_note("memory_update", "Remembered: prefers tea.");
+    session.hidden_note(crate::omp_message::RAW_OMP_MESSAGE, "raw worker message");
+    session.user("second");
+    let full = session.prepare("claude", "/work").full.unwrap();
+    assert!(
+        full.contains("[Kordi context: Remembered: prefers tea.]"),
+        "{full}"
+    );
+    assert!(!full.contains("raw worker message"));
 }

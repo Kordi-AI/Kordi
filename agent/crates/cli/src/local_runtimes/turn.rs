@@ -15,6 +15,7 @@ use kordi_tools::{ExecutionPolicy, FileQueue, ToolApprovalRequest};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::agent_context::{self, Skill};
 use super::catalog::{RuntimeProtocol, RuntimeSpec};
 use super::discovery::find_runtime;
 use super::events::{DriverEvent, PermissionAsk, Transcript, TurnStop};
@@ -141,12 +142,25 @@ pub(crate) async fn run_turn_inner(
         let conn = config.conn.lock().await;
         history::prepare(&conn, &config.session_id, spec.id, &cwd)?
     };
-    let prompt = match &prepared.trailing {
-        Some(trailing) => format!("{prompt}\n\n{trailing}"),
-        None => prompt,
-    };
+    let skills = agent_context::skills(&instructions);
+    let prompt = agent_context::expand_skill_command(&prompt, &skills);
+    let hooked = agent_context::context_hook_additions(config, event_tx).await;
+    let prompt = [Some(prompt), prepared.trailing.clone(), hooked]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n\n");
 
-    let tools = KordiTools::new(config, event_tx);
+    let tools = KordiTools::new(config, event_tx, skills);
+    let instructions = agent_context::instructions(
+        &instructions,
+        spec,
+        &config.tool_ctx.cwd,
+        &tools.definitions,
+    );
+    let digest = agent_context::instructions_digest(&instructions);
+    let instructions_changed =
+        prepared.resume.is_some() && prepared.instructions_digest.as_deref() != Some(&digest);
     let endpoint = McpEndpoint::bind().await?;
     let request = LaunchRequest {
         spec,
@@ -159,6 +173,7 @@ pub(crate) async fn run_turn_inner(
         resume: prepared.resume,
         unseen: prepared.unseen,
         full: prepared.full,
+        instructions_changed,
         mcp_url: endpoint.url.clone(),
         mcp_token: endpoint.token.clone(),
         access: if restricted {
@@ -227,7 +242,15 @@ pub(crate) async fn run_turn_inner(
         return Err(StartFailure(reason.clone()).into());
     }
     let text = transcript.final_text();
-    persist(config, spec, &cwd, transcript, stop == TurnStop::Completed).await?;
+    persist(
+        config,
+        spec,
+        &cwd,
+        &digest,
+        transcript,
+        stop == TurnStop::Completed,
+    )
+    .await?;
     let _ = turn_runner::send_extension_event_safe(
         &config.extensions,
         Event::TurnEnd { turn_index: 0 },
@@ -251,6 +274,7 @@ async fn persist(
     config: &TurnConfig,
     spec: &RuntimeSpec,
     cwd: &str,
+    digest: &str,
     transcript: Transcript,
     completed: bool,
 ) -> Result<()> {
@@ -280,8 +304,15 @@ async fn persist(
         parent_id = Some(id);
     }
     if let Some(session) = native_session {
-        let marker =
-            native_session_entry(parent_id, spec.id, cwd, &session, covered_until, context);
+        let marker = native_session_entry(
+            parent_id,
+            spec.id,
+            cwd,
+            &session,
+            covered_until,
+            context,
+            Some(digest),
+        );
         store::append_entry(&tx, &config.session_id, &marker)?;
     }
     tx.commit()?;
@@ -301,15 +332,21 @@ struct KordiTools<'a> {
     file_queue: FileQueue,
     transcript: std::sync::Mutex<Transcript>,
     definitions: Vec<Value>,
+    skills: Vec<Skill>,
 }
 
 impl<'a> KordiTools<'a> {
-    fn new(config: &'a TurnConfig, event_tx: &'a mpsc::UnboundedSender<TurnEvent>) -> Self {
-        let definitions =
+    fn new(
+        config: &'a TurnConfig,
+        event_tx: &'a mpsc::UnboundedSender<TurnEvent>,
+        skills: Vec<Skill>,
+    ) -> Self {
+        let mut definitions =
             mcp_tool_definitions(&turn_runner::tool_availability::available_definitions(
                 config.tool_registry.tool_defs(),
                 &config.tool_ctx,
             ));
+        definitions.extend(agent_context::read_skill_definition(&skills));
         let names = definitions
             .iter()
             .filter_map(|tool| tool.get("name").and_then(Value::as_str))
@@ -321,6 +358,7 @@ impl<'a> KordiTools<'a> {
             file_queue: FileQueue::new(),
             transcript: std::sync::Mutex::new(Transcript::new(names)),
             definitions,
+            skills,
         }
     }
 
@@ -380,18 +418,23 @@ impl ToolHost for KordiTools<'_> {
         for event in starts {
             let _ = self.event_tx.send(event);
         }
-        let result = turn_runner::execute_omp_tool_call(
-            self.config,
-            self.event_tx,
-            &self.file_queue,
-            HostToolCall {
-                call_id: id.clone(),
-                name: name.to_string(),
-                input: arguments,
-            },
-            self.config.cancel.child_token(),
-        )
-        .await;
+        let result = match agent_context::read_skill(name, &arguments, &self.skills) {
+            Some(result) => result,
+            None => {
+                turn_runner::execute_omp_tool_call(
+                    self.config,
+                    self.event_tx,
+                    &self.file_queue,
+                    HostToolCall {
+                        call_id: id.clone(),
+                        name: name.to_string(),
+                        input: arguments,
+                    },
+                    self.config.cancel.child_token(),
+                )
+                .await
+            }
+        };
         let content = result
             .content
             .iter()

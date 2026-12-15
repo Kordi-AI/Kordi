@@ -34,6 +34,8 @@ pub(crate) struct LaunchRequest {
     pub model: Option<String>,
     /// Kordi's system prompt for this turn.
     pub instructions: String,
+    /// A resumed session last got other instructions.
+    pub instructions_changed: bool,
     pub prompt: String,
     pub images: Vec<(String, String)>,
     pub resume: Option<String>,
@@ -58,6 +60,7 @@ impl LaunchRequest {
             cwd: std::env::temp_dir(),
             model: None,
             instructions: String::new(),
+            instructions_changed: false,
             prompt: String::new(),
             images: Vec::new(),
             resume: None,
@@ -74,7 +77,10 @@ impl LaunchRequest {
     /// is for a runtime that has no other place for a system prompt.
     pub(crate) fn prompt_text(&self, resumed: bool, inline_instructions: bool) -> String {
         let mut parts = Vec::new();
-        if inline_instructions && !resumed && !self.instructions.trim().is_empty() {
+        if inline_instructions
+            && (!resumed || self.instructions_changed)
+            && !self.instructions.trim().is_empty()
+        {
             parts.push(format!(
                 "<kordi-instructions>\n{}\n</kordi-instructions>",
                 self.instructions.trim()
@@ -263,6 +269,7 @@ mod tests {
             cwd: PathBuf::from("/work"),
             model: None,
             instructions: "Be Kordi.".into(),
+            instructions_changed: false,
             prompt: "Fix the bug".into(),
             images: Vec::new(),
             resume: Some("s1".into()),
@@ -293,6 +300,15 @@ mod tests {
             !request
                 .prompt_text(false, false)
                 .contains("kordi-instructions")
+        );
+
+        // A resumed session that last got other instructions gets them again.
+        let mut changed = request;
+        changed.instructions_changed = true;
+        assert!(
+            changed
+                .prompt_text(true, true)
+                .starts_with("<kordi-instructions>\nBe Kordi.")
         );
     }
 

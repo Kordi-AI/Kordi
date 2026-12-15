@@ -171,9 +171,10 @@ async fn drive(
                     AcpBlock::Image(ImageContent::new(data.clone(), mime_type.clone()))
                 })
                 .collect::<Vec<_>>();
-            prompt.push(AcpBlock::Text(TextContent::new(
-                request.prompt_text(resumed, system_prompt.is_none()),
-            )));
+            prompt.push(AcpBlock::Text(TextContent::new(request.prompt_text(
+                resumed,
+                system_prompt.is_none() || (resumed && request.instructions_changed),
+            ))));
             let reply = cx
                 .send_request(PromptRequest::new(session.clone(), prompt))
                 .block_task();
