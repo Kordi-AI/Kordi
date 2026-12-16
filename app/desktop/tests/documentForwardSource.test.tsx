@@ -92,6 +92,8 @@ test('the reader keys reactions and live updates by the canonical attachment, no
   await withJsdomRoot(async (mount) => {
     const canonical = { ...sampleDocument('member'), requestedAttachmentId: 'att_copy' };
     const { api, calls } = createMemoryDocumentApi(canonical);
+    // Resolve the lazy module before measuring React readiness on a cold test host.
+    await import('../src/features/documents/editor/DocumentEditor');
     const root = await mount(createElement(DocumentReader, { attachmentId: 'att_copy', api }));
     // The editor loads lazily; its reaction pills render once it has.
     await waitForReactCondition(() => Boolean(root.querySelector('.app-document-annotations .app-document-reaction')), 'reaction pills render');

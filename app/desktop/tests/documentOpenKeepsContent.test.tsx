@@ -49,6 +49,8 @@ for (const room of ['refused', 'silent'] as const) {
         ? { collabTicket: async () => ({ ticket: `ticket_example_${++tickets}`, url: `/v1/cloud/documents/${ATTACHMENT}/collab` }) }
         : {});
       const view: { editor: Editor | null } = { editor: null };
+      // Resolve the lazy module before measuring React readiness on a cold test host.
+      await import('../src/features/documents/editor/DocumentEditor');
       const root = await mount(createElement(StrictMode, null, createElement(DocumentReaderHostContext.Provider, { value: HOST }, createElement(DocumentReader, {
         attachmentId: ATTACHMENT,
         api,

@@ -35,6 +35,8 @@ for (const action of ['fold', 'switch to Chat'] as const) {
           <p>Main conversation</p>
         </ChatCompanionLayout>;
       }
+      // Keep the first cold module load outside the editor readiness deadline.
+      await import('../src/features/documents/editor/DocumentEditor');
       const root = await mount(<Harness />);
       await waitForReactCondition(() => Boolean(current.editor && root.querySelector('.ProseMirror > h1')), 'editor loaded');
       const original = current.editor!;
