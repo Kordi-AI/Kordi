@@ -4,6 +4,42 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.15] - 2026-12-15
+
+### Added
+
+- On Mac and web, drop files into a chat or onto the message box. Review or
+  remove attachments before sending. Your draft stays intact ([#2712]).
+- Group admins can give other members admin access or remove it on Mac and
+  web. Changes sync across devices ([#2705]).
+- Choose GPT-6.3 Astra with ChatGPT or an OpenAI API key on Mac, web and
+  iPhone. GPT-6.2 Sol remains the default ([#2702]).
+
+### Changed
+
+- Mac, web and iPhone now share a model list that can update without an
+  app release. Kordi checks which models each hosted account can use and
+  shows remaining usage when the provider reports it ([#2715]).
+- Chats with a single channel now show the group name on Mac, web and
+  iPhone. Invite previews and join prompts also use the current group name
+  ([#2714], [#2698]).
+- With previews enabled, iPhone notifications for group messages show the
+  group and who sent the message ([#2696]).
+
+### Fixed
+
+- On Mac and web, click anywhere on a video preview to play it. If playback
+  fails, retry or download the video ([#2713]).
+- Adding someone to a group on Mac and web no longer looks like it failed
+  when only the join notice was delayed. If you need an admin, Kordi tells
+  you whom to ask ([#2704], [#2705]).
+- Agent threads stay visible when you return to the Tasks tab on Mac and
+  web ([#2694]).
+- On iPhone, canceling a profile save or changing your photo selection no
+  longer triggers a misleading error ([#2693]).
+- On Mac and web, retrying an edited Support report submits the revised
+  details ([#2695]).
+
 ## [0.0.2-beta.14] - 2026-12-07
 
 ### Changed
@@ -1162,7 +1198,8 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta14...HEAD
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta15...HEAD
+[0.0.2-beta.15]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta14...V0.0.2.beta15
 [0.0.2-beta.14]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta13...V0.0.2.beta14
 [0.0.2-beta.13]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...V0.0.2.beta13
 [0.0.2-beta.12]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta11...V0.0.2.beta12
@@ -1685,3 +1722,16 @@ This release is the comparison baseline for beta.8. See the
 [#2682]: https://github.com/Kordi-AI/Kordi/pull/2682
 [#2684]: https://github.com/Kordi-AI/Kordi/pull/2684
 [#2686]: https://github.com/Kordi-AI/Kordi/pull/2686
+[#2693]: https://github.com/Kordi-AI/Kordi/pull/2693
+[#2694]: https://github.com/Kordi-AI/Kordi/pull/2694
+[#2695]: https://github.com/Kordi-AI/Kordi/pull/2695
+[#2696]: https://github.com/Kordi-AI/Kordi/pull/2696
+[#2697]: https://github.com/Kordi-AI/Kordi/pull/2697
+[#2698]: https://github.com/Kordi-AI/Kordi/pull/2698
+[#2702]: https://github.com/Kordi-AI/Kordi/pull/2702
+[#2704]: https://github.com/Kordi-AI/Kordi/pull/2704
+[#2705]: https://github.com/Kordi-AI/Kordi/pull/2705
+[#2712]: https://github.com/Kordi-AI/Kordi/pull/2712
+[#2713]: https://github.com/Kordi-AI/Kordi/pull/2713
+[#2714]: https://github.com/Kordi-AI/Kordi/pull/2714
+[#2715]: https://github.com/Kordi-AI/Kordi/pull/2715

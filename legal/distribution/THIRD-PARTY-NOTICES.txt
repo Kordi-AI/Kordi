@@ -61438,7 +61438,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-Notice 4c397382bbf83b36682bfe67930663f69ab9bff79cff4dae0a9cbc67502975f5
+Notice ff4bd9098647fb466f13793a56fc56c345afb208255b76a0c7cfbd9b5c0753e6
 ========================================================================
 # Third-party source access and library modifications
 
@@ -61532,7 +61532,7 @@ retains its Apache-2.0 copyright and license notices. DiceBear Lorelei artwork i
 CC0; other styles in dicebear-styles have their own terms. Provider names and
 logos identify their owners and do not imply endorsement.
 
-Source download manifest for this release: https://kordi.ai/updates/releases/0.0.2-beta.14/sources/manifest.json
+Source download manifest for this release: https://kordi.ai/updates/releases/0.0.2-beta.15/sources/manifest.json
 
 
 Notice ab00a482b6a3902e40211b43c5d0441962ea99b6cc7c25c0f243fa270b78d482

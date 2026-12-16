@@ -6,6 +6,32 @@ export type WhatsNewHighlight = {
 };
 
 export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.15': [
+    {
+      category: 'Chats',
+      title: 'Drop files into a chat',
+      detail: 'Drag files onto a conversation or the message box. Review attachments before you send, without losing your draft.',
+      kind: 'general',
+    },
+    {
+      category: 'Groups',
+      title: 'Share admin duties',
+      detail: 'Group admins can give another member admin access or remove it. Everyone sees the same roles across devices.',
+      kind: 'collaboration',
+    },
+    {
+      category: 'Models',
+      title: 'Try GPT-6.3 Astra',
+      detail: 'Choose Astra with your ChatGPT account or OpenAI API key. GPT-6.2 Sol stays the default.',
+      kind: 'general',
+    },
+    {
+      category: 'Video',
+      title: 'Play videos from the preview',
+      detail: 'Click anywhere on the preview to start playback. If it fails, retry or download the video.',
+      kind: 'general',
+    },
+  ],
   '0.0.2-beta.14': [
     {
       category: 'Workspace',
