@@ -1,3 +1,7 @@
+import { ComposerDropSurface } from './chatsPage.composerDropSurface';
+import { isClosedConversation } from '@/features/chat/closedGroup';
+import { ErrorLine } from '@/components/ui/ErrorLine';
+import { releaseComposerPreview, useComposerAttachmentStaging } from '@/features/chat/useComposerAttachmentStaging';
 import {refreshThreadAttention} from '@/features/cloud/threadAttention';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 
@@ -28,9 +32,6 @@ export function ChatThreadPanel({
   onSendStart,
   onSendSettled,
   onSend,
-  saveAttachments,
-  saveAttachmentPaths,
-  removeStagedAttachment,
   isNativeShell,
   accountId,
   queuedMessages,
@@ -49,9 +50,6 @@ export function ChatThreadPanel({
   onSendStart: () => void;
   onSendSettled: () => void;
   onSend: (text: string, attachments?: AttachmentItem[]) => Promise<void> | void;
-  saveAttachments: (files: File[]) => Promise<AttachmentItem[]>;
-  saveAttachmentPaths: (paths?: string[]) => Promise<AttachmentItem[]>;
-  removeStagedAttachment: (id: string) => void;
   isNativeShell: boolean;
   accountId?: string | null;
   queuedMessages: QueuedDesktopChatMessage[];
@@ -68,8 +66,18 @@ export function ChatThreadPanel({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [attachmentsByRoot, setAttachmentsByRoot] = useState<Record<string, AttachmentItem[]>>({});
   const [mentionIndex, setMentionIndex] = useState(0);
+  const pendingAttachments = useRef(attachmentsByRoot);
+  useEffect(() => { pendingAttachments.current = attachmentsByRoot; }, [attachmentsByRoot]);
+  useEffect(() => () => {
+    Object.values(pendingAttachments.current).flat().forEach(releaseComposerPreview);
+  }, []);
   const draft = drafts[rootId] ?? '';
   const attachments = attachmentsByRoot[rootId] ?? [];
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const { saveDesktopAttachments: addAttachments, saveDesktopAttachmentPaths: addAttachmentPaths } = useComposerAttachmentStaging({
+    sessionId: rootId, isNativeShell, attachments, setError: setAttachmentError,
+    append: update => setAttachmentsByRoot(current => ({ ...current, [rootId]: update(current[rootId] ?? []) })),
+  });
   const {
     menuId: mentionMenuId,
     items: mentionTargets,
@@ -142,22 +150,6 @@ export function ChatThreadPanel({
       setAttachmentsByRoot((current) => current[rootId]?.length ? current : ({ ...current, [rootId]: attachments }));
     }
   };
-  const addAttachments = async (files: File[]) => {
-    const saved = await saveAttachments(files);
-    saved.forEach((attachment) => removeStagedAttachment(attachment.id));
-    setAttachmentsByRoot((current) => ({
-      ...current,
-      [rootId]: [...(current[rootId] ?? []), ...saved],
-    }));
-  };
-  const addAttachmentPaths = async (paths: string[]) => {
-    const saved = await saveAttachmentPaths(paths);
-    saved.forEach((attachment) => removeStagedAttachment(attachment.id));
-    setAttachmentsByRoot((current) => ({
-      ...current,
-      [rootId]: [...(current[rootId] ?? []), ...saved],
-    }));
-  };
   const editQueuedMessage = (sessionId: string, queuedMessageId: string) => {
     const queued = queuedMessages.find((message) => message.id === queuedMessageId);
     if (!queued) return;
@@ -167,7 +159,7 @@ export function ChatThreadPanel({
     requestAnimationFrame(() => textareaRef.current?.focus());
   };
   return (
-    <aside data-thread-root-id={readKey??undefined} data-thread-root-client-id={thread.root.clientMessageId} className="app-thread-panel flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[color:var(--app-main-bg)]" aria-label="Message discussion">
+    <aside data-thread-root-id={readKey??undefined} data-thread-root-client-id={thread.root.clientMessageId} className="app-thread-panel relative flex h-full min-h-0 min-w-0 flex-1 flex-col bg-[color:var(--app-main-bg)]" aria-label="Message discussion">
       <ChatSessionPane
         presentation={{
           firstUnreadMessageId: threadUnreadMarkerMessageId(thread, firstUnreadMessageId, readCursors),
@@ -190,7 +182,14 @@ export function ChatThreadPanel({
           composer: (
             <div data-companion-composer-frame="true" className="shrink-0 px-5 pb-4 pt-3">
               {nextAfterSequence!=null?<button type="button" onClick={onLoadMore} className="app-button-quiet mb-2 w-full rounded-lg p-2 text-xs">Load more replies</button>:null}
-              <div className="app-composer-shell relative rounded-[26px] p-3" data-companion-composer-footer="true">
+              <ComposerDropSurface
+                data-companion-composer-footer="true"
+                sessionId={rootId}
+                disabled={voice.surfaceActive || Boolean(conversation.agentSubsessionId) || isClosedConversation(conversation)}
+                saveDesktopAttachments={addAttachments}
+                saveDesktopAttachmentPaths={addAttachmentPaths}
+              >
+                {attachmentError && <ErrorLine>{attachmentError}</ErrorLine>}
                 <ComposerMentionMenu
                   id={mentionMenuId}
                   items={mentionTargets}
@@ -211,10 +210,14 @@ export function ChatThreadPanel({
                   />
                   <ComposerAttachmentList
                     attachments={attachments}
-                    onRemove={(id) => setAttachmentsByRoot((current) => ({
-                      ...current,
-                      [rootId]: (current[rootId] ?? []).filter((attachment) => attachment.id !== id),
-                    }))}
+                    onRemove={(id) => {
+                      const removed = attachments.find(item => item.id === id);
+                      if (removed) releaseComposerPreview(removed);
+                      setAttachmentsByRoot((current) => ({
+                        ...current,
+                        [rootId]: (current[rootId] ?? []).filter((attachment) => attachment.id !== id),
+                      }));
+                    }}
                   />
                   <textarea
                     ref={textareaRef}
@@ -269,7 +272,7 @@ export function ChatThreadPanel({
                     />
                   </div>
                 </div>
-              </div>
+              </ComposerDropSurface>
             </div>
           ),
         }}

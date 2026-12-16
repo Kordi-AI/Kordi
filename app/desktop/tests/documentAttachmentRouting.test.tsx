@@ -8,6 +8,7 @@ import { useCompanionDocumentRequests } from '../src/features/documents/useCompa
 import { AttachmentActions } from '../src/kordi-app/components/transcriptAttachmentActions';
 import { AttachmentPreview } from '../src/kordi-app/components/transcriptAttachments';
 import type { Message, MessageAttachment } from '../src/kordi-app/types';
+import { waitForReactCondition } from './helpers/waitForReactCondition';
 import { withJsdomRoot } from './helpers/mountWithJsdom';
 
 const OWNER = 'acct_example_owner';
@@ -92,7 +93,7 @@ test('a PDF chip keeps its own action: no reader request, the file opens', async
     const attachments = canonicalAttachments([{ attachmentId: 'att_example_pdf', kind: 'file', name: 'paper.pdf', mimeType: 'application/pdf', localPath: '/Users/example/paper.pdf' }]);
     const { root, opened } = await mountWithListener(mount, createElement(AttachmentPreview, { msg: groupMessage(MEMBER, OWNER, attachments ?? []) }));
     await act(async () => { root.querySelector<HTMLButtonElement>('[data-attachment-file-chip="true"]')!.click(); });
-    await settle();
+    await waitForReactCondition(() => commands.length > 0, 'PDF open command');
     assert.equal(opened.length, 0);
     assert.deepEqual(commands, ['desktop_open_external_url']);
   });
@@ -174,7 +175,7 @@ for (const [label, command] of [['Open in default app', 'desktop_open_external_u
       const action = [...document.querySelectorAll<HTMLButtonElement>('[data-attachment-file-menu] button')].find(button => button.textContent === label);
       assert.ok(action);
       await act(async () => { action.click(); });
-      await settle();
+      await waitForReactCondition(() => commands.length > 0, label);
       assert.equal(opened.length, 0);
       assert.ok(commands.includes(command), commands.join(', '));
     });

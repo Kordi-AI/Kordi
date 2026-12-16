@@ -1,22 +1,14 @@
-import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { releaseComposerPreview, useComposerAttachmentStaging } from '@/features/chat/useComposerAttachmentStaging';
 import { requireAiConsent } from '@/features/aiConsent/aiConsentStore';
 import { composerAgentRequestStop, sidePaneTurnStop } from '@/features/chat/agentRequestStop';
 import { useCompanionReadPresentation } from '@/pages/useCompanionReadPresentation';
 import { useCompanionHistorySession } from '@/pages/useCompanionHistorySession';
-import { importLivePhotos } from '@/features/chat/importLivePhotos';
 import { useEffect, useRef, useState } from 'react';
 import { ErrorLine, withoutTryAgain } from '@/components/ui/errors';
 import { GripVertical } from 'lucide-react';
 
 import { localOwnedAgentSenderLabel } from '@/app/viewModels/helpers';
-import {
-  composerAttachmentItemFromFile,
-  composerAttachmentItemFromStoredPath,
-  composerAttachmentKindFromName,
-  composerAttachmentNameFromPath,
-  friendlyAttachmentName,
-  updatedComposerAttachment,
-} from '@/features/chat/composerAttachments';
+import { updatedComposerAttachment } from '@/features/chat/composerAttachments';
 import type { AttachmentItem } from '@/features/chat/composerController.types';
 import { shouldInferLatestHumanReplyTarget, shouldSuppressAgentReplyAttribution } from '@/features/chat/replyAttribution';
 import { hasKnownTranscriptContent, transcriptLoadingNotice } from '@/features/chat/transcriptLoadingNotice';
@@ -25,8 +17,6 @@ import type {
   DesktopChatTurnSnapshot,
   Message,
 } from '@/kordi-app/types';
-import { pickDesktopChatAttachmentPaths } from '@/lib/cloudAttachmentUpload';
-import { storeDesktopChatAttachmentPath } from '@/lib/desktop';
 import { CompanionComposer } from '@/pages/chatsPage.companionComposer';
 import { CompanionDestinationPage } from '@/pages/chatsPage.companionDestination';
 import { CompanionHeader } from '@/pages/chatsPage.companionHeader';
@@ -118,11 +108,7 @@ export function ChatCompanionWorkspace({
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const companionAttachmentsRef = useRef<ChatAttachment[]>([]);
   useEffect(() => () => {
-    companionAttachmentsRef.current.forEach((attachment) => {
-      if (attachment.previewUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(attachment.previewUrl);
-      }
-    });
+    companionAttachmentsRef.current.forEach(releaseComposerPreview);
   }, []);
   const paneKind = conversation ? conversationPaneKind(conversation) : null;
   const localConfigTargetSessionId = conversation
@@ -138,7 +124,6 @@ export function ChatCompanionWorkspace({
     providerOptions: runtime.composerProviderOptions,
     runtimeRoute: runtime.resolveChatRuntimeRoute?.(localConfigTargetSessionId),
   });
-  if (!conversation) return null;
 
   const updateCompanionAttachments = (
     update: (current: ChatAttachment[]) => ChatAttachment[],
@@ -149,55 +134,16 @@ export function ChatCompanionWorkspace({
       return next;
     });
   };
-  const appendAttachments = (saved: ChatAttachment[]) => {
-    updateCompanionAttachments((current) => {
-      const seen = new Set(current.map((attachment) => attachment.path));
-      return [...current, ...saved.filter((attachment) => !seen.has(attachment.path))];
-    });
-  };
-  const saveAttachments = async (files: File[]) => {
-    if (conversation?.agentSubsessionId) { setAttachmentError('This session supports text messages.'); return []; }
-    if ((!shell.isNativeShell && !isBrowserAppRuntime()) || files.length === 0) return [];
-    try {
-      setAttachmentError(null);
-      const saved = await Promise.all(
-        files.map((file) => composerAttachmentItemFromFile(file)),
-      );
-      appendAttachments(saved);
-      return saved;
-    } catch (error) {
-      setAttachmentError(error instanceof Error ? error.message : 'Unable to attach file');
-      return [];
-    }
-  };
-  const saveAttachmentPaths = async (paths?: string[]) => {
-    if (conversation?.agentSubsessionId) { setAttachmentError('This session supports text messages.'); return []; }
-    if (!shell.isNativeShell) return [];
-    try {
-      setAttachmentError(null);
-      const selectedPaths = paths ?? await pickDesktopChatAttachmentPaths();
-      if (selectedPaths.length === 0) return [];
-      const liveImport = await importLivePhotos(selectedPaths);
-      const saved = [...liveImport.photos, ...await Promise.all(liveImport.remaining.map(async (sourcePath) => {
-        const rawName = composerAttachmentNameFromPath(sourcePath);
-        const kind = composerAttachmentKindFromName(rawName);
-        const displayName = friendlyAttachmentName(rawName, kind);
-        const stored = await storeDesktopChatAttachmentPath(sourcePath, displayName);
-        return composerAttachmentItemFromStoredPath({ sourcePath, stored, displayName });
-      }))];
-      appendAttachments(saved);
-      return saved;
-    } catch (error) {
-      setAttachmentError(error instanceof Error ? error.message : 'Unable to attach file');
-      return [];
-    }
-  };
+  const { saveDesktopAttachments: saveAttachments, saveDesktopAttachmentPaths: saveAttachmentPaths } = useComposerAttachmentStaging({
+    sessionId: conversation?.id ?? '', isNativeShell: shell.isNativeShell, textOnly: Boolean(conversation?.agentSubsessionId),
+    attachments: companionAttachments, append: updateCompanionAttachments, setError: setAttachmentError,
+  });
+  if (!conversation) return null;
+
   const removeAttachment = (id: string) => {
     updateCompanionAttachments((current) => {
       const removed = current.find((attachment) => attachment.id === id);
-      if (removed?.previewUrl?.startsWith('blob:')) {
-        URL.revokeObjectURL(removed.previewUrl);
-      }
+      if (removed) releaseComposerPreview(removed);
       return current.filter((attachment) => attachment.id !== id);
     });
   };

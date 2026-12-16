@@ -1,3 +1,5 @@
+import { ComposerDropSurface } from './chatsPage.composerDropSurface';
+import { isClosedConversation } from '@/features/chat/closedGroup';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
@@ -192,7 +194,13 @@ export function CompanionComposer({
 
   return (
     <div data-companion-composer-frame="true" className="shrink-0 px-5 pb-4 pt-3">
-      <div className="app-composer-shell rounded-[26px] p-3" data-companion-composer-footer="true">
+      <ComposerDropSurface
+        data-companion-composer-footer="true"
+        sessionId={conversation.id}
+        disabled={isPreparing || Boolean(subsession || conversation.agentSubsessionId) || isClosedConversation(conversation)}
+        saveDesktopAttachments={saveDesktopAttachments}
+        saveDesktopAttachmentPaths={saveDesktopAttachmentPaths}
+      >
         <div className="relative">
           {mentionOptions.length > 0 ? <ComposerMentionMenu id={menuId} items={mentionOptions} peopleLabel="Members"
             selectedIndex={Math.min(selectedIndex, mentionOptions.length - 1)} onSelect={acceptMention} /> : null}
@@ -408,7 +416,7 @@ export function CompanionComposer({
             </Button>}
           </div>
         </div>
-      </div>
+      </ComposerDropSurface>
     </div>
   );
 }

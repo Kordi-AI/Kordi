@@ -19,7 +19,7 @@ export const MAX_CHAT_ATTACHMENT_SIZE_BYTES = 2 * 1024 * 1024 * 1024;
 const GENERIC_IMAGE_NAMES = new Set(['image', 'img', 'clipboard', 'pasted-image', 'pasted image', 'screenshot']);
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg']);
 const MAX_EAGER_IMAGE_PREVIEW_BYTES = 25 * 1024 * 1024;
-const MAX_IN_MEMORY_ATTACHMENT_BYTES = 64 * 1024 * 1024;
+export const MAX_IN_MEMORY_ATTACHMENT_BYTES = 64 * 1024 * 1024;
 
 type ComposerAttachmentStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
@@ -240,6 +240,7 @@ export async function composerAttachmentItemFromStoredPath({
     id: `${displayName}-${stored.path}`,
     name: displayName,
     path: stored.path,
+    ...(videoSource ? { localPath: stored.path } : {}),
     kind,
     mimeType: stored.mimeType ?? undefined,
     formatLabel: stored.formatLabel ?? attachmentFormatLabel(displayName, stored.mimeType ?? undefined),

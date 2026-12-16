@@ -129,8 +129,8 @@ export type ChatsPageComposer = {
   acceptChatMentionTarget: (option: ComposerMentionOption) => void;
   chatAttachmentInputRef: RefObject<HTMLInputElement | null>;
   chatComposerAttachments: ChatAttachment[];
-  saveDesktopAttachments: (files: File[]) => Promise<ChatAttachment[]>;
-  saveDesktopAttachmentPaths: (paths?: string[]) => Promise<ChatAttachment[]>;
+  saveDesktopAttachments: (files: File[], signal?: AbortSignal) => Promise<ChatAttachment[]>;
+  saveDesktopAttachmentPaths: (paths?: string[], signal?: AbortSignal) => Promise<ChatAttachment[]>;
   removeChatComposerAttachment: (id: string) => void;
   updateChatComposerAttachment: (id: string, update: ChatAttachment) => void;
   chatComposerText: string;

@@ -1,8 +1,11 @@
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { isTauriRuntime } from '@/features/cloud/loginWindow';
+import { installChatFileDrops } from '@/features/chat/chatFileDrop';
 import { TRANSCRIPT_FOLLOW_TAIL_EVENT } from '@/features/chat/transcriptNavigation';
 import type { CompanionView } from './chatsPage.companionToolbar';
 import {useUnreadThreadNavigation} from './useUnreadThreadNavigation';
 import {ThreadShortcut} from '@/features/chat/ThreadShortcut';
-import { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
 import { suppressLiveTurnEchoMessages } from '@/app/viewModels/helpers';
@@ -58,6 +61,7 @@ export function ChatsPage({
     activeDetailTab,
     setActiveDetailTab,
   } = layout;
+  useEffect(() => installChatFileDrops(isNativeShell && isTauriRuntime() ? getCurrentWindow() : undefined), [isNativeShell]);
   const {
     activeConv,
     chatConversations = EMPTY_CONVERSATIONS,

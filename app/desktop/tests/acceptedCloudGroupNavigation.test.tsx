@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import React, { act, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { acceptedCloudGroupConversationId } from '../src/app/acceptedCloudGroupConversationId';
@@ -174,14 +174,17 @@ async function openStartedGroup({ arrivesAfterMs, dropsOutAfterMs, refreshError,
       assert.equal(frames.at(-1)?.activeId, NADIA_SESSION_ID);
       await act(async () => { navigate('contacts'); });
       afterDispatch = frames.length;
+      mock.timers.enable({ apis: ['setTimeout'] });
       await act(async () => {
         dispatchCloudGroupInvitationAccepted({ groupId: GROUP_SESSION_ID, groupSpaceId: GROUP_SESSION_ID, groupTitle: '' });
       });
-      // Short act windows so React commits the late list between polls.
-      for (let elapsed = 0; elapsed < 700; elapsed += 25) {
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)); });
+      // Commit each transition separately, even if a busy test host would
+      // otherwise run both ends of the 30 ms outage in one React batch.
+      for (let elapsed = 0; elapsed < 700; elapsed += 5) {
+        await act(async () => { mock.timers.tick(5); });
       }
     } finally {
+      mock.timers.reset();
       if (previousCustomEvent) Object.defineProperty(globalThis, 'CustomEvent', previousCustomEvent);
       else delete (globalThis as Record<string, unknown>).CustomEvent;
     }
