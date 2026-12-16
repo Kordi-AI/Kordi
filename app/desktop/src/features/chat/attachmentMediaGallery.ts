@@ -75,11 +75,9 @@ export function attachmentsAreOnlyMp4Videos(attachments?: readonly MessageAttach
 export function playableVideoSource(
   localSource?: string | null,
   remoteSource?: string | null,
-  failedSource?: string | null,
+  failedLocalSource?: string | null,
 ) {
-  return (localSource !== failedSource ? localSource : null)
-    ?? (remoteSource !== failedSource ? remoteSource : null)
-    ?? undefined;
+  return (localSource !== failedLocalSource ? localSource : null) ?? remoteSource ?? undefined;
 }
 
 export function attachmentVideoDisplaySize(

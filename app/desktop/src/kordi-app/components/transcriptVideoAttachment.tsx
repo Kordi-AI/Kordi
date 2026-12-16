@@ -2,6 +2,8 @@ import { acquireCloudAttachmentPreviewLease, cachedCloudAttachmentPreviewResourc
 import { LoaderCircle, Maximize2, Play, RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranscriptMediaActive } from './transcriptMediaActivity';
+import { usePointerClickWithoutDrag } from './usePointerClickWithoutDrag';
+import { VideoPlaybackError } from './VideoPlaybackError';
 import { useInlineVideoLifecycle } from './useInlineVideoLifecycle';
 import { cacheVideoPresentation, videoPresentationCache } from './videoPresentationCache';
 
@@ -18,7 +20,7 @@ import {
   cacheCloudAttachmentLocalPath,
   loadCachedCloudAttachmentLocalPath,
 } from '@/features/cloud/cloudAttachmentLocalPathCache';
-import { cloudAttachmentPlaybackUrl } from '@/features/cloud/cloudAttachmentPlayback';
+import { cloudAttachmentPlaybackGrant } from '@/features/cloud/cloudAttachmentPlayback';
 import { loadVisibleCloudAttachmentPreview } from '@/features/cloud/cloudAttachments';
 import {
   cancelCloudAttachmentUpload,
@@ -57,10 +59,8 @@ export function AttachmentVideoCard({
     || `${attachment.name}:${attachment.sizeBytes ?? ''}`;
   const cachedPresentation = videoPresentationCache.get(presentationCacheKey) ?? null;
   const [localPath, setLocalPath] = useState<string | null>(attachment.localPath?.trim() || null);
-  const [phase, setPhase] = useState<'idle' | 'loading' | 'ready' | 'error'>(() => (
-    attachmentVideoUrl(attachment) ? 'ready' : 'idle'
-  ));
-  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [phase, setPhase] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [grant, setGrant] = useState<Awaited<ReturnType<typeof cloudAttachmentPlaybackGrant>> | null>(null);
   const directPosterUrl = attachment.previewUrl?.startsWith('data:image/')
     ? attachment.previewUrl
     : null;
@@ -76,7 +76,7 @@ export function AttachmentVideoCard({
     widthPixels: cachedPresentation.widthPixels,
     heightPixels: cachedPresentation.heightPixels,
   } : null);
-  const [failedSource, setFailedSource] = useState<string | null>(null);
+  const [failedLocalSource, setFailedLocalSource] = useState<string | null>(null);
   const [playbackRequested, setPlaybackRequested] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const controlsTimer = useRef<number | null>(null);
@@ -97,9 +97,9 @@ export function AttachmentVideoCard({
     attachment.heightPixels,
   );
   const videoDimensions = localVideoDimensions ?? declaredVideoDimensions;
-  const displaySize = attachmentVideoDisplaySize(videoDimensions ?? attachment);
-  const source = playableVideoSource(localSource, playbackUrl, failedSource);
-  const posterGenerationSource = localSource ?? (playbackRequested ? playbackUrl : null);
+  const displaySize = videoDimensions ? attachmentVideoDisplaySize(videoDimensions) : { width: 244, height: 154 };
+  const source = playableVideoSource(localSource, grant?.url, failedLocalSource);
+  const posterGenerationSource = localSource === failedLocalSource ? null : localSource;
   const uploadPath = attachment.localPath?.trim() ?? '';
   const upload = useSyncExternalStore(
     (listener) => subscribeCloudAttachmentUpload(uploadPath, listener),
@@ -162,16 +162,15 @@ export function AttachmentVideoCard({
   useEffect(() => clearControlsTimer, [clearControlsTimer]);
 
   useEffect(() => {
-    if (source || !attachmentId) return;
+    if (localSource || !attachmentId || playbackRequested) return;
     let cancelled = false;
     void loadCachedCloudAttachmentLocalPath(attachmentId, attachment.name).then((cached) => {
       if (!cancelled && cached) {
         setLocalPath(cached);
-        setPhase('ready');
       }
     });
     return () => { cancelled = true; };
-  }, [attachment.name, attachmentId, source]);
+  }, [attachment.name, attachmentId, localSource, playbackRequested]);
 
   useEffect(() => {
     if (videoDimensions || !directPosterUrl) return;
@@ -259,13 +258,13 @@ export function AttachmentVideoCard({
     try {
       const session = await loadSession();
       if (!session?.token) throw new Error('Sign in to play this video.');
-      const url = await cloudAttachmentPlaybackUrl(
+      const nextGrant = await cloudAttachmentPlaybackGrant(
         defaultCloudAuthClient(),
         session.token,
         attachmentId,
       );
-      setPlaybackUrl(url);
-      setPhase('ready');
+      setGrant(nextGrant);
+      setPhase('idle');
       playbackEndedRef.current = false;
       setPlaybackRequested(true);
       if (isNativeDesktopShell()) {
@@ -279,7 +278,6 @@ export function AttachmentVideoCard({
           cacheCloudAttachmentLocalPath(attachmentId, path);
           downloadedLocalPath.current = path;
           if (playbackEndedRef.current) {
-            setFailedSource(null);
             setLocalPath(path);
           }
         }).catch(() => undefined);
@@ -289,14 +287,21 @@ export function AttachmentVideoCard({
     }
   }, [attachment.name, attachmentId, playbackEndedRef]);
 
-  const loadVideo = useCallback(async () => {
+  const playButton = usePointerClickWithoutDrag(() => {
     if (phase === 'loading') return;
-    if (source) {
+    // Check at activation, never interrupt a stream already playing.
+    if (source && (source === localSource || (grant && grant.expiresAt > Date.now()))) {
+      playbackEndedRef.current = false;
+      setPhase('idle');
       setPlaybackRequested(true);
-      return;
+    } else if (attachmentId) {
+      void requestCloudPlayback();
+    } else if (localSource) {
+      setFailedLocalSource(null);
+      setPhase('idle');
+      setPlaybackRequested(true);
     }
-    await requestCloudPlayback();
-  }, [phase, requestCloudPlayback, source]);
+  });
 
   const openVideoWindow = useCallback(() => {
     const video = videoRef.current;
@@ -316,44 +321,11 @@ export function AttachmentVideoCard({
     });
   }, [attachment, posterUrl, source]);
 
-  if (!videoDimensions) {
-    return (
-      <div
-        data-attachment-video-card="true"
-        data-attachment-video-sizing="resolving"
-        className="relative max-w-full overflow-hidden rounded-[16px]"
-        style={{ width: 244, maxWidth: '70vw', aspectRatio: '244 / 154' }}
-      >
-        <AttachmentImageLoadingSurface
-          className="absolute inset-0 w-full"
-          style={{ width: '100%', height: '100%' }}
-        />
-        <div className="absolute inset-0 grid place-items-center">
-          {phase === 'loading' ? (
-            <span className="grid h-12 w-12 place-items-center rounded-full bg-white/80 shadow-sm" role="status" aria-label="Preparing video preview">
-              <LoaderCircle className="h-5 w-5 animate-spin text-[color:var(--utility-muted-text)] motion-reduce:animate-none" aria-hidden="true" />
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => { void loadVideo(); }}
-              className="grid h-12 w-12 place-items-center rounded-full bg-black/55 text-white shadow-sm outline-none transition hover:bg-black/65"
-              aria-label={phase === 'error' ? `Retry loading ${attachment.name}` : `Play ${attachment.name}`}
-            >
-              {phase === 'error'
-                ? <RotateCcw className="h-5 w-5" aria-hidden="true" />
-                : <Play className="h-5 w-5 translate-x-px fill-current" aria-hidden="true" />}
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div
       data-attachment-video-card="true"
-      className="max-w-full overflow-hidden rounded-[16px] bg-[color:var(--app-control-bg)] text-white"
+      data-attachment-video-sizing={videoDimensions ? undefined : 'resolving'}
+      className="max-w-full overflow-hidden rounded-[16px] bg-[color:var(--app-control-bg)]"
       style={{ width: displaySize.width, maxWidth: 'min(100%, 70vw)' }}
     >
       <div
@@ -392,25 +364,30 @@ export function AttachmentVideoCard({
                 resumeTimeRef.current = 0;
                 setPlaybackRequested(false);
                 if (downloadedLocalPath.current) {
-                  setFailedSource(null);
                   setLocalPath(downloadedLocalPath.current);
                 }
               }}
               onError={() => {
                 setPlaybackRequested(false);
-                setFailedSource(source);
-                if (source === localSource && attachmentId) {
-                  void requestCloudPlayback();
+                if (source === localSource) {
+                  setFailedLocalSource(source);
+                  if (attachmentId) {
+                    void requestCloudPlayback();
+                    return;
+                  }
                 } else {
-                  setPhase('error');
+                  // A fresh grant can reuse the same URL if issued
+                  // within one second. Only invalidate this attempt.
+                  setGrant(null);
                 }
+                setPhase('error');
               }}
             />
             <button
               type="button"
               data-attachment-video-window-trigger="true"
               onClick={openVideoWindow}
-              className={`absolute right-2 top-2 z-10 grid h-10 w-10 place-items-center rounded-full bg-black/55 text-white shadow-sm outline-none transition hover:bg-black/70 ${controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+              className={`absolute right-2 top-2 z-10 grid h-10 w-10 place-items-center app-video-window-button rounded-full shadow-sm transition ${controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
               aria-label={`Open ${displayAttachmentName(attachment.name, attachment.kind)} in a separate window`}
               title="Open in separate window"
             >
@@ -418,7 +395,10 @@ export function AttachmentVideoCard({
             </button>
           </>
         ) : (
-          <div className="relative flex h-full flex-col items-center justify-center gap-3 overflow-hidden px-5 py-6 text-center">
+          <div className="relative grid h-full place-items-center overflow-hidden">
+            {!videoDimensions ? (
+              <AttachmentImageLoadingSurface className="absolute inset-0 w-full" style={{ width: '100%', height: '100%' }} />
+            ) : null}
             {posterUrl ? (
               <img
                 src={posterUrl}
@@ -439,22 +419,25 @@ export function AttachmentVideoCard({
             <div className={`absolute inset-0 ${posterUrl ? 'bg-black/30' : 'bg-transparent'}`} aria-hidden="true" />
             {!transferPending && phase === 'loading' ? (
               <span
-                className="relative grid h-14 w-14 place-items-center rounded-full bg-white/20 text-white"
+                className="app-video-disk relative"
                 role="status"
                 aria-label={`Loading ${attachment.name}`}
               >
                 <LoaderCircle className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" />
               </span>
-            ) : !transferPending && (source || attachmentId) ? (
+            ) : !transferPending && (localSource || attachmentId) ? (
               <button
                 type="button"
-                onClick={() => { void loadVideo(); }}
-                className="relative grid h-14 w-14 place-items-center rounded-full bg-white/20 text-white outline-none transition hover:bg-white/30 active:scale-95 motion-reduce:active:scale-100"
+                {...playButton}
+                className="app-video-poster-button"
                 aria-label={phase === 'error' ? `Retry loading ${attachment.name}` : `Play ${attachment.name}`}
               >
-                {phase === 'error'
-                  ? <RotateCcw className="h-6 w-6" aria-hidden="true" />
-                  : <Play className="h-6 w-6 translate-x-px fill-current" aria-hidden="true" />}
+                <span className="app-video-disk">
+                  {phase === 'error'
+                    ? <RotateCcw className="h-6 w-6" aria-hidden="true" />
+                    : <Play className="h-6 w-6 translate-x-px fill-current" aria-hidden="true" />}
+                </span>
+                {phase === 'error' ? <span className="app-video-retry-label">Retry</span> : null}
               </button>
             ) : null}
           </div>
@@ -473,6 +456,9 @@ export function AttachmentVideoCard({
           mediaLabel="video"
         />
       </div>
+      {phase === 'error' && !transferPending ? (
+        <VideoPlaybackError attachmentId={attachmentId} name={attachment.name} localPath={localPath} />
+      ) : null}
     </div>
   );
 }
