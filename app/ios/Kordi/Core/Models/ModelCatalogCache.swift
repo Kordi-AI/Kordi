@@ -24,22 +24,27 @@ enum ModelCatalogCache {
         return header.version?.nonEmpty
     }
 
+    private static func readable(_ data: Data) -> OMPProviderCatalog? {
+        guard version(of: data) != nil,
+              let catalog = try? JSONDecoder().decode(OMPProviderCatalog.self, from: data),
+              catalog.hasUsableModels else { return nil }
+        return catalog
+    }
+
     static func load(from url: URL? = defaultFileURL) -> Data? {
-        guard let url, let data = try? Data(contentsOf: url), version(of: data) != nil else { return nil }
+        guard let url, let data = try? Data(contentsOf: url), readable(data) != nil else { return nil }
         return data
     }
 
     static func save(_ data: Data, to url: URL? = defaultFileURL) {
-        guard let url, version(of: data) != nil else { return }
+        guard let url, readable(data) != nil else { return }
         try? data.write(to: url, options: .atomic)
     }
 
     /// The providers of the saved copy when it is readable and lists models.
     static func savedProviders(from url: URL? = defaultFileURL) -> [OMPProviderCatalogEntry]? {
-        guard let data = load(from: url),
-              let catalog = try? JSONDecoder().decode(OMPProviderCatalog.self, from: data),
-              catalog.providers.contains(where: { !$0.models.isEmpty }) else { return nil }
-        return catalog.providers
+        guard let url, let data = try? Data(contentsOf: url) else { return nil }
+        return readable(data)?.providers
     }
 }
 

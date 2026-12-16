@@ -30,7 +30,7 @@ const ACCOUNT_MODELS_FRESH_MS = 15 * 60 * 1000;
 const ACCOUNT_MODELS_FAILURE_MS = 30 * 1000;
 const accountModels = new Map<string, { value: HostedAccountModels; at: number }>();
 const accountModelsFailedAt = new Map<string, number>();
-const accountModelsLoading = new Set<string>();
+let accountModelsLoading = new Set<string>();
 
 /** The provider name an account without a readable name is called by, once the catalog has loaded. */
 function hostedProviderName(provider: string) {
@@ -64,24 +64,30 @@ async function loadAccountModels() {
   const now = Date.now();
   const due = state.accounts.filter((account) => !account.needsReconnect && accountModelsDue(account.snapshotId, now));
   if (due.length === 0) return;
+  const loading = accountModelsLoading;
   const session = await loadSession().catch(() => null);
-  if (!session) return;
+  if (!session || loading !== accountModelsLoading) return;
   const api = createCloudProviderAuthApi();
-  for (const account of due) accountModelsLoading.add(account.snapshotId);
-  await Promise.all(due.map(async (account) => {
+  await Promise.all(due.filter((account) => accountModelsDue(account.snapshotId, Date.now())).map(async (account) => {
+    loading.add(account.snapshotId);
     const models = await api.accountModels(session.token, account.snapshotId).catch(() => null);
-    accountModelsLoading.delete(account.snapshotId);
+    if (loading !== accountModelsLoading) return;
+    loading.delete(account.snapshotId);
     if (models) {
-      accountModels.set(account.snapshotId, { value: models, at: Date.now() });
-      accountModelsFailedAt.delete(account.snapshotId);
+      const retry = [models.listing.state, models.usage.state].some((status) => status === 'failed' || status === 'stale');
+      accountModels.set(account.snapshotId, { value: models, at: retry ? -Infinity : Date.now() });
+      if (retry) accountModelsFailedAt.set(account.snapshotId, Date.now());
+      else accountModelsFailedAt.delete(account.snapshotId);
     } else {
       accountModelsFailedAt.set(account.snapshotId, Date.now());
     }
   }));
+  if (loading !== accountModelsLoading) return;
   update({ accounts: state.accounts.map((account) => ({ ...account, listing: accountModels.get(account.snapshotId)?.value ?? null })) });
 }
 
 function clearAccountModels() {
+  accountModelsLoading = new Set();
   accountModels.clear();
   accountModelsFailedAt.clear();
 }
@@ -212,12 +218,14 @@ export function useHostedAccounts(enabled: boolean): HostedAccountsState {
     const revalidate = window.setInterval(() => {
       void loadCurrentModelCatalog().then(publishCatalog).catch(() => undefined);
     }, MODEL_CATALOG_REVALIDATE_MS);
+    const refreshModels = window.setInterval(() => { void loadAccountModels(); }, ACCOUNT_MODELS_FRESH_MS);
     window.addEventListener(CLOUD_SESSION_CHANGED_EVENT, reload);
     window.addEventListener(CLOUD_SESSION_SIGNED_OUT_EVENT, clear);
     window.addEventListener('focus', onFocus);
     return () => {
       cancelRetry();
       window.clearInterval(revalidate);
+      window.clearInterval(refreshModels);
       window.removeEventListener(CLOUD_SESSION_CHANGED_EVENT, reload);
       window.removeEventListener(CLOUD_SESSION_SIGNED_OUT_EVENT, clear);
       window.removeEventListener('focus', onFocus);

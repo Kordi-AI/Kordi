@@ -120,7 +120,10 @@ final class ProviderAuthenticationTests: XCTestCase {
         XCTAssertEqual(anthropic.defaultModel, "claude-sonnet-5-5")
         XCTAssertEqual(OMPProviderCatalog.pinned.first { $0.id == "anthropic" }?.kordiDefaultModel, "claude-sonnet-5-5")
         let older = OMPProviderCatalogEntry(id: "anthropic", defaultModel: "claude-opus-4-8", models: ["claude-opus-4-8"])
-        XCTAssertEqual(older.kordiDefaultModel, "claude-sonnet-5-5", "the curated default also applies with an older worker catalog")
+        let pinned = try XCTUnwrap(OMPProviderCatalog.pinned.first { $0.id == "anthropic" })
+        let restored = older.keepingCuratedModels(from: pinned)
+        XCTAssertEqual(restored.kordiDefaultModel, "claude-sonnet-5-5", "the curated default also applies with an older worker catalog")
+        XCTAssertEqual(restored.models, pinned.models)
 
         let tokenOnly = OMPProviderAuthPolicy(
             kind: "custom",

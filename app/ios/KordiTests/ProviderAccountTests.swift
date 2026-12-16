@@ -54,14 +54,32 @@ final class ProviderAccountTests: XCTestCase {
         XCTAssertTrue(chat.isLocalDraft)
         let route = model.runtimeRouting(for: chat)
         XCTAssertEqual(route.defaultAuthChoice, "ios-codex:preview-work")
-        // ChatGPT sign-ins start on Kordi's ChatGPT default, not the catalog's alphabetical default.
-        let expectedModel = try XCTUnwrap(AgentModelPicker.modelNamesByProvider["openai"]?.first)
+        // A ChatGPT sign-in uses the default from its own catalog entry.
+        let expectedModel = try XCTUnwrap(model.ompProviderCatalog.first { $0.id == "openai-codex" }?.defaultModel)
         XCTAssertEqual(expectedModel, "gpt-6.2-sol")
         XCTAssertEqual(route.defaultModel, "openai-codex/\(expectedModel)")
 
         let groq = try XCTUnwrap(model.authenticationProviderDefinitions.first { $0.id == "groq" })
         let none = await model.startAgentChat(with: groq)
         XCTAssertNil(none, "Start chat needs a saved account")
+    }
+
+    @MainActor
+    func testStartChatPrefersTheLiveCatalogThenTheSelectedAccountsOwnRows() async throws {
+        let model = try previewModel()
+        let provider = try XCTUnwrap(model.authenticationProviderDefinitions.first { $0.id == "openai" })
+        let account = try XCTUnwrap(model.activeAccount(for: "openai"))
+        let entry = OMPProviderCatalogEntry(id: account.provider, defaultModel: "gpt-6.3-astra",
+                                            models: ["gpt-6.3-astra"], order: ["gpt-6.3-astra"])
+        await model.refreshOMPProviderCatalog { OMPProviderCatalog(providers: [entry], schema: 2) }
+        XCTAssertEqual(model.preferredModel(for: account, provider: provider), "gpt-6.3-astra")
+        let data = Data(#"""
+        {"catalogVersion":"v","defaultModel":"gpt-6-sol","models":[{"id":"gpt-6-sol","new":false}]}
+        """#.utf8)
+        model.hostedAccountModels[account.snapshotId] = try JSONDecoder().decode(HostedAccountModels.self, from: data)
+        var saved = account
+        saved.modelHint = "gpt-6.3-astra"
+        XCTAssertEqual(model.preferredModel(for: saved, provider: provider), "gpt-6-sol")
     }
 
     /// Start chat on the completion screen routes to the account just added,

@@ -73,9 +73,10 @@ export function hostedRouteAccounts(
     // A ChatGPT or Claude account whose stored model Kordi no longer offers opens with the default.
     const limited = Boolean(offeredModelOrder(providerId));
     const stored = account.model?.trim().toLowerCase() ?? null;
-    const model = !limited ? account.model
-      : stored && (rows ? models.includes(stored) : isOfferedProviderModel(providerId, stored)) ? stored : null;
-    const offeredModels = [...new Set([model, ...models].filter((item): item is string => Boolean(item)))];
+    const preferred = limited ? stored : account.model;
+    const model = rows ? models.find((id) => id === preferred) ?? null
+      : limited && preferred && !isOfferedProviderModel(providerId, preferred) ? null : preferred;
+    const offeredModels = rows ? models : [...new Set([model, ...models].filter((item): item is string => Boolean(item)))];
     const order = entry?.order ?? null;
     return {
       ...account,
@@ -92,7 +93,11 @@ export function hostedRouteAccounts(
 /** The model a hosted account opens with: its stored model while it still lists it, else its provider's default. */
 function accountDefaultModel(account: HostedRouteAccount, catalog?: OmpCatalogEntry[]) {
   const stored = account.model && account.models.includes(account.model) ? account.model : null;
-  return stored ?? providerDefaultModel(account.providerId, account.models, catalogDefaultModel(catalog, account.providerId));
+  if (stored) return stored;
+  if (account.listing && account.providerId !== CUSTOM_ROUTE_PROVIDER) {
+    return account.models.find((id) => id === account.listing?.defaultModel && !account.newModels?.includes(id)) ?? null;
+  }
+  return providerDefaultModel(account.providerId, account.models, catalogDefaultModel(catalog, account.providerId));
 }
 
 /**
@@ -137,6 +142,7 @@ export function hostedProviderOptions(accounts: HostedRouteAccount[], activeChoi
     active: account.authChoice === activeChoice,
     hosted: true,
     usage: account.needsReconnect ? null : accountUsageText(account.listing?.usage),
+    ...(account.listing && account.providerId !== CUSTOM_ROUTE_PROVIDER ? { listedModels: account.models } : {}),
     ...(account.listing?.unavailable.length ? { unavailableModels: account.listing.unavailable } : {}),
     ...(account.needsReconnect ? { disabled: true, disabledReason: RECONNECT_ACCOUNT_REASON } : {}),
   }));

@@ -41,3 +41,14 @@ test('an overlay that names a model OMP does not list stops the build', () => {
   const provider = { defaultModel: 'gpt-6.2-sol', order: ['gpt-6.2-sol', 'gpt-6.9-typo'], families: [] };
   expect(() => curatedModelOrder('openai', provider, ['gpt-6.2-sol'])).toThrow('gpt-6.9-typo');
 });
+
+test('duplicate and reordered upstream IDs produce the same numeric family order', async () => {
+  const overlay = await loadCuratedOverlay();
+  const provider = overlay.providers.openai!;
+  const extra = ['gpt-9.10-astra', 'gpt-9.10-sol', 'gpt-9.9-sol'];
+  const input = [...provider.order, ...extra, ...extra];
+  for (const rows of [input, [...input].reverse()]) {
+    expect(curatedModelOrder('openai', provider, rows)).toEqual([...provider.order, ...extra]);
+  }
+  await expect(buildCatalogOutput({ ...overlay, providers: { missing: provider } })).rejects.toThrow('Missing curated provider');
+});

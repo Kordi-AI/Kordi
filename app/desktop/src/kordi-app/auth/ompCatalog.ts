@@ -1,3 +1,4 @@
+import { usableProviders } from '@/features/cloud/servedModelCatalogCache';
 import { providerLoginInstructions } from '@/features/cloud/providerLogin';
 import { canonicalCloudProviderId } from '@/features/cloud/providerAuthSnapshot';
 import { setModelCatalogChoices } from '@/features/cloud/modelCatalogChoices';
@@ -147,7 +148,8 @@ export async function refreshOmpCatalog(
     const result = await load();
     if (result?.schema !== undefined && result.schema !== MODEL_CATALOG_SCHEMA) return current;
     const providers = Array.isArray(result?.providers) ? result.providers : [];
-    if (!providers.some((entry) => entry.models?.length > 0)) return current;
+    if (!usableProviders(providers)) return current;
+    if (result.schema !== undefined && !result.version?.trim()) return current;
     // Older servers omit login steps and efforts; keep the pinned ones for those providers. A server
     // from before the model catalog lists OMP's whole set for curated providers; keep the curated one.
     const pinned = new Map(current.providers.map((entry) => [entry.id, entry]));

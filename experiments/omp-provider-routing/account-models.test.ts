@@ -55,3 +55,40 @@ test('the models route requires the worker bearer and a material body', async ()
   expect([invalid.status, await invalid.json()]).toEqual([400, { error: 'invalid_request' }]);
   expect((await worker(new Request('http://worker/catalog'))).status).toBe(404);
 });
+
+const keyAccount = (provider: string) => ({ provider, authChoice: 'cloud-api-key:a', payload: { apiKey: 'synthetic' } });
+const stub = (reply: unknown, status = 200) => (async () => Response.json(reply, { status })) as unknown as typeof fetch;
+
+test('discovery preserves new text IDs for OpenAI keys, Claude and Gemini', async () => {
+  for (const [provider, id] of [['openai', 'gpt-9.9-sol'], ['anthropic', 'claude-opus-9-9'], ['google-gemini', 'gemini-99-pro']]) {
+    const reply = provider === 'google-gemini'
+      ? { models: [{ name: 'models/' + id, supportedGenerationMethods: ['generateContent'] }] }
+      : { data: [{ id, type: 'model' }] };
+    const listing = await listAccountModels(keyAccount(provider), { fetch: stub(reply) });
+    expect(listing.complete).toBe(true);
+    expect(listing.models.map((model) => model.id)).toEqual([id]);
+  }
+});
+
+test('empty, malformed, rejected and throttled reads never hide every account model', async () => {
+  for (const account of [chatGpt, ...['openai', 'anthropic', 'google-gemini'].map(keyAccount)]) {
+    for (const status of [401, 403, 429, 503]) {
+      const rejection = account === chatGpt && [401, 403].includes(status);
+      await expect(listAccountModels(account, { fetch: stub({}, status) }))
+        .rejects.toThrow(rejection ? 'provider_rejected' : 'listing_failed');
+    }
+    for (const reply of [{}, { models: [], data: [] }]) {
+      await expect(listAccountModels(account, { fetch: stub(reply) })).rejects.toThrow('listing_failed');
+    }
+  }
+});
+
+test('an expired account is not probed and a stalled provider cannot block discovery', async () => {
+  let calls = 0;
+  const stalled = (() => { calls++; return new Promise(() => {}); }) as unknown as typeof fetch;
+  const expired = { ...chatGpt, payload: { ...chatGpt.payload, expiresAtMs: 1 } };
+  await expect(listAccountModels(expired, { fetch: stalled, timeoutMs: 25 })).rejects.toThrow('credential_expired');
+  expect(calls).toBe(0);
+  await expect(listAccountModels(chatGpt, { fetch: stalled, timeoutMs: 25 })).rejects.toThrow('listing_failed');
+  expect(calls).toBe(1);
+});

@@ -16,6 +16,7 @@ test('checked-in model catalog matches the pinned OMP catalogs and the curated o
   const checkedIn = await Bun.file(checkedInPath).json();
 
   expect(regenerated).toEqual(checkedIn);
+  expect(JSON.stringify(await buildCatalogOutput(), null, 2) + '\n').toBe(await Bun.file(checkedInPath).text());
 });
 
 test('GitLab callback instructions refer to Kordi in the bundled catalog', async () => {

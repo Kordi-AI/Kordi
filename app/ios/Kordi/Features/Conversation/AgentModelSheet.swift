@@ -402,6 +402,12 @@ struct AgentModelPicker: View {
         if isCustomProvider {
             manualModelID = ""
             selectedModel = account(for: choice)?.modelHint?.nonEmpty.map { "\(selectedProvider)/\($0)" } ?? ""
+        } else if let accountModels {
+            selectedModel = accountModels.selection(for: selectedProvider, current: selectedModel) ?? ""
+            if selectedModel.isEmpty {
+                page = .models
+                return
+            }
         } else if !routes.contains(selectedModel) { selectedModel = routes.first ?? "" }
         selectedThinking = Self.normalizedThinking(selectedThinking, for: selectedModel, catalog: model.ompProviderCatalog)
         save(dismissAfter: false)
@@ -545,7 +551,7 @@ struct AgentModelPicker: View {
     }
 
     private func save(dismissAfter: Bool = true, confirmAccountChange: Bool = true) {
-        guard canEdit, !isSaving,
+        guard canEdit, !isSaving, !isUnlisted(selectedModel),
               model.routeAccountCanBeSaved(selectedAuthChoice, provider: selectedProvider),
               !selectedAuthChoice.isEmpty, !selectedModel.isEmpty else { return }
         let changesAccount = routing.defaultAuthChoice != selectedAuthChoice

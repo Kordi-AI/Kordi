@@ -1612,10 +1612,16 @@ final class AppModel: ObservableObject {
         if ProviderAuthenticationDefinition.canonicalID(account.provider) == ProviderAuthenticationDefinition.custom.id {
             return account.modelHint?.nonEmpty
         }
-        return account.modelHint?.nonEmpty
+        let hint = account.modelHint?.nonEmpty
+        if let listing = hostedAccountModels[account.snapshotId] {
+            if let hint, listing.models.contains(where: { $0.id == hint }) { return hint }
+            return listing.models.first { $0.id == listing.defaultModel && !$0.isNew }?.id
+        }
+        let entry = ompProviderCatalog.first { $0.id == account.provider }
+        return hint
+            ?? entry?.kordiDefaultModel
             ?? ProviderAuthenticationDefinition.catalogDefaultModel(for: account.provider)
-            ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.kordiDefaultModel
-            ?? ompProviderCatalog.first(where: { $0.id == account.provider })?.models.first
+            ?? entry?.models.first
             ?? provider.defaultModel?.nonEmpty
             ?? provider.models.first
     }
@@ -1738,7 +1744,7 @@ final class AppModel: ObservableObject {
         ompBackendUnavailable = false
         // A catalog of a schema this app cannot read keeps the current one.
         guard catalog.schema == nil || catalog.schema == ModelCatalogCache.schema,
-              catalog.providers.contains(where: { !$0.models.isEmpty }) else { return }
+              catalog.hasUsableModels else { return }
         ompProviderCatalog = catalog.providers.map { entry in
             let pinned = OMPProviderCatalog.pinned.first { $0.id == entry.id }
             let curated = catalog.schema == nil ? entry.keepingCuratedModels(from: pinned) : entry

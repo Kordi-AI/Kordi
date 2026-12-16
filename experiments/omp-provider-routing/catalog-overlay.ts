@@ -82,10 +82,10 @@ export function curatedModelOrder(providerId: string, provider: CuratedProvider,
     throw new Error(`curated.json default ${provider.defaultModel} for ${providerId} is not in its order.`);
   }
   const curated = new Set(provider.order);
-  const newer = listed
+  const newer = [...available]
     .filter((id) => !curated.has(id))
     .map((id) => ({ id, version: newFamilyModelVersion(provider, id) }))
     .filter((item): item is { id: string; version: number[] } => item.version !== null)
-    .sort((left, right) => compareVersions(right.version, left.version) || left.id.localeCompare(right.id));
+    .sort((left, right) => compareVersions(right.version, left.version) || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
   return [...provider.order, ...newer.map((item) => item.id)];
 }

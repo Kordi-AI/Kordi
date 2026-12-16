@@ -4,6 +4,7 @@ WORKDIR /worker
 COPY experiments/omp-provider-routing/package.json experiments/omp-provider-routing/bun.lock ./
 RUN bun install --frozen-lockfile --production
 COPY experiments/omp-provider-routing/*.ts ./
+COPY shared/model-catalog/curated.json /shared/model-catalog/curated.json
 
 USER bun
 EXPOSE 17331

@@ -246,8 +246,12 @@ async fn mock_models(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if let Err(response) = read_material(&shared, &headers, &body) {
-        return *response;
+    match read_material(&shared, &headers, &body) {
+        Err(response) => return *response,
+        Ok(material) if material["payload"]["accessToken"] == "synthetic-models-throttled" => {
+            return worker_error(StatusCode::TOO_MANY_REQUESTS, "listing_failed");
+        }
+        _ => {}
     }
     let catalog = kordi_model_catalog::Catalog::bundled();
     let mut models: Vec<Value> = catalog
@@ -269,6 +273,9 @@ async fn mock_usage(
 ) -> Response {
     match read_material(&shared, &headers, &body) {
         Err(response) => *response,
+        Ok(material) if material["payload"]["accessToken"] == "synthetic-usage-down" => {
+            worker_error(StatusCode::SERVICE_UNAVAILABLE, "usage_failed")
+        }
         Ok(material) if material["payload"]["apiKey"].is_string() => {
             Json(json!({ "kind": "usage_based" })).into_response()
         }

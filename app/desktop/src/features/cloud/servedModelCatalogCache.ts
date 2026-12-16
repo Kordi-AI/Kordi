@@ -16,10 +16,19 @@ function storage(): Storage | null {
   }
 }
 
+/** Reject a partial or malformed provider list before it can replace a working catalog. */
+export function usableProviders(providers: { id: string; models: string[]; order?: string[] | null }[] | undefined): boolean {
+  const validId = (value: unknown) => typeof value === 'string' && value.trim().length > 0;
+  return Array.isArray(providers)
+    && providers.every((entry) => validId(entry?.id) && Array.isArray(entry.models) && entry.models.every(validId)
+      && (entry.order == null || (Array.isArray(entry.order) && entry.order.every(validId))))
+    && providers.some((entry) => entry.models.length > 0);
+}
+
 function readable(value: unknown): value is OmpProviderCatalogResponse & { version: string } {
   const catalog = value as Partial<OmpProviderCatalogResponse> | null;
   return Boolean(catalog) && catalog?.schema === SCHEMA && typeof catalog.version === 'string'
-    && Array.isArray(catalog.providers) && catalog.providers.some((entry) => Array.isArray(entry?.models) && entry.models.length > 0);
+    && Boolean(catalog.version.trim()) && usableProviders(catalog.providers);
 }
 
 export function readServedModelCatalog(store: Storage | null = storage()): (OmpProviderCatalogResponse & { version: string }) | null {

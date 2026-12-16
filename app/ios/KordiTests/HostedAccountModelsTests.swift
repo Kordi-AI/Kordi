@@ -23,6 +23,17 @@ struct HostedAccountModelsTests {
         #expect(models.usage.summary() == "Usage-based")
     }
 
+    @Test func switchingAccountsDropsAnUnavailableChoiceAndNeverDefaultsToANewModel() throws {
+        let models = try decode(#"""
+        {"catalogVersion":"v","defaultModel":"gpt-6.3-astra","models":[
+          {"id":"gpt-6.3-astra","new":false},{"id":"gpt-9.9-sol","new":true}]}
+        """#)
+        #expect(models.selection(for: "openai", current: "openai/gpt-6.2-sol") == "openai/gpt-6.3-astra")
+        #expect(models.selection(for: "openai", current: "openai/gpt-9.9-sol") == "openai/gpt-9.9-sol")
+        let onlyNew = try decode(#"{"catalogVersion":"v","models":[{"id":"gpt-9.9-sol","new":true}]}"#)
+        #expect(onlyNew.selection(for: "openai", current: "openai/gpt-6.2-sol") == nil)
+    }
+
     @Test func usageShowsOnlyWhatTheProviderReported() {
         let calendar = Calendar(identifier: .gregorian)
         let locale = Locale(identifier: "en_US_POSIX")
@@ -66,6 +77,14 @@ struct HostedAccountModelsTests {
 
         let current = Data(#"{"schema":2,"version":"v2","providers":[{"id":"openai","models":["gpt-6.2-sol"],"order":["gpt-6.2-sol"]}]}"#.utf8)
         ModelCatalogCache.save(current, to: file)
+        for invalid in [
+            #"{"schema":2,"version":"broken","providers":[]}"#,
+            #"{"schema":2,"version":"broken","providers":[{"id":"openai","models":[" "]}]}"#,
+            #"{"schema":2,"version":"broken","providers":[{}]}"#,
+        ] {
+            ModelCatalogCache.save(Data(invalid.utf8), to: file)
+            #expect(ModelCatalogCache.load(from: file) == current)
+        }
         #expect(ModelCatalogCache.version(of: current) == "v2")
         #expect(ModelCatalogCache.savedProviders(from: file)?.first?.order == ["gpt-6.2-sol"])
     }

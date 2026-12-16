@@ -23,7 +23,9 @@ extension AppModel {
             for await result in group { results.append(result) }
             return results
         }
-        for (snapshotID, models) in results {
+        guard sessionToken == token else { return }
+        let active = Set(providerAuthProfiles.map(\.snapshotId))
+        for (snapshotID, models) in results where active.contains(snapshotID) {
             guard let models else { continue }
             hostedAccountModels[snapshotID] = models
         }

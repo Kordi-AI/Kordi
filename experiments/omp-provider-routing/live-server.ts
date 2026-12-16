@@ -12,7 +12,8 @@ import {
   type EndpointFetch,
   type HostResolver,
 } from './custom-endpoint';
-import { listAccountModels, listingFailure, ompProviderId } from './account-models';
+import { compareVersions, familyMatch, loadCuratedOverlay, newFamilyModelVersion } from './catalog-overlay';
+import { listAccountModels, listingFailure, ompProviderId, type ListingDependencies } from './account-models';
 import { readAccountUsage } from './account-usage';
 import { keyValidationFailure, validateHostedApiKey } from './hosted-api-key';
 import { hostedCredential } from './hosted-credential';
@@ -97,6 +98,37 @@ function customModel(modelID: string, url: URL): Model<'openai-completions'> {
   };
 }
 
+/**
+ * Route tests for account-only releases keep the exact requested id. Use
+ * only a bundled transport for the same provider and model line, never an
+ * endpoint from the listing. Unknown families still fail before discovery.
+ */
+export async function accountRouteModel(material: ProviderMaterial, id: string, dependencies?: ListingDependencies) {
+  const provider = ompProviderId(material);
+  const known = providerModel(provider, id);
+  if (known) return known;
+  const choice = (await loadCuratedOverlay()).providers[provider];
+  let sibling: string | undefined;
+  if (choice && newFamilyModelVersion(choice, id)) {
+    for (const family of choice.families) {
+      const target = familyMatch(family, id);
+      if (!target) continue;
+      sibling = choice.order.flatMap((model) => {
+        const match = familyMatch(family, model);
+        return match?.line === target.line ? [{ model, version: match.version }] : [];
+      }).sort((a, b) => compareVersions(b.version, a.version))[0]?.model;
+      if (sibling) break;
+    }
+  } else if (provider === 'google' && id.startsWith('gemini-')) {
+    sibling = providerEntry(provider)?.defaultModel;
+  }
+  const transport = sibling && providerModel(provider, sibling);
+  if (!transport) return undefined;
+  const listing = await listAccountModels(material, dependencies);
+  if (!listing.models.some((row) => row.id === id)) return undefined;
+  return { ...transport, id, name: id };
+}
+
 /** Test seams for the Custom API route; production uses the system resolver, `isBlockedAddress`, and global fetch. */
 export type LiveTurnDependencies = { resolveHost?: HostResolver; fetch?: EndpointFetch; isBlockedAddress?: AddressPolicy };
 
@@ -110,7 +142,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
   if (canonicalProvider(modelProvider) !== canonicalProvider(material.provider) || !modelID) {
     throw new Error('route_mismatch');
   }
-  const ompProvider = ompProviderId(material.provider);
+  const ompProvider = ompProviderId(material);
   const credential = await hostedCredential(ompProvider, material.payload);
   if (!credential) throw new Error('credential_missing');
   if (ompProvider === 'openai-codex') ensureCodexClientVersion();
@@ -121,7 +153,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
     : undefined;
   const model = endpoint
     ? customModel(modelID, endpoint)
-    : providerModel(ompProvider, modelID);
+    : await accountRouteModel(material, modelID);
   if (!model) throw new Error('unsupported_model');
   // The custom route re-resolves before every attempt and refuses redirects.
   const guardedFetch = endpoint

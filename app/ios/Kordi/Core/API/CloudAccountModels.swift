@@ -116,6 +116,14 @@ struct HostedAccountModels: Decodable, Hashable {
     let unavailable: [String]
     let usage: Usage
 
+    /// Retain an explicit choice only if the new account lists it. A new
+    /// model without a curated default requires an explicit selection.
+    func selection(for provider: String, current: String) -> String? {
+        if models.contains(where: { "\(provider)/\($0.id)" == current }) { return current }
+        guard let defaultModel, models.contains(where: { $0.id == defaultModel && !$0.isNew }) else { return nil }
+        return "\(provider)/\(defaultModel)"
+    }
+
     private enum CodingKeys: String, CodingKey { case catalogVersion, defaultModel, models, unavailable, usage }
 
     init(from decoder: Decoder) throws {

@@ -215,3 +215,30 @@ fn an_unreadable_or_newer_catalog_is_refused() {
         Err(CatalogError::UnsupportedSchema(3))
     ));
 }
+
+#[test]
+fn discovery_and_generation_share_the_same_numeric_order_and_account_boundaries() {
+    let catalog = Catalog::bundled();
+    let listing = complete(&[
+        "gpt-9.9-sol",
+        "gpt-9.10-sol",
+        "gpt-9.10-astra",
+        "gpt-9.9-sol",
+        "gpt-9.9-sol-preview",
+    ]);
+    for provider in ["openai", "openai-codex"] {
+        let merged = catalog.merge(provider, Some(&listing));
+        assert_eq!(
+            ids(&merged),
+            ["gpt-9.10-astra", "gpt-9.10-sol", "gpt-9.9-sol"]
+        );
+        assert!(merged.default_model.is_none());
+        assert!(merged.models.iter().all(|row| row.new));
+        let offline = catalog.merge(provider, None);
+        assert!(!ids(&offline).contains(&"gpt-9.9-sol"));
+        assert!(offline.unavailable.is_empty());
+    }
+    let google = catalog.merge("google", Some(&complete(&["gemini-99-pro"])));
+    assert_eq!(ids(&google), ["gemini-99-pro"]);
+    assert_eq!(google.default_model.as_deref(), Some("gemini-99-pro"));
+}

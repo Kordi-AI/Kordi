@@ -77,7 +77,7 @@ export function providerDefaultModel(providerId: string, models: readonly string
   };
   const choice = catalogChoice(providerId);
   const kordiDefault = choice ? [choice.defaultModel, ...choice.order].map(listed).find(Boolean) : null;
-  return kordiDefault ?? listed(catalogDefault) ?? models[0] ?? null;
+  return choice ? kordiDefault ?? null : listed(catalogDefault) ?? models[0] ?? null;
 }
 
 /** The catalog's default for a provider, or null when the catalog has no entry or default for it. */

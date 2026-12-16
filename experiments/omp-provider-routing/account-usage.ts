@@ -61,7 +61,9 @@ export function accountWindows(report: UsageReport): UsageWindow[] {
 export async function readAccountUsage(material: ProviderMaterial, dependencies: ListingDependencies = {}): Promise<AccountUsage> {
   const { apiKey, accessToken, accountId } = material.payload;
   if (!accessToken) return apiKey ? { kind: 'usage_based' } : { kind: 'none' };
-  const provider = ompProviderId(material.provider);
+  const { expiresAtMs } = material.payload;
+  if (typeof expiresAtMs === 'number' && expiresAtMs <= Date.now()) throw new Error('usage_failed');
+  const provider = ompProviderId(material);
   const reader = defaultUsageProvider(provider as Parameters<typeof defaultUsageProvider>[0]);
   const params = {
     provider: provider as Parameters<typeof defaultUsageProvider>[0],

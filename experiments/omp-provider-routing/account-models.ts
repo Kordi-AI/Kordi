@@ -14,14 +14,23 @@ export type ListedModel = { id: string; efforts?: string[]; defaultEffort?: stri
 /** `complete` is false when the provider has no listing endpoint; its curated models then stay as they are. */
 export type AccountListing = { complete: boolean; models: ListedModel[] };
 
+// Some discovery adapters normalize malformed success bodies to an empty
+// array. An empty reading must not evict a usable account or catalog.
+function completeListing(models: readonly DiscoveredModel[]): AccountListing {
+  const rows = models.filter((model) => !model.kind || model.kind === 'text');
+  if (!rows.length || rows.some((model) => !model.id?.trim())) throw new Error('listing_failed');
+  return { complete: true, models: rows.map(listed) };
+}
+
 /** Test seam: the fetch discovery uses. Production uses the guarded global fetch. */
 export type ListingDependencies = { fetch?: typeof fetch; timeoutMs?: number };
 
 const LISTING_TIMEOUT_MS = 5_000;
 
 /** The OMP provider id for a stored provider id. */
-export function ompProviderId(provider: string): string {
-  if (provider === 'codex') return 'openai-codex';
+export function ompProviderId({ provider, payload }: ProviderMaterial): string {
+  if (provider === 'codex' || provider === 'openai-codex-device'
+    || (provider === 'openai' && payload.apiMode === 'openai-codex-oauth')) return 'openai-codex';
   if (provider === 'google-gemini') return 'google';
   return provider;
 }
@@ -52,7 +61,9 @@ async function withTimeout<T>(work: (signal: AbortSignal) => Promise<T>, timeout
  * credential) or `listing_failed` (unreachable, unreadable or too slow).
  */
 export async function listAccountModels(material: ProviderMaterial, dependencies: ListingDependencies = {}): Promise<AccountListing> {
-  const provider = ompProviderId(material.provider);
+  const { accessToken, expiresAtMs } = material.payload;
+  if (accessToken && typeof expiresAtMs === 'number' && expiresAtMs <= Date.now()) throw new Error('credential_expired');
+  const provider = ompProviderId(material);
   const credential = await hostedCredential(provider, material.payload);
   if (!credential) throw new Error('credential_missing');
   const timeoutMs = dependencies.timeoutMs ?? LISTING_TIMEOUT_MS;
@@ -66,7 +77,7 @@ export async function listAccountModels(material: ProviderMaterial, dependencies
     }), timeoutMs);
     if (!result) throw new Error('listing_failed');
     if (result.rejectedStatus) throw new Error('provider_rejected');
-    return { complete: true, models: result.models.map(listed) };
+    return completeListing(result.models);
   }
   const descriptor = PROVIDER_DESCRIPTORS.find((item) => item.providerId === provider);
   const fetchDynamicModels = descriptor?.createModelManagerOptions({ apiKey: credential, fetch: dependencies.fetch }).fetchDynamicModels;
@@ -75,10 +86,7 @@ export async function listAccountModels(material: ProviderMaterial, dependencies
     throw error instanceof Error && error.message === 'listing_failed' ? error : new Error('listing_failed');
   });
   if (!models) throw new Error('listing_failed');
-  return {
-    complete: true,
-    models: (models as readonly DiscoveredModel[]).filter((model) => !model.kind || model.kind === 'text').map(listed),
-  };
+  return completeListing(models as readonly DiscoveredModel[]);
 }
 
 /** `/models` failures and their statuses; any other failure is `502 listing_failed`. */

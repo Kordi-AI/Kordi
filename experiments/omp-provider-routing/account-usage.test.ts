@@ -46,3 +46,15 @@ test('an unreadable usage endpoint fails instead of reporting a number', async (
   await expect(readAccountUsage(chatGpt, { fetch: (async () => { throw new Error('offline'); }) as unknown as typeof fetch }))
     .rejects.toThrow('usage_failed');
 });
+
+test('an expired subscription never reports invented quota, and API keys require no reading', async () => {
+  let calls = 0;
+  const fetch = (async () => { calls++; return Response.json({}); }) as unknown as typeof globalThis.fetch;
+  const expired = { ...chatGpt, payload: { ...chatGpt.payload, expiresAtMs: 1 } };
+  await expect(readAccountUsage(expired, { fetch })).rejects.toThrow('usage_failed');
+  for (const provider of ['openai', 'anthropic', 'google-gemini']) {
+    const account = { provider, authChoice: 'cloud-api-key:a', payload: { apiKey: 'synthetic' } };
+    expect(await readAccountUsage(account, { fetch })).toEqual({ kind: 'usage_based' });
+  }
+  expect(calls).toBe(0);
+});

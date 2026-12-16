@@ -167,10 +167,48 @@ async fn the_catalog_revalidates_with_its_etag() {
     );
     let again = router.clone().oneshot(request(Some(&etag))).await.unwrap();
     assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    for header in ["*".to_string(), format!("\"other\", W/{etag}")] {
+        let cached = router
+            .clone()
+            .oneshot(request(Some(&header)))
+            .await
+            .unwrap();
+        assert_eq!(cached.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(cached.headers()["etag"], etag);
+    }
     let changed = router
         .clone()
         .oneshot(request(Some("\"older\"")))
         .await
         .unwrap();
     assert_eq!(changed.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn listing_and_usage_fail_independently_and_cached_readings_stay_with_the_owner() {
+    let Some(pool) = try_pool().await else { return };
+    set_cipher_key();
+    let (worker, _worker_env) = mock_worker().await;
+    let router = test_router(Arc::new(signup_email_fixture::state(pool)));
+    let a = signup(&router, "listing-throttled", "First").await;
+    let b = signup(&router, "usage-down", "Second").await;
+    let first = publish_chatgpt(&router, &a, "synthetic-models-throttled").await;
+    let second = publish_chatgpt(&router, &b, "synthetic-usage-down").await;
+    let (status, fallback) = account_models(&router, &a.token, &first).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(model_ids(&fallback), curated_codex());
+    assert_eq!(fallback["listing"]["state"], "failed");
+    assert_eq!(fallback["usage"]["kind"], "windows");
+    let (status, live) = account_models(&router, &b.token, &second).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(model_ids(&live).contains(&LISTED_NEW_MODEL));
+    assert_eq!(live["listing"]["state"], "fresh");
+    assert_eq!(live["usage"]["state"], "failed");
+    assert_eq!(live["usage"]["kind"], "none");
+    assert_eq!(
+        account_models(&router, &a.token, &second).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(account_models(&router, &a.token, &first).await.1, fallback);
+    worker.assert_no_violations();
 }

@@ -63,6 +63,12 @@ chat still on an older model keeps its effort steps.
   server caches each reading for 15 minutes, serves it as stale for up to 24 hours, and does not
   retry a failed read for 30 seconds. `kordi-model-catalog` (`shared/rust/model-catalog`)
   merges the listing with this catalog. Without a listing, the catalog's own curated set stands in.
+  Empty discovery results count as failed reads because some adapters normalize malformed
+  responses to empty arrays. A successful nonempty listing can still hide every curated row.
+  Usage and model reads fail independently. A key is billed per use and supplies no quota.
+- Route tests for a new OpenAI, ChatGPT or Claude family model check that the account lists
+  the requested ID and use the newest curated sibling's transport. A new Gemini model uses
+  the Google default transport after the same listing check. A listing never sets an endpoint.
 - The cloud runner reads each route's context and output limits and Kordi's defaults from this
   file, so a model the runtime's pinned catalog does not know yet still runs with its real
   limits.

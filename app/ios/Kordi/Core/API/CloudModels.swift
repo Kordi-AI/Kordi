@@ -979,10 +979,16 @@ struct OMPProviderCatalog: Decodable {
         self.providers = providers
     }
 
+    var hasUsableModels: Bool {
+        providers.contains { !$0.models.isEmpty } && providers.allSatisfy { entry in
+            entry.id.nonEmpty != nil && entry.models.allSatisfy { $0.nonEmpty != nil }
+        }
+    }
+
     /// Providers name a shared `thinkingProfiles` entry per model; resolve them here.
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        schema = try? values.decodeIfPresent(Int.self, forKey: .schema)
+        schema = try values.decodeIfPresent(Int.self, forKey: .schema)
         let profiles = (try? values.decodeIfPresent([String: OMPModelThinking].self, forKey: .thinkingProfiles)) ?? [:]
         providers = try values.decode([OMPProviderCatalogEntry].self, forKey: .providers)
             .map { $0.resolvingThinkingProfiles(profiles) }

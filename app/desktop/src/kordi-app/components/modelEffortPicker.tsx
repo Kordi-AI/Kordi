@@ -65,12 +65,13 @@ export function ModelEffortPicker({ selection, providerOptions, modelOptions, on
   // A model the provider refused for this sign-in stays listed, but off.
   const refused = (option: ComposerModelOption) => Boolean(account && option.provider
     && normalizeComposerProviderId(option.provider) === normalizeComposerProviderId(account.providerId)
-    && isModelUnavailableForSignIn({ provider: account.providerId, authChoice: authChoiceFromProviderOption(account) ?? '', model: option.value }));
+    && ((account.listedModels && !account.listedModels.includes(option.value.slice(option.value.indexOf('/') + 1)))
+      || isModelUnavailableForSignIn({ provider: account.providerId, authChoice: authChoiceFromProviderOption(account) ?? '', model: option.value })));
   const defaultProviderId = account?.providerId ?? resolved.selectedProviderValue;
   const providerModels = composerModelsForProvider(defaultProviderId, modelOptions);
   // The provider's default model; when this sign-in refused it, the first model it has not refused.
   const usableModels = providerModels.filter((option) => !refused(option));
-  const defaultModel = defaultComposerModelOption(defaultProviderId, usableModels.length > 0 ? usableModels : providerModels);
+  const defaultModel = defaultComposerModelOption(defaultProviderId, usableModels);
   const requestedModel = modelOptions.find((option) => option.value === accountModel);
   // Picking a model, or recovering a removed account, asks only for an account of that provider.
   // Otherwise the account row lists every connected account, and choosing one of another

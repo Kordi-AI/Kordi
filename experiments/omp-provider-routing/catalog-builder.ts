@@ -260,6 +260,9 @@ export async function buildCatalogOutput(overlay?: CuratedOverlay): Promise<OmpC
       };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
+  for (const id of Object.keys(curated.providers)) {
+    if (!rows.some((row) => row.id === id && row.order)) throw new Error(`Missing curated provider: ${id}`);
+  }
   const { thinkingProfiles, providers } = withThinkingProfiles(rows);
 
   const body = {
