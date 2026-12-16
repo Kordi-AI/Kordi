@@ -20,11 +20,7 @@ export function participantSpaceSessionPreferenceId(session: {
   return (session.canonicalSessionId || session.id || '').trim();
 }
 
-export function participantSpaceSessionRowTitle(title: string) {
-  const trimmed = title.trim();
-  if (!trimmed) return '# Untitled session';
-  return trimmed.startsWith('#') ? trimmed : `# ${trimmed}`;
-}
+export { participantSpaceSessionRowTitle } from '@/features/chat/groupChatPresentation';
 
 export function participantSpaceSessionIdLabel(session: {
   id?: string | null;

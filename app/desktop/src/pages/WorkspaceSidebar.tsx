@@ -380,6 +380,7 @@ export function WorkspaceSidebar({
         <GroupContextMenu
           target={groupContextMenu}
           onClose={() => setGroupContextMenu(null)}
+          onExport={(target) => { void onExportChatSession(target); }}
           onSetPinned={(groupSpaceId, pinned) => { void onSetChatGroupPinned(groupSpaceId, pinned); }}
           onSetMuted={(groupSpaceId, sessionIds, muted) => {
             void onSetChatGroupMuted(groupSpaceId, sessionIds, muted);

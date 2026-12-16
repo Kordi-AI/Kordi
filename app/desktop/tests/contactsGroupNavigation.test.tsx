@@ -91,6 +91,13 @@ test('Contacts offers channels before navigating and opens the chosen nonfirst c
     await act(async () => groupRow().click());
     await act(async () => dialogButton('# main').click());
     assert.equal(model.isParticipantSpaceExpanded(target), true, 'choosing the already active channel also expands its group');
+
+    const single = [...host.querySelectorAll<HTMLButtonElement>('.app-group-row')]
+      .find(button => button.textContent?.includes(other.title))!;
+    await act(async () => single.click());
+    assert.equal(dialog(), null);
+    assert.deepEqual(calls.slice(-2), ['nav:chats', 'select:session:other']);
+    assert.equal(model.isParticipantSpaceExpanded(other), false);
   } finally {
     await act(async () => root.unmount());
     host.remove();

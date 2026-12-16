@@ -32,6 +32,7 @@ export type SessionContextMenuTarget = {
 export type GroupContextMenuTarget = {
   groupSpaceId: string;
   groupName: string;
+  exportSessionId?: string;
   sessionIds: string[];
   x: number;
   y: number;
@@ -217,6 +218,7 @@ export function GroupContextMenu({
   onSetPinned,
   onSetMuted,
   onMarkRead,
+  onExport,
   onArchive,
   onRestore,
   onDelete,
@@ -226,6 +228,7 @@ export function GroupContextMenu({
   onSetPinned: (groupSpaceId: string, pinned: boolean) => void;
   onSetMuted: (groupSpaceId: string, sessionIds: string[], muted: boolean) => void;
   onMarkRead: (sessionIds: string[]) => void;
+  onExport?: (target: SessionActionTarget) => void;
   onArchive: (groupSpaceId: string, sessionIds: string[]) => void;
   onRestore: (groupSpaceId: string, sessionIds: string[]) => void;
   /** Offered for a closed group only. */
@@ -244,7 +247,7 @@ export function GroupContextMenu({
     return () => window.removeEventListener('resize', place);
   }, [target]);
   const deleteSessionId = target.closed ? target.deleteSessionId?.trim() : '';
-  const { groupSpaceId, sessionIds, archived, pinned, muted, closed } = target;
+  const { groupSpaceId, sessionIds, archived, pinned, muted, closed, exportSessionId } = target;
   function row(action: string, label: string, Icon: typeof Pin, select: () => void) {
     return (
       <button type="button" data-group-context-action={action}
@@ -271,6 +274,8 @@ export function GroupContextMenu({
         {archived
           ? row('restore', 'Restore group', ArchiveRestore, () => onRestore(groupSpaceId, sessionIds))
           : row('archive', 'Archive group', Archive, () => onArchive(groupSpaceId, sessionIds))}
+        {exportSessionId && onExport && row('export', 'Export', Download,
+          () => onExport({ sessionId: exportSessionId, sessionName: target.groupName }))}
         {deleteSessionId && onDelete ? (
           <>
             <div className="app-dense-menu-divider" />

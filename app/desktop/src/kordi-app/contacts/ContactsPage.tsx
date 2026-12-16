@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { soleGroupChannel } from '@/features/chat/groupChatPresentation';
 import { useSessionPanelSlot } from '@/app/sessionPanelSlot';
 
 import { useRoomInvitations } from '@/features/commonGround/roomInvitations';
@@ -76,7 +77,12 @@ export function ContactsPage(props: ContactsPageProps) {
   } : null;
 
   const listProps = { ...props, requests, requestActions, fullWidth: isNarrow,
-    onOpenGroup: props.onOpenGroup ? (space: ParticipantSpaceViewModel) => setSelectedGroupId(space.id) : undefined,
+    onOpenGroup: props.onOpenGroup ? (space: ParticipantSpaceViewModel) => {
+      const channel = soleGroupChannel(space);
+      if (!channel) return setSelectedGroupId(space.id);
+      onCloseOverlay();
+      props.onOpenGroup?.(space, channel.id);
+    } : undefined,
   };
 
   return (

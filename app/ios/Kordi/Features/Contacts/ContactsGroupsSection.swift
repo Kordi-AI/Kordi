@@ -6,6 +6,7 @@ struct ContactsGroupsSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let spaces: [GroupSpaceSummary]
     let isSearching: Bool
+    var onOpenConversation: ((ConversationSummary) -> Void)? = nil
     var onOpenGroup: ((GroupSpaceSummary) -> Void)? = nil
     @State private var isCollapsed = false
     @State private var isExpanded = false
@@ -66,7 +67,14 @@ struct ContactsGroupsSection: View {
     @ViewBuilder
     private func entry(space: GroupSpaceSummary) -> some View {
         Group {
-            if let onOpenGroup {
+            if let channel = space.soleChannel {
+                if let onOpenConversation {
+                    Button { onOpenConversation(channel) } label: { ContactsGroupRow(space: space) }
+                        .buttonStyle(.plain)
+                } else {
+                    NavigationLink(value: channel) { ContactsGroupRow(space: space) }
+                }
+            } else if let onOpenGroup {
                 Button { onOpenGroup(space) } label: { ContactsGroupRow(space: space) }
                     .buttonStyle(.plain)
             } else {
@@ -74,7 +82,7 @@ struct ContactsGroupsSection: View {
             }
         }
         .contactsListRow()
-        .accessibilityHint("Choose a channel in this group")
+        .accessibilityHint(space.soleChannel == nil ? "Choose a channel in this group" : "Open group chat")
     }
 
     /// "3 people · 09:41"; the time is left out when the group has no activity yet.

@@ -325,6 +325,10 @@ test('WorkspaceSidebar selected group header exposes details and hashtag child s
       { id: 'human:bob', name: 'Bob', kind: 'human', role: 'person', source: 'bridge', avatarKey: 'bob' },
     ],
   })];
+  chatConversations.push({
+    ...chatConversations[0], id: 'session:other', canonicalSessionId: 'session:other',
+    name: 'Other', _updatedAtMs: 0,
+  });
   const participantSpaces = buildParticipantSpaces(chatConversations);
   const markup = renderToStaticMarkup(createElement(WorkspaceSidebar, baseSidebarProps({
     chatConversations,
@@ -358,6 +362,10 @@ test('WorkspaceSidebar group child titles avoid native tooltips that destabilize
       { id: 'human:bob', name: 'Bob', kind: 'human', role: 'person', source: 'bridge', avatarKey: 'bob' },
     ],
   })];
+  chatConversations.push({
+    ...chatConversations[0], id: 'session:other', canonicalSessionId: 'session:other',
+    name: 'Other', _updatedAtMs: 0,
+  });
   const participantSpaces = buildParticipantSpaces(chatConversations);
   const markup = renderToStaticMarkup(createElement(WorkspaceSidebar, baseSidebarProps({
     chatConversations,

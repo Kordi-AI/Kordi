@@ -54,3 +54,11 @@
 .app-participant-space-row-shell:has(.app-participant-space-menu-action) {
   --chat-group-action-width: 3.5rem;
 }
+
+.app-participant-space-row-shell:has([data-direct-group]) {
+  --chat-group-action-width: 1.875rem;
+
+  .app-participant-space-row-actions {
+    grid-template-columns: 1.5rem;
+  }
+}

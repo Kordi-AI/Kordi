@@ -444,6 +444,18 @@ struct ConversationView: View {
         )
     }
 
+    private var groupChatTitle: GroupChatTitle? {
+        let current = conversation
+        guard current.kind == .group else { return nil }
+        let archived = model.archivedConversations.contains { $0.sessionId == current.sessionId }
+        return GroupSpaceCatalog.chatTitle(
+            for: current, in: archived ? model.archivedConversations : model.conversations,
+            ownAccountId: model.account?.accountId ?? ""
+        )
+    }
+
+    private var navigationName: String { groupChatTitle?.text ?? conversation.displayName }
+
     private var allMessages: [ChatMessage] {
         let current = insertingPinHistory(into: ChatCallActivityTimeline.collapsingStatuses(in: model.messages(for: conversation)))
         return pendingMessageDeletion?.retainingMessage(in: current) ?? current
@@ -1215,7 +1227,7 @@ struct ConversationView: View {
         } action: { width in
             navigationContentWidth = width
         }
-        .navigationTitle(showsNavigationChrome ? conversation.displayName : "")
+        .navigationTitle(showsNavigationChrome ? navigationName : "")
         .navigationBarTitleDisplayMode(.inline)
         .tint(chatTheme.accent)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -2765,7 +2777,7 @@ struct ConversationView: View {
         .buttonStyle(.plain)
         .modifier(ConversationTitleSurface())
         .fixedSize(horizontal: true, vertical: false)
-        .accessibilityLabel([conversation.displayName, conversationHeaderStatus].filter { !$0.isEmpty }.joined(separator: ", "))
+        .accessibilityLabel([navigationName, conversationHeaderStatus].filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHint("Opens conversation details")
         .accessibilityIdentifier("conversation-title")
     }
@@ -2780,9 +2792,22 @@ struct ConversationView: View {
 
     private var conversationHeader: some View {
         VStack(spacing: 1) {
-            Text(conversation.displayName)
+            if let title = groupChatTitle {
+                HStack(spacing: 4) {
+                    Text(title.group)
+                    if let channel = title.channel {
+                        Text("/").foregroundStyle(.secondary)
+                        Text(channel)
+                    }
+                }
                 .font(.headline)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            } else {
+                Text(conversation.displayName)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
 
             if let id = conversation.subsessionId {
                 Text(sharedThreadHeaderStatus(id: id))
@@ -2833,7 +2858,7 @@ struct ConversationView: View {
         }
         .buttonStyle(.plain)
         .contentShape(Rectangle())
-        .accessibilityLabel("Open info for \(conversation.displayName)")
+        .accessibilityLabel("Open info for \(navigationName)")
         .accessibilityHint("Shows media, files, tasks, and session details")
         .accessibilityIdentifier("conversation-details")
     }

@@ -38,6 +38,15 @@ const state: CanonicalSessionState = {
   ],
   messages: [], delegatedExchanges: [], presence: [], contextSnapshots: [],
 };
+if (new URLSearchParams(location.search).get('channels') === '2') {
+  const id = 'session:group:layout-design';
+  state.sessions.push({
+    ...state.sessions[0], id, title: 'Design',
+    metadata: { ...state.sessions[0].metadata, sessionTitleSource: 'manual' },
+    updatedAtMs: now - 86_400_000, lastMessageAtMs: null,
+  });
+  state.participants.push(...state.participants.map(participant => ({ ...participant, sessionId: id })));
+}
 function sample(id: string, sender: string, text: string, content: object = {}): CanonicalSessionMessage {
   const sequenceNum = state.messages.length + 1;
   const date = new Date(now);
@@ -132,9 +141,15 @@ async function previewInvoke(command: string, args: Record<string, unknown> = {}
   calls.push(command);
   if (command === 'desktop_canonical_session_catalog') {
     const { messages, contextSnapshots: _snapshots, ...catalog } = state;
-    return { ...catalog, summaries: state.sessions.map(session => ({ sessionId: session.id, messageCount: messages.length, latestMessage: messages.at(-1) ?? null, contextSnapshotCount: 0 })) };
+    return { ...catalog, summaries: state.sessions.map(session => {
+      const rows = messages.filter(message => message.sessionId === session.id);
+      return { sessionId: session.id, messageCount: rows.length, latestMessage: rows.at(-1) ?? null, contextSnapshotCount: 0 };
+    }) };
   }
-  if (command === 'desktop_canonical_session_messages') return { sessionId: args.sessionId, messages: state.messages, oldestSequenceNum: 1, newestSequenceNum: state.messages.length, hasOlder: false };
+  if (command === 'desktop_canonical_session_messages') {
+    const messages = state.messages.filter(message => message.sessionId === args.sessionId);
+    return { sessionId: args.sessionId, messages, oldestSequenceNum: 1, newestSequenceNum: messages.length, hasOlder: false };
+  }
   if (command === 'desktop_canonical_session_state') return state;
   if (command === 'cloud_account_storage_activate') return { storageRoot: '', requiresReload: false };
   if (command === 'desktop_auth_state') return { providers: [provider], authPath: '', hasAnyAuth: true };

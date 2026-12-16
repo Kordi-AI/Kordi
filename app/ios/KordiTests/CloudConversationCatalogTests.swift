@@ -1806,6 +1806,35 @@ final class CloudConversationCatalogTests: XCTestCase {
         XCTAssertNil(CloudGroupMessageCodec.parse("kordi-cloud-group:not-base64"))
     }
 
+    func testGroupChatTitleTracksAvailableChannelsAndPreservesForks() throws {
+        var root = groupConversation(
+            id: "root", spaceId: "root", title: "Product", preview: "", date: .distantPast, participants: []
+        )
+        root.displayName = "General"
+        let design = groupConversation(
+            id: "design", spaceId: "root", title: "Design", preview: "", date: .now, participants: []
+        )
+        let fork = groupConversation(
+            id: "fork", spaceId: "root", title: "# Sketch", preview: "", date: .now, participants: [],
+            forkedFromSessionId: "root"
+        )
+        func space(_ sessions: [ConversationSummary]) throws -> GroupSpaceSummary {
+            try XCTUnwrap(GroupSpaceCatalog.build(conversations: sessions, ownAccountId: "me").first)
+        }
+        func title(_ current: ConversationSummary, _ sessions: [ConversationSummary]) -> String? {
+            GroupSpaceCatalog.chatTitle(for: current, in: sessions, ownAccountId: "me")?.text
+        }
+
+        XCTAssertEqual(try space([root]).soleChannel?.sessionId, root.sessionId)
+        XCTAssertEqual(title(root, [root]), "Product")
+        XCTAssertNil(try space([root, design]).soleChannel)
+        XCTAssertEqual(title(design, [root, design]), "Product / # Design")
+        XCTAssertEqual(title(root, [root, design]), "Product / # General")
+        XCTAssertEqual(title(root, [root]), "Product")
+        XCTAssertNil(try space([root, fork]).soleChannel)
+        XCTAssertEqual(title(fork, [root, fork]), "Product / # Sketch")
+    }
+
     func testGroupSpaceCatalogExpandsOneGroupIntoMultipleSessions() {
         let participants = [
             CloudGroupParticipant(accountId: "acct_me", displayName: "Alex", avatarUrl: nil, role: "self"),

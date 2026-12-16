@@ -22,6 +22,11 @@ struct GroupSpaceSummary: Identifiable, Hashable {
     /// The latest session's last attachment, so a lone document shows its title.
     var lastAttachment: ChatAttachment? = nil
 
+    var soleChannel: ConversationSummary? {
+        guard sessions.count == 1, sessions[0].forkedFromSessionId == nil else { return nil }
+        return sessions[0]
+    }
+
     var avatarSource: String? { membershipSessions.first?.avatarSource }
     var isGroundingGroup: Bool { membershipSessions.contains(where: \.isGroundingGroup) }
 
@@ -104,7 +109,35 @@ enum ChatListOrdering {
     }
 }
 
+extension ConversationSummary {
+    var channelLabel: String {
+        let title = displayName.nonEmpty ?? "Untitled session"
+        return title.hasPrefix("#") ? title : "# \(title)"
+    }
+}
+
+struct GroupChatTitle {
+    let group: String
+    let channel: String?
+
+    var text: String {
+        channel.map { "\(group) / \($0)" } ?? group
+    }
+}
+
 enum GroupSpaceCatalog {
+    static func chatTitle(
+        for conversation: ConversationSummary,
+        in conversations: [ConversationSummary],
+        ownAccountId: String
+    ) -> GroupChatTitle? {
+        guard conversation.kind == .group, conversation.subsessionId == nil else { return nil }
+        let key = spaceKey(for: conversation)
+        let members = conversations.filter { $0.kind == .group && spaceKey(for: $0) == key }
+        guard let space = build(conversations: members, ownAccountId: ownAccountId).first else { return nil }
+        return GroupChatTitle(group: space.displayName, channel: space.soleChannel == nil ? conversation.channelLabel : nil)
+    }
+
     static func build(
         conversations: [ConversationSummary],
         ownAccountId: String,

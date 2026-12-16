@@ -1,3 +1,4 @@
+import { soleGroupChannel } from '@/features/chat/groupChatPresentation';
 import { useChatProjects } from '@/features/projects/chatProjects';
 import { projectScopedSidebarSessions } from '@/features/projects/projectChatGroups';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -139,15 +140,6 @@ export function useWorkspaceChatSidebarModel(
       (space) => space.id === selectedParticipantSpaceId,
     ) ?? null)
     : null;
-  const isParticipantSpaceExpanded = useCallback(
-    (space: Pick<ParticipantSpaceItem, 'id' | 'kind'>) => participantSpaceExpanded(
-      space,
-      activeParticipantSpaceId,
-      selectedParticipantSpaceId,
-      collapsedParticipantSpaceIds,
-    ),
-    [activeParticipantSpaceId, collapsedParticipantSpaceIds, selectedParticipantSpaceId],
-  );
   const setParticipantSpaceExpanded = useCallback((spaceId: string, expanded: boolean) => {
     setCollapsedParticipantSpaceIds((current) => {
       if (expanded === !current.has(spaceId)) return current;
@@ -201,6 +193,19 @@ export function useWorkspaceChatSidebarModel(
   const globalForkLineage = useMemo(
     () => buildForkLineage(allSidebarSessions.map(({ session }) => session)),
     [allSidebarSessions],
+  );
+  const directGroupSession = useCallback((space: ParticipantSpaceItem) => {
+    const channel = soleGroupChannel(space);
+    return channel && !globalForkLineage.forksByParentSessionId.has(channel.id) ? channel : null;
+  }, [globalForkLineage]);
+  const isParticipantSpaceExpanded = useCallback(
+    (space: ParticipantSpaceItem) => !directGroupSession(space) && participantSpaceExpanded(
+      space,
+      activeParticipantSpaceId,
+      selectedParticipantSpaceId,
+      collapsedParticipantSpaceIds,
+    ),
+    [activeParticipantSpaceId, collapsedParticipantSpaceIds, selectedParticipantSpaceId, directGroupSession],
   );
   const allSidebarSessionRowsById = useMemo(
     () => new Map(allSidebarSessions.map((row) => [row.session.id, row])),
@@ -350,7 +355,7 @@ export function useWorkspaceChatSidebarModel(
               })
               .map((session) => session.id)
             : [];
-          return { spaceId: space.id, expanded, rootSessionIds };
+          return { spaceId: space.id, expanded, rootSessionIds, directSessionId: directGroupSession(space)?.id };
         }),
         sessions: sidebarSessionInputs,
         collapsedForkParentIds: collapsedForkParents,
@@ -361,6 +366,7 @@ export function useWorkspaceChatSidebarModel(
       activeSidebarRowSessionId,
       allSidebarSessionRowsById,
       collapsedForkParents,
+      directGroupSession,
       isParticipantSpaceExpanded,
       sidebarSessionInputs,
       visibleContactParticipantSpaces,
@@ -451,6 +457,7 @@ export function useWorkspaceChatSidebarModel(
     visibleContactParticipantSpaces,
     activeParticipantSpaceId,
     selectedParticipantSpaceId,
+    directGroupSession,
     isParticipantSpaceExpanded,
     setParticipantSpaceExpanded,
     selectedParticipantSpace,

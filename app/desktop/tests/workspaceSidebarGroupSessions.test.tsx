@@ -35,6 +35,10 @@ test('WorkspaceSidebar shows channel names in compact rows and keeps the preview
       ],
     }),
   ];
+  chatConversations.push({
+    ...chatConversations[0], id: 'session:other', canonicalSessionId: 'session:other',
+    name: 'Other', _updatedAtMs: 0,
+  });
   const participantSpaces = buildParticipantSpaces(chatConversations);
   const markup = renderToStaticMarkup(createElement(WorkspaceSidebar, baseSidebarProps({
     chatConversations,
@@ -96,7 +100,8 @@ test('WorkspaceSidebar names group spaces from people and hides agents from the 
   }) as never));
 
   assert.match(markup, /member1, member2/);
-  assert.match(markup, /aria-label="Collapse member1, member2"/);
+  assert.doesNotMatch(markup, /data-participant-space-toggle-button|data-testid="participant-space-session-row"/);
+  assert.match(markup, /data-direct-group="true" aria-current="true"/);
   assert.match(markup, /aria-label="Open group management"/);
   assert.doesNotMatch(markup, /Group • 3 people • 1 session/);
   assert.doesNotMatch(markup, /Helper Kordi/);

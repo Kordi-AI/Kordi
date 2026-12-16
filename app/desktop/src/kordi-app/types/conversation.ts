@@ -57,6 +57,8 @@ export type Conversation = {
   participantProfileImageUrls?: Record<string, string | null>;
   participantPresenceStatuses?: Record<string, string | null>;
   participantSpaceId?: string | null;
+  /** Active chat presentation only. The saved session name remains the channel title. */
+  groupChatTitle?: { group: string; channel?: string };
   metadata?: unknown;
   collaborationTarget?: ConversationCollaborationTarget | null;
   collaborationUnreadByParentSessionId?: Record<string, number>;
