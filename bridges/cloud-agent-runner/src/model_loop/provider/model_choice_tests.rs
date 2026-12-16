@@ -37,6 +37,23 @@ fn codex_default_model_is_the_shared_chatgpt_default_and_a_known_codex_model() {
 }
 
 #[test]
+fn the_last_resort_defaults_match_the_model_catalog() {
+    let catalog = kordi_model_catalog::Catalog::bundled();
+    assert_eq!(
+        catalog.default_model("openai-codex"),
+        Some(kordi_core::agent_session::DEFAULT_OPENAI_MODEL_ID)
+    );
+    assert_eq!(
+        catalog.default_model("openai"),
+        Some(kordi_core::agent_session::DEFAULT_OPENAI_MODEL_ID)
+    );
+    assert_eq!(
+        catalog.default_model("anthropic"),
+        Some(kordi_core::agent_session::DEFAULT_ANTHROPIC_MODEL_ID)
+    );
+}
+
+#[test]
 fn codex_snapshot_without_a_model_uses_a_model_the_account_serves() {
     let config = OpenAiProviderConfig::from_material(&codex_material(json!({
         "apiMode": "openai-codex-oauth",
@@ -164,4 +181,20 @@ fn claude_snapshot_keeps_its_stored_model_and_thinking() {
         .unwrap();
     assert_eq!(config.model, "claude-opus-4-8");
     assert_eq!(config.thinking, "high");
+}
+
+#[test]
+fn a_new_account_model_survives_snapshot_selection_with_its_own_route_limits() {
+    let catalog = kordi_model_catalog::Catalog::bundled();
+    for (provider, model, sibling) in [
+        ("openai", "gpt-9.9-astra", "gpt-6.3-astra"),
+        ("openai-codex", "gpt-9.9-astra", "gpt-6.3-astra"),
+        ("anthropic", "claude-opus-9-9", "claude-opus-5-5"),
+    ] {
+        let payload = json!({ "model": model });
+        let selected = super::model_choice::snapshot_model(&payload, provider).unwrap();
+        assert_eq!(selected, model);
+        let limits = catalog.route_limits(provider, selected).unwrap();
+        assert_eq!(Some(limits), catalog.route_limits(provider, sibling));
+    }
 }

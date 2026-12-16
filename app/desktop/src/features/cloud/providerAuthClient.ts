@@ -5,15 +5,20 @@ import type {
 } from './cloudAgentRuntimeTypes';
 import { defaultCloudAuthClient } from './authClient';
 import { CloudAuthError } from './cloudAuthError';
+import { parseHostedAccountModels, type HostedAccountModels } from './hostedAccountModels';
 import { isOmpUnavailableResponse, OmpUnavailableError } from './ompAvailability';
 import type { OmpLoginSpec } from './providerLogin';
+import { readServedModelCatalog, writeServedModelCatalog } from './servedModelCatalogCache';
 
 // Hosted OMP provider accounts: the catalog, hosted snapshots, key checks and
 // route tests. Kept apart from the general Cloud client so it can grow with
 // the OMP transfer without touching unrelated account code.
 
 export type OmpProviderCatalogResponse = {
+  /** 2 for the model catalog; absent from older servers. */
+  schema?: number;
   version?: string | null;
+  thinkingProfiles?: Record<string, { efforts: string[]; defaultLevel?: string }>;
   providers: Array<{
     id: string;
     name?: string | null;
@@ -29,6 +34,9 @@ export type OmpProviderCatalogResponse = {
       envVars: string[];
     };
     login?: OmpLoginSpec | null;
+    /** Thinking profile id by model id. */
+    modelThinking?: Record<string, string>;
+    order?: string[] | null;
   }>;
 };
 
@@ -65,8 +73,32 @@ export function createCloudProviderAuthApi(client: { request: CloudRequest } = d
       );
       return response.snapshots;
     },
-    ompProviderCatalog(token?: string): Promise<OmpProviderCatalogResponse> {
-      return sendOmp('/v1/cloud/agent-provider-auth/catalog', { method: 'GET', headers: token ? authorized(token) : {} }, 'Could not load providers.');
+    /**
+     * The served model catalog, revalidated against the copy saved on this
+     * device. The older path also answers on servers from before the model
+     * catalog, which send the first schema.
+     */
+    async ompProviderCatalog(token?: string): Promise<OmpProviderCatalogResponse> {
+      const saved = readServedModelCatalog();
+      const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+      if (saved) headers['if-none-match'] = `"${saved.version}"`;
+      try {
+        const served = await sendOmp<OmpProviderCatalogResponse>('/v1/cloud/agent-provider-auth/catalog', { method: 'GET', headers }, 'Could not load providers.');
+        writeServedModelCatalog(served);
+        return served;
+      } catch (caught) {
+        if (saved && caught instanceof CloudAuthError && caught.status === 304) return saved;
+        throw caught;
+      }
+    },
+    /** One hosted account's models and remaining usage; null when the reply is not readable. */
+    async accountModels(token: string, snapshotId: string, refresh = false): Promise<HostedAccountModels | null> {
+      const reply = await sendOmp<unknown>(
+        `/v1/cloud/agent-provider-auth/accounts/${encodeURIComponent(snapshotId)}/models${refresh ? '?refresh=true' : ''}`,
+        { method: 'GET', headers: authorized(token) },
+        'Could not load this account\'s models.',
+      );
+      return parseHostedAccountModels(reply);
     },
     validateOmpProviderKey(token: string, provider: string, apiKey: string): Promise<{ verified: boolean }> {
       return sendOmp(

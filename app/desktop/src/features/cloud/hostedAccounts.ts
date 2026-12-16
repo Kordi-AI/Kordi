@@ -1,13 +1,16 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { readableAccountLabel } from '@/kordi-app/auth/accountLabel';
-import { loadedPinnedOmpCatalog, loadPinnedOmpCatalog, ompProviderName, type OmpCatalogEntry } from '@/kordi-app/auth/ompCatalog';
+import { loadedPinnedOmpCatalog, ompProviderName, type OmpCatalogEntry } from '@/kordi-app/auth/ompCatalog';
 import type { CloudProviderAuthSnapshot } from './cloudAgentRuntimeTypes';
+import { loadCurrentModelCatalog, MODEL_CATALOG_REVALIDATE_MS } from './currentModelCatalog';
+import type { HostedAccountModels } from './hostedAccountModels';
 import { setHostedAccountChoices } from './hostedAccountRegistry';
 import { createCloudProviderAuthApi } from './providerAuthClient';
 import { CLOUD_SESSION_CHANGED_EVENT, CLOUD_SESSION_SIGNED_OUT_EVENT, loadSession } from './session';
 
 /** An account stored in the Kordi account, as its snapshot names it; the credential stays on the server. */
 export type HostedAccount = {
+  snapshotId: string;
   authChoice: string;
   label: string;
   /** The snapshot's provider, for example openai-codex, cerebras or custom. */
@@ -16,7 +19,18 @@ export type HostedAccount = {
   model: string | null;
   /** The hosted copy can no longer sign in; the owner has to reconnect it. */
   needsReconnect: boolean;
+  /** The models the account can use now and its remaining usage, once the server has read them. */
+  listing?: HostedAccountModels | null;
 };
+
+// Each account's models and usage, read by the server: kept for 15 minutes,
+// and a failed read is not repeated for 30 seconds. A reconnect saves a new
+// snapshot, so its account starts fresh.
+const ACCOUNT_MODELS_FRESH_MS = 15 * 60 * 1000;
+const ACCOUNT_MODELS_FAILURE_MS = 30 * 1000;
+const accountModels = new Map<string, { value: HostedAccountModels; at: number }>();
+const accountModelsFailedAt = new Map<string, number>();
+let accountModelsLoading = new Set<string>();
 
 /** The provider name an account without a readable name is called by, once the catalog has loaded. */
 function hostedProviderName(provider: string) {
@@ -28,13 +42,54 @@ export function hostedAccountsFromSnapshots(snapshots: CloudProviderAuthSnapshot
   return snapshots
     .filter((snapshot) => !snapshot.revokedAt)
     .map((snapshot) => ({
+      snapshotId: snapshot.snapshotId,
       authChoice: snapshot.authChoice,
       label: readableAccountLabel(snapshot.label, hostedProviderName(snapshot.provider), snapshot.createdAt)
         ?? (snapshot.provider === 'custom' ? 'Custom API' : 'Saved account'),
       provider: snapshot.provider,
       model: snapshot.modelHint?.trim() || null,
       needsReconnect: snapshot.status === 'needs-reconnect' || snapshot.status === 'needs_reconnect',
+      listing: accountModels.get(snapshot.snapshotId)?.value ?? null,
     }));
+}
+
+function accountModelsDue(snapshotId: string, now: number) {
+  if (accountModelsLoading.has(snapshotId)) return false;
+  if (now - (accountModelsFailedAt.get(snapshotId) ?? -Infinity) < ACCOUNT_MODELS_FAILURE_MS) return false;
+  return now - (accountModels.get(snapshotId)?.at ?? -Infinity) >= ACCOUNT_MODELS_FRESH_MS;
+}
+
+/** Reads the models of every usable hosted account whose rows are missing or older than 15 minutes. */
+async function loadAccountModels() {
+  const now = Date.now();
+  const due = state.accounts.filter((account) => !account.needsReconnect && accountModelsDue(account.snapshotId, now));
+  if (due.length === 0) return;
+  const loading = accountModelsLoading;
+  const session = await loadSession().catch(() => null);
+  if (!session || loading !== accountModelsLoading) return;
+  const api = createCloudProviderAuthApi();
+  await Promise.all(due.filter((account) => accountModelsDue(account.snapshotId, Date.now())).map(async (account) => {
+    loading.add(account.snapshotId);
+    const models = await api.accountModels(session.token, account.snapshotId).catch(() => null);
+    if (loading !== accountModelsLoading) return;
+    loading.delete(account.snapshotId);
+    if (models) {
+      const retry = [models.listing.state, models.usage.state].some((status) => status === 'failed' || status === 'stale');
+      accountModels.set(account.snapshotId, { value: models, at: retry ? -Infinity : Date.now() });
+      if (retry) accountModelsFailedAt.set(account.snapshotId, Date.now());
+      else accountModelsFailedAt.delete(account.snapshotId);
+    } else {
+      accountModelsFailedAt.set(account.snapshotId, Date.now());
+    }
+  }));
+  if (loading !== accountModelsLoading) return;
+  update({ accounts: state.accounts.map((account) => ({ ...account, listing: accountModels.get(account.snapshotId)?.value ?? null })) });
+}
+
+function clearAccountModels() {
+  accountModelsLoading = new Set();
+  accountModels.clear();
+  accountModelsFailedAt.clear();
 }
 
 /** Hosted accounts and the pinned OMP catalog that lists their providers' models. */
@@ -80,6 +135,11 @@ function resetRetry() {
 function applySnapshots(snapshots: CloudProviderAuthSnapshot[]) {
   setHostedAccountChoices(snapshots.filter((snapshot) => !snapshot.revokedAt).map((snapshot) => snapshot.authChoice));
   update({ accounts: hostedAccountsFromSnapshots(snapshots), hasLoaded: true, listed: true });
+  void loadAccountModels();
+}
+
+function publishCatalog(catalog: { providers: OmpCatalogEntry[] }) {
+  update({ catalog: catalog.providers });
 }
 
 export function publishHostedProviderSnapshots(snapshots: CloudProviderAuthSnapshot[]) {
@@ -143,19 +203,32 @@ export function useHostedAccounts(enabled: boolean): HostedAccountsState {
   useEffect(() => {
     if (!enabled) return;
     void loadHostedAccounts();
-    void loadPinnedOmpCatalog().then((catalog) => update({ catalog: catalog.providers })).catch(() => undefined);
-    const reload = () => { void loadHostedAccounts(); };
-    const reloadIfUnlisted = () => { if (!state.listed) reload(); };
-    const clear = () => { generation += 1; resetRetry(); applySnapshots([]); };
+    void loadCurrentModelCatalog().then(publishCatalog).catch(() => undefined);
+    const reload = () => {
+      clearAccountModels();
+      void loadHostedAccounts();
+      void loadCurrentModelCatalog(true).then(publishCatalog).catch(() => undefined);
+    };
+    const onFocus = () => {
+      if (!state.listed) void loadHostedAccounts();
+      else void loadAccountModels();
+    };
+    const clear = () => { generation += 1; resetRetry(); clearAccountModels(); applySnapshots([]); };
     if (typeof window === 'undefined') return cancelRetry;
+    const revalidate = window.setInterval(() => {
+      void loadCurrentModelCatalog().then(publishCatalog).catch(() => undefined);
+    }, MODEL_CATALOG_REVALIDATE_MS);
+    const refreshModels = window.setInterval(() => { void loadAccountModels(); }, ACCOUNT_MODELS_FRESH_MS);
     window.addEventListener(CLOUD_SESSION_CHANGED_EVENT, reload);
     window.addEventListener(CLOUD_SESSION_SIGNED_OUT_EVENT, clear);
-    window.addEventListener('focus', reloadIfUnlisted);
+    window.addEventListener('focus', onFocus);
     return () => {
       cancelRetry();
+      window.clearInterval(revalidate);
+      window.clearInterval(refreshModels);
       window.removeEventListener(CLOUD_SESSION_CHANGED_EVENT, reload);
       window.removeEventListener(CLOUD_SESSION_SIGNED_OUT_EVENT, clear);
-      window.removeEventListener('focus', reloadIfUnlisted);
+      window.removeEventListener('focus', onFocus);
     };
   }, [enabled]);
   return enabled ? current : emptyState;

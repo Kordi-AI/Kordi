@@ -142,7 +142,7 @@ extension OMPProviderCatalogEntry {
         guard let fallback, login == nil || modelThinking.isEmpty else { return self }
         return OMPProviderCatalogEntry(
             id: id, name: name, defaultModel: defaultModel, auth: auth, login: login ?? fallback.login,
-            models: models, modelThinking: modelThinking.isEmpty ? fallback.modelThinking : modelThinking
+            models: models, modelThinking: modelThinking.isEmpty ? fallback.modelThinking : modelThinking, order: order
         )
     }
 }

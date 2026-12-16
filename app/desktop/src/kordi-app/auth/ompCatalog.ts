@@ -1,7 +1,7 @@
+import { usableProviders } from '@/features/cloud/servedModelCatalogCache';
 import { providerLoginInstructions } from '@/features/cloud/providerLogin';
 import { canonicalCloudProviderId } from '@/features/cloud/providerAuthSnapshot';
-import { withChatGptModelCatalog } from '@/features/cloud/chatgptModelCatalog';
-import { withClaudeModelCatalog } from '@/features/cloud/claudeModelCatalog';
+import { setModelCatalogChoices } from '@/features/cloud/modelCatalogChoices';
 import { providerDefaultModel } from '@/features/cloud/providerModels';
 import { DEVICE_ACTIVE_CHOICES } from '@/features/cloud/routeAccountChoice';
 import type { CloudProviderAuthSnapshot } from '@/features/cloud/cloudAgentRuntimeTypes';
@@ -20,6 +20,8 @@ export type OmpCatalogEntry = {
   login?: OmpLoginSpec | null;
   /** OMP thinking efforts by model id, resolved from the catalog's shared profiles; models without a controllable effort are absent. */
   modelThinking?: Record<string, OmpModelThinking>;
+  /** Curated providers only: Kordi's order. A listed model outside it is new. */
+  order?: string[] | null;
 };
 
 export type OmpModelThinking = { efforts: string[]; defaultLevel?: string };
@@ -53,12 +55,21 @@ function ompLoginKind(kind: string): OmpLoginKind {
   return loginKinds.has(kind as OmpLoginKind) ? kind as OmpLoginKind : 'custom';
 }
 
-type PinnedCatalogPayload = typeof import('../../../../../shared/omp-catalog/omp-provider-catalog.json');
+type PinnedCatalogPayload = typeof import('../../../../../shared/model-catalog/catalog.json');
 
-/** OMP's entry with Kordi's ChatGPT and Claude model order and defaults. */
-function withKordiModelDefaults<T extends OmpCatalogEntry>(entry: T): T {
+/** The model catalog schema this app reads; a served copy of another schema is ignored. */
+export const MODEL_CATALOG_SCHEMA = 2;
+
+/** OMP's entry with Kordi's sign-in wording. Models, order and defaults come from the catalog as they are. */
+function withKordiLoginWording<T extends OmpCatalogEntry>(entry: T): T {
   const login = entry.login && { ...entry.login, instructions: providerLoginInstructions(entry.login.instructions) };
-  return withClaudeModelCatalog(withChatGptModelCatalog({ ...entry, login }));
+  return { ...entry, login };
+}
+
+/** The catalog, after Kordi's curated choices follow it. */
+function published(catalog: OmpCatalog): OmpCatalog {
+  setModelCatalogChoices(catalog.providers);
+  return catalog;
 }
 
 /** Resolves a provider's `modelThinking` profile ids against the catalog's shared `thinkingProfiles`. */
@@ -78,7 +89,7 @@ function pinnedCatalogFrom(payload: PinnedCatalogPayload): OmpCatalog {
   const profiles: Record<string, OmpModelThinking | undefined> = payload.thinkingProfiles;
   return {
     version: payload.version,
-    providers: payload.providers.map((entry) => withKordiModelDefaults({
+    providers: payload.providers.map((entry) => withKordiLoginWording({
       id: entry.id,
       name: entry.name,
       models: entry.models,
@@ -86,6 +97,7 @@ function pinnedCatalogFrom(payload: PinnedCatalogPayload): OmpCatalog {
       auth: { ...entry.auth, kind: ompAuthKind(entry.auth.kind) },
       login: entry.login ? { ...entry.login, kind: ompLoginKind(entry.login.kind) } : null,
       modelThinking: resolvedModelThinking(entry.modelThinking, profiles),
+      order: 'order' in entry ? entry.order : null,
     })),
   };
 }
@@ -98,9 +110,9 @@ let pinnedCatalogPromise: Promise<OmpCatalog> | null = null;
  * so it stays out of the startup bundle. The hosted catalog only refreshes it.
  */
 export function loadPinnedOmpCatalog(): Promise<OmpCatalog> {
-  pinnedCatalogPromise ??= import('../../../../../shared/omp-catalog/omp-provider-catalog.json')
+  pinnedCatalogPromise ??= import('../../../../../shared/model-catalog/catalog.json')
     .then((module) => {
-      pinnedCatalog = pinnedCatalogFrom(module.default);
+      pinnedCatalog = published(pinnedCatalogFrom(module.default));
       return pinnedCatalog;
     })
     .catch((caught: unknown) => {
@@ -115,28 +127,48 @@ export function loadedPinnedOmpCatalog(): OmpCatalog | null {
   return pinnedCatalog;
 }
 
-/** Replaces the catalog with the hosted one when it loads; any failure keeps the current catalog. */
+/** A served catalog: schema 2 resolves efforts from its own profiles; an older server sends neither. */
+export type ServedOmpCatalog = {
+  schema?: number;
+  version?: string | null;
+  thinkingProfiles?: Record<string, OmpModelThinking>;
+  providers: Array<Omit<OmpCatalogEntry, 'modelThinking'> & { modelThinking?: Record<string, string> | Record<string, OmpModelThinking> }>;
+};
+
+/**
+ * Replaces the catalog with the served one when it loads; any failure, or a
+ * schema this app cannot read, keeps the current catalog.
+ */
 export async function refreshOmpCatalog(
   current: OmpCatalog,
-  load: (() => Promise<{ providers: OmpCatalogEntry[]; version?: string | null }>) | null,
+  load: (() => Promise<ServedOmpCatalog>) | null,
 ): Promise<OmpCatalog> {
   if (!load) return current;
   try {
     const result = await load();
+    if (result?.schema !== undefined && result.schema !== MODEL_CATALOG_SCHEMA) return current;
     const providers = Array.isArray(result?.providers) ? result.providers : [];
-    if (!providers.some((entry) => entry.models?.length > 0)) return current;
-    // Older servers omit login steps; keep the pinned ones for those providers. Thinking efforts
-    // always come from the pinned catalog, which resolves its shared profiles.
+    if (!usableProviders(providers)) return current;
+    if (result.schema !== undefined && !result.version?.trim()) return current;
+    // Older servers omit login steps and efforts; keep the pinned ones for those providers. A server
+    // from before the model catalog lists OMP's whole set for curated providers; keep the curated one.
     const pinned = new Map(current.providers.map((entry) => [entry.id, entry]));
-    return {
+    const profiles = result.thinkingProfiles;
+    const firstSchema = result.schema === undefined;
+    return published({
       version: result.version ?? null,
-      providers: providers.map((entry) => {
+      providers: providers.map(({ modelThinking: servedThinking, ...entry }) => {
         const pinnedEntry = pinned.get(entry.id);
-        const { modelThinking: _served, ...served } = entry;
-        const login = entry.login ? served : { ...served, login: pinnedEntry?.login ?? null };
-        return withKordiModelDefaults(pinnedEntry?.modelThinking ? { ...login, modelThinking: pinnedEntry.modelThinking } : login);
+        const served = firstSchema && pinnedEntry?.order
+          ? { ...entry, models: pinnedEntry.models, defaultModel: pinnedEntry.defaultModel, order: pinnedEntry.order }
+          : entry;
+        const login = served.login ? served : { ...served, login: pinnedEntry?.login ?? null };
+        const modelThinking = profiles && servedThinking
+          ? resolvedModelThinking(servedThinking as Record<string, string>, profiles)
+          : pinnedEntry?.modelThinking;
+        return withKordiLoginWording(modelThinking ? { ...login, modelThinking } : login);
       }),
-    };
+    });
   } catch {
     return current;
   }

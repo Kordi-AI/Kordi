@@ -17,6 +17,12 @@ export type ComposerProviderOption = {
   /** Listed but not selectable, for example a hosted account that needs reconnecting. */
   disabled?: boolean;
   disabledReason?: string;
+  /** How much of the account's usage is left, as the provider reported it. */
+  usage?: string | null;
+  /** Model ids (without provider) the account's own listing no longer offers. */
+  unavailableModels?: readonly string[];
+  /** This account's rows, kept separate from the union of provider options. */
+  listedModels?: readonly string[];
 };
 
 export type ComposerModelOption = {
@@ -28,6 +34,8 @@ export type ComposerModelOption = {
   thinkingLevels?: string[];
   /** The model its provider opens on when nothing chose one (see `providerDefaultModel`). */
   providerDefault?: boolean;
+  /** Offered although Kordi has not curated it yet. */
+  isNew?: boolean;
 };
 
 export type ComposerModelSelection = {
@@ -213,7 +221,7 @@ export function defaultComposerModelOption(
   const namespace = `${accountProviderId.trim().toLowerCase()}/`;
   return marked.find((option) => option.providerDefault && option.value.toLowerCase().startsWith(namespace))
     ?? marked.find((option) => option.providerDefault)
-    ?? marked[0]
+    ?? marked.find((option) => !option.isNew)
     ?? null;
 }
 
@@ -326,11 +334,14 @@ export function resolveComposerRoutePick({
   }
   if (!account) return null;
 
-  const offered = composerModelsForProvider(account.providerId, modelOptions);
+  const offered = composerModelsForProvider(account.providerId, modelOptions)
+    .filter((option) => !account.listedModels || account.listedModels.includes(modelIdOf(option.value)));
+  if (account.listedModels && !offered.length) return null;
   const offeredModel = offered.length === 0 || offered.some((option) => option.value === requestedModel)
     ? requestedModel
     : (offered.find((option) => modelIdOf(option.value) === modelIdOf(requestedModel))
-      ?? defaultComposerModelOption(account.providerId, offered) ?? offered[0]).value;
+      ?? defaultComposerModelOption(account.providerId, offered))?.value;
+  if (!offeredModel) return null;
   const model = availableModelForAccount(account, modelInAccountNamespace(offeredModel, account.providerId, modelOptions),
     pick.type === 'provider' ? offered : [], modelOptions);
   const modelOption = modelOptions.find((option) => option.value === model);

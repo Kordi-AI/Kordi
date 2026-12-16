@@ -26,7 +26,7 @@ import { providerShortName } from './providerCopy';
 import { AuthProviderList } from './AuthProviderList';
 import { isLocalProvider, normalizeSelectedProviderId, type AuthDisplayProvider } from './model';
 import { continueChatProvider, hasActiveAccount, startChatBlockedReason, startChatTarget, withActiveAccount } from './authRouteAccounts';
-import { buildOmpDisplayProviders, withKnownLoginMethods, type DisplayAuthSnapshot, type OmpCatalogEntry } from './ompCatalog';
+import { buildOmpDisplayProviders, withKnownLoginMethods, type DisplayAuthSnapshot, type ServedOmpCatalog } from './ompCatalog';
 import { LOCAL_ACCOUNTS_UNAVAILABLE_NOTICE, useAuthOmpCatalog } from './useAuthOmpCatalog';
 
 type AuthRoute =
@@ -47,7 +47,7 @@ async function revokeCloudSnapshot(snapshotId: string) {
 /** Hosted data the auth page reads; synthetic previews replace it to stay offline. */
 export type AuthPageCloudSources = {
   /** Optional refresh of the bundled OMP catalog; null keeps the bundled catalog. */
-  loadCatalog: (() => Promise<{ providers: OmpCatalogEntry[]; version?: string | null }>) | null;
+  loadCatalog: (() => Promise<ServedOmpCatalog>) | null;
   loadSnapshots: () => Promise<CloudProviderAuthSnapshot[]>;
   /** Hosted OMP sign-in sessions; null leaves only on-this-Mac sign-in. */
   login?: ProviderLoginClient | null;

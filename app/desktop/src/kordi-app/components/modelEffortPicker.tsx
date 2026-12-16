@@ -65,12 +65,13 @@ export function ModelEffortPicker({ selection, providerOptions, modelOptions, on
   // A model the provider refused for this sign-in stays listed, but off.
   const refused = (option: ComposerModelOption) => Boolean(account && option.provider
     && normalizeComposerProviderId(option.provider) === normalizeComposerProviderId(account.providerId)
-    && isModelUnavailableForSignIn({ provider: account.providerId, authChoice: authChoiceFromProviderOption(account) ?? '', model: option.value }));
+    && ((account.listedModels && !account.listedModels.includes(option.value.slice(option.value.indexOf('/') + 1)))
+      || isModelUnavailableForSignIn({ provider: account.providerId, authChoice: authChoiceFromProviderOption(account) ?? '', model: option.value })));
   const defaultProviderId = account?.providerId ?? resolved.selectedProviderValue;
   const providerModels = composerModelsForProvider(defaultProviderId, modelOptions);
   // The provider's default model; when this sign-in refused it, the first model it has not refused.
   const usableModels = providerModels.filter((option) => !refused(option));
-  const defaultModel = defaultComposerModelOption(defaultProviderId, usableModels.length > 0 ? usableModels : providerModels);
+  const defaultModel = defaultComposerModelOption(defaultProviderId, usableModels);
   const requestedModel = modelOptions.find((option) => option.value === accountModel);
   // Picking a model, or recovering a removed account, asks only for an account of that provider.
   // Otherwise the account row lists every connected account, and choosing one of another
@@ -180,12 +181,22 @@ export function ModelEffortPicker({ selection, providerOptions, modelOptions, on
   const commitEffort = (value: string) => {
     if (value && value !== selection.thinking) pick({ type: 'thinking', value });
   };
-  const modelRow = (option: ComposerModelOption) => <button key={option.value} type="button" className="app-transient-action-row app-model-picker-row"
-    disabled={saving || refused(option)} aria-pressed={option.value === selection.model} onClick={() => pick({ type: 'model', value: option.value })}>
-    <span>{modelDisplayName(option.value, option.label)}<small className="app-transient-metadata">{refused(option)
-      ? 'Not available with this account' : option.providerLabel ?? providerDisplayLabel(option.provider ?? '')}</small></span>
-    {option.value === selection.model ? <Check size={14} aria-hidden="true" /> : null}
-  </button>;
+  // The chat's model stays selected, but off, when the account's own listing no longer offers it.
+  const selectedModelId = selection.model.slice(selection.model.indexOf('/') + 1);
+  const unlistedSelection: ComposerModelOption | null = !resolved.selectedModelOption && account && selection.model.includes('/')
+    && normalizeComposerProviderId(selection.model.slice(0, selection.model.indexOf('/'))) === normalizeComposerProviderId(account.providerId)
+    && account.unavailableModels?.includes(selectedModelId)
+    ? { value: selection.model, label: selectedModelId, provider: account.providerId } : null;
+  const modelRow = (option: ComposerModelOption) => {
+    const off = refused(option) || option === unlistedSelection;
+    const detail = [option.providerLabel ?? providerDisplayLabel(option.provider ?? ''), option.isNew ? 'New' : null].filter(Boolean).join(' · ');
+    return <button key={option.value} type="button" className="app-transient-action-row app-model-picker-row"
+      disabled={saving || off} aria-pressed={option.value === selection.model} onClick={() => pick({ type: 'model', value: option.value })}>
+      <span>{modelDisplayName(option.value, option.label)}<small className="app-transient-metadata">{off
+        ? 'Not available with this account' : detail}</small></span>
+      {option.value === selection.model ? <Check size={14} aria-hidden="true" /> : null}
+    </button>;
+  };
   const menu = <div ref={menuRef} id={id} role="dialog" aria-label={view === 'thinking' ? 'Thinking effort' : view === 'provider' ? 'Choose account' : view === 'confirm' ? confirmTitle : 'Select model'}
     aria-busy={saving} className={cn('app-transient-surface app-transient-scroll app-compact-model-menu app-composer-model-menu-layer app-dense-menu app-model-picker', light && 'app-compact-model-menu-light', view === 'thinking' && 'app-model-picker-effort')} style={position}>
     {view === 'thinking' ? <>
@@ -214,7 +225,7 @@ export function ModelEffortPicker({ selection, providerOptions, modelOptions, on
           onClick={() => {
             const route = resolveComposerRoutePick({ selection: { ...selection, model: accountModel ?? selection.model }, providerOptions, modelOptions, pick: { type: 'provider', option } });
             if (route) submit(route, 'provider');
-          }}><span>{option.selectionLabel ?? option.label}{option.detail ? <small className="app-transient-metadata">{option.detail}</small> : null}</span>{account?.value === option.value ? <Check size={14} /> : null}</button>)}</div>
+          }}><span>{option.selectionLabel ?? option.label}{option.usage ?? option.detail ? <small className="app-transient-metadata">{option.usage ?? option.detail}</small> : null}</span>{account?.value === option.value ? <Check size={14} /> : null}</button>)}</div>
         {!accounts.some(composerProviderOptionUsable) ? <p className="app-model-picker-message">{accountProvider ? `No signed-in account for ${providerDisplayLabel(accountProvider)}.` : 'No signed-in account.'}</p> : null}
         {onSignIn ? <button type="button" className="app-transient-action-row app-model-picker-row" onClick={onSignIn}>Sign in</button> : null}
       </> : <>
@@ -226,11 +237,12 @@ export function ModelEffortPicker({ selection, providerOptions, modelOptions, on
             const route = resolveComposerRoutePick({ selection: { ...selection, thinking: 'default' }, providerOptions, modelOptions, pick: { type: 'model', value: defaultModel.value } });
             if (route) submit({ ...route, thinking: 'default' }, 'model');
           }}><span>Default{defaultModel ? <small className="app-transient-metadata">{modelDisplayName(defaultModel.value, defaultModel.label)}</small> : null}</span></button>}
-        <div className="app-model-picker-list">{(view === 'all' ? visibleModels : shortModels).map(modelRow)}
+        <div className="app-model-picker-list">{[...(unlistedSelection ? [unlistedSelection] : []), ...(view === 'all' ? visibleModels : shortModels)].map(modelRow)}
           {!visibleModels.length ? <p className="app-model-picker-message">{query ? 'No models found.' : 'No models available.'}</p> : null}</div>
         {view !== 'all' && modelOptions.length > 5 ? <button type="button" className="app-transient-action-row app-model-picker-row" onClick={() => { setQuery(''); setView('all'); }}>More models<ChevronRight size={14} /></button> : null}
         <div className="app-model-picker-divider" />
-        <button type="button" className="app-transient-action-row app-model-picker-row app-model-picker-account" onClick={() => { setAccountModel(null); setView('provider'); }}>{account?.selectionLabel ?? account?.label ?? 'Choose account'}<ChevronRight size={14} /></button>
+        <button type="button" className="app-transient-action-row app-model-picker-row app-model-picker-account" onClick={() => { setAccountModel(null); setView('provider'); }}><span>{account?.selectionLabel ?? account?.label ?? 'Choose account'}{account?.usage
+          ? <small className="app-transient-metadata">{account.usage}</small> : null}</span><ChevronRight size={14} /></button>
       </>}
     </>}
     {error ? <ErrorLine className="m-1.5" action={retry ? { label: 'Try again', onClick: () => void apply(retry.route, retry.type), disabled: saving } : null}>

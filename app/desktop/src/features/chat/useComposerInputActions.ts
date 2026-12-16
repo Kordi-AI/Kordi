@@ -3,7 +3,7 @@ import { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from
 export { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from './composerConfigTarget';
 import { useCallback, useRef } from 'react';
 
-import { isOfferedChatGptModel } from '@/features/cloud/chatgptModelCatalog';
+import { isOfferedProviderModel } from '@/features/cloud/providerModels';
 import { isHostedOnlyAccountChoice } from '@/features/cloud/routeAccountChoice';
 import { registeredAccountChoices } from '@/features/cloud/hostedAccountRegistry';
 import { useHostedComposerRouting } from './useHostedComposerRouting';
@@ -310,7 +310,7 @@ export function useComposerInputActions({
     const currentModelId = currentSelection.model.slice(currentSelection.model.indexOf('/') + 1);
     const shouldSwitchModelForAuth = normalizedProviderId !== currentProviderId
       || providerId === 'openai-codex'
-      || (providerId === 'openai' && currentProviderId === 'openai' && !isOfferedChatGptModel(currentModelId));
+      || (providerId === 'openai' && currentProviderId === 'openai' && !isOfferedProviderModel('openai', currentModelId));
     if (shouldSwitchModelForAuth && nextModelValue && nextModelValue !== currentSelection.model) {
       await selectComposerValue(scope, 'model', nextModelValue, configTargetOverride);
       return;

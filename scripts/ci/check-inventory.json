@@ -15,6 +15,7 @@
         "shared/noto-emoji/**",
         "shared/digest/**",
         "shared/agent-targeting/**",
+        "shared/model-catalog/**",
         "package.json",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml"
@@ -106,6 +107,8 @@
         "shared/agent-targeting/**",
         "shared/artifacts/**",
         "shared/public-only/**",
+        "shared/model-catalog/**",
+        "experiments/omp-provider-routing/**",
         "Cargo.toml",
         "Cargo.lock"
       ],
@@ -173,6 +176,7 @@
         "shared/blob-emoji/**",
         "shared/chat-sync/**",
         "shared/public-only/**",
+        "shared/model-catalog/**",
         "Cargo.toml",
         "Cargo.lock"
       ],
@@ -192,6 +196,7 @@
         "app/ios/**",
         "shared/digest/**",
         "shared/agent-targeting/**",
+        "shared/model-catalog/**",
         "app/desktop/src-tauri/native/LivePhotos.swift",
         "app/desktop/tests/livePhotoNativeCheck.swift",
         "scripts/prepare-live-photo-test-assets.sh"

@@ -1,7 +1,19 @@
 {
-  "source": "@oh-my-pi/pi-catalog",
-  "version": "18.22.2",
+  "schema": 2,
+  "version": "d497a5bb287d5a77",
   "generatedBy": "experiments/omp-provider-routing/export-catalog.ts",
+  "sources": {
+    "@oh-my-pi/pi-catalog": "18.22.2",
+    "newerDescriptors": "19.6.1"
+  },
+  "exposeEfforts": [
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
   "thinkingProfiles": {
     "p1": {
       "efforts": [
@@ -1496,7 +1508,7 @@
     {
       "id": "anthropic",
       "name": "Anthropic (Claude Pro/Max)",
-      "defaultModel": "claude-opus-5-5",
+      "defaultModel": "claude-sonnet-5-5",
       "baseUrl": "https://api.anthropic.com",
       "api": "anthropic-messages",
       "auth": {
@@ -1531,27 +1543,10 @@
         "acceptsApiKeyMethod": true
       },
       "models": [
-        "claude-fable-5",
-        "claude-fable-5-1",
-        "claude-fable-5-2",
-        "claude-haiku-4-5",
-        "claude-haiku-4-5-20251001",
-        "claude-haiku-5-5",
-        "claude-mythos-5",
-        "claude-mythos-5-1",
-        "claude-mythos-5-2",
-        "claude-opus-4-5",
-        "claude-opus-4-5-20251101",
-        "claude-opus-4-6",
-        "claude-opus-4-7",
-        "claude-opus-4-8",
-        "claude-opus-5",
+        "claude-sonnet-5-5",
         "claude-opus-5-5",
-        "claude-sonnet-4-5",
-        "claude-sonnet-4-5-20250929",
-        "claude-sonnet-4-6",
-        "claude-sonnet-5",
-        "claude-sonnet-5-5"
+        "claude-fable-5-2",
+        "claude-haiku-5-5"
       ],
       "modelThinking": {
         "claude-fable-5": "p15",
@@ -1575,6 +1570,59 @@
         "claude-sonnet-4-6": "p6",
         "claude-sonnet-5": "p15",
         "claude-sonnet-5-5": "p15"
+      },
+      "order": [
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+        "claude-haiku-5-5"
+      ],
+      "families": [
+        {
+          "match": "^claude-(?<line>opus|sonnet|haiku|fable)-(?<version>\\d+(?:-\\d+)?)$",
+          "thinking": "p15"
+        }
+      ],
+      "listing": {
+        "closed": true
+      },
+      "modelInfo": {
+        "claude-sonnet-5-5": {
+          "name": "Claude Sonnet 5.5",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "claude-opus-5-5": {
+          "name": "Claude Opus 5.5",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "claude-fable-5-2": {
+          "name": "Claude Fable 5.2",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "claude-haiku-5-5": {
+          "name": "Claude Haiku 5.5",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
       }
     },
     {
@@ -9033,7 +9081,7 @@
     {
       "id": "openai",
       "name": "OpenAI",
-      "defaultModel": "gpt-5.5",
+      "defaultModel": "gpt-6.2-sol",
       "baseUrl": "https://api.openai.com/v1",
       "api": "openai-responses",
       "auth": {
@@ -9068,70 +9116,17 @@
         "acceptsApiKeyMethod": true
       },
       "models": [
-        "codex-mini-latest",
-        "daybreak-blue-latest",
-        "daybreak-red-latest",
-        "gpt-4",
-        "gpt-4-turbo",
-        "gpt-4.1",
-        "gpt-4.1-mini",
-        "gpt-4.1-nano",
-        "gpt-4o",
-        "gpt-4o-2024-05-13",
-        "gpt-4o-2024-08-06",
-        "gpt-4o-2024-11-20",
-        "gpt-4o-mini",
-        "gpt-5",
-        "gpt-5-chat-latest",
-        "gpt-5-codex",
-        "gpt-5-mini",
-        "gpt-5-nano",
-        "gpt-5-pro",
-        "gpt-5.1",
-        "gpt-5.1-chat-latest",
-        "gpt-5.1-codex",
-        "gpt-5.1-codex-max",
-        "gpt-5.1-codex-mini",
-        "gpt-5.2",
-        "gpt-5.2-chat-latest",
-        "gpt-5.2-codex",
-        "gpt-5.2-pro",
-        "gpt-5.3-chat-latest",
-        "gpt-5.3-codex",
-        "gpt-5.3-codex-spark",
-        "gpt-5.4",
-        "gpt-5.4-mini",
-        "gpt-5.4-nano",
-        "gpt-5.4-pro",
-        "gpt-5.5",
-        "gpt-5.5-pro",
-        "gpt-5.6",
-        "gpt-5.6-cyber",
-        "gpt-5.6-luna",
-        "gpt-5.6-luna-pro",
-        "gpt-5.6-sol",
-        "gpt-5.6-sol-pro",
-        "gpt-5.6-terra",
-        "gpt-5.6-terra-pro",
-        "gpt-6-astra",
-        "gpt-6-luna",
-        "gpt-6-sol",
-        "gpt-6.1-sol",
-        "gpt-6.1-terra",
-        "gpt-6.2-astra",
         "gpt-6.2-sol",
-        "gpt-daybreak-blue-latest",
-        "gpt-daybreak-red-latest",
-        "gpt-realtime-2.1",
-        "o1",
-        "o1-pro",
-        "o3",
-        "o3-deep-research",
-        "o3-mini",
-        "o3-pro",
-        "o4-mini",
-        "o4-mini-deep-research",
-        "gpt-6.3-astra"
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
       ],
       "modelThinking": {
         "codex-mini-latest": "p1",
@@ -9185,13 +9180,141 @@
         "o3-pro": "p1",
         "o4-mini": "p1",
         "o4-mini-deep-research": "p1",
+        "gpt-6-astra-healthcare": "p15",
+        "gpt-6.1-sol-healthcare": "p15",
+        "gpt-6.2-astra-healthcare": "p15",
+        "gpt-6.2-sol-healthcare": "p15",
         "gpt-6.3-astra": "p15"
+      },
+      "order": [
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ],
+      "families": [
+        {
+          "match": "^gpt-(?<version>\\d+(?:\\.\\d+)?)-(?<line>sol|astra|terra|luna)$",
+          "thinking": "p15"
+        }
+      ],
+      "listing": {
+        "closed": true
+      },
+      "modelInfo": {
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image",
+            "audio"
+          ]
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT-6.2 Astra",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.1-terra": {
+          "name": "GPT-6.1 Terra",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT-6.1 Sol",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-astra": {
+          "name": "GPT-6 Astra",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-sol": {
+          "name": "GPT-6 Sol",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-luna": {
+          "name": "GPT-6 Luna",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-sol": {
+          "name": "GPT-5.6 Sol",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-terra": {
+          "name": "GPT-5.6 Terra",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-luna": {
+          "name": "GPT-5.6 Luna",
+          "context": 1050000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
       }
     },
     {
       "id": "openai-codex",
       "name": "ChatGPT Plus/Pro (Codex Subscription)",
-      "defaultModel": "gpt-5.5",
+      "defaultModel": "gpt-6.2-sol",
       "baseUrl": "https://chatgpt.com/backend-api",
       "api": "openai-codex-responses",
       "auth": {
@@ -9226,18 +9349,17 @@
         "acceptsApiKeyMethod": false
       },
       "models": [
-        "gpt-5.6-luna",
-        "gpt-5.6-sol",
-        "gpt-5.6-terra",
-        "gpt-6-astra",
-        "gpt-6-luna",
-        "gpt-6-sol",
-        "gpt-6.1-sol",
-        "gpt-daybreak-blue-latest",
         "gpt-6.2-sol",
         "gpt-6.3-astra",
         "gpt-6.2-astra",
-        "gpt-6.1-terra"
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
       ],
       "modelThinking": {
         "gpt-5.6-luna": "p15",
@@ -9248,10 +9370,134 @@
         "gpt-6-sol": "p15",
         "gpt-6.1-sol": "p15",
         "gpt-daybreak-blue-latest": "p15",
-        "gpt-6.2-sol": "p15",
-        "gpt-6.3-astra": "p15",
+        "gpt-6.1-terra": "p15",
         "gpt-6.2-astra": "p15",
-        "gpt-6.1-terra": "p15"
+        "gpt-6.2-sol": "p15",
+        "gpt-6.3-astra": "p15"
+      },
+      "order": [
+        "gpt-6.2-sol",
+        "gpt-6.3-astra",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ],
+      "families": [
+        {
+          "match": "^gpt-(?<version>\\d+(?:\\.\\d+)?)-(?<line>sol|astra|terra|luna)$",
+          "thinking": "p15"
+        }
+      ],
+      "listing": {
+        "closed": true
+      },
+      "modelInfo": {
+        "gpt-6.2-sol": {
+          "name": "GPT-6.2 Sol",
+          "context": 500000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.3-astra": {
+          "name": "GPT-6.3 Astra",
+          "context": 272000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image",
+            "audio"
+          ]
+        },
+        "gpt-6.2-astra": {
+          "name": "GPT-6.2 Astra",
+          "context": 272000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.1-terra": {
+          "name": "GPT-6.1 Terra",
+          "context": 500000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6.1-sol": {
+          "name": "GPT-6.1 Sol",
+          "context": 500000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-astra": {
+          "name": "GPT-6 Astra",
+          "context": 272000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-sol": {
+          "name": "GPT-6 Sol",
+          "context": 272000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-6-luna": {
+          "name": "GPT-6 Luna",
+          "context": 272000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-sol": {
+          "name": "GPT-5.6 Sol",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-terra": {
+          "name": "GPT-5.6 Terra",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        },
+        "gpt-5.6-luna": {
+          "name": "GPT-5.6 Luna",
+          "context": 1000000,
+          "maxOutput": 128000,
+          "input": [
+            "text",
+            "image"
+          ]
+        }
       }
     },
     {

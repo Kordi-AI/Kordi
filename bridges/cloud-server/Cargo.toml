@@ -21,6 +21,7 @@ path = "src/lib.rs"
 
 [dependencies]
 kordi-human-simulator.workspace = true
+kordi-model-catalog.workspace = true
 kordi-tools.workspace = true
 serde.workspace = true
 serde_json.workspace = true

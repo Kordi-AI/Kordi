@@ -129,10 +129,12 @@ pub fn routes(state: Arc<ServerState>) -> Router {
         )
         .with_state(state.clone());
 
-    let public_catalog = Router::new().route(
-        "/v1/cloud/agent-provider-auth/catalog",
-        get(test_route::provider_catalog),
-    );
+    let public_catalog = Router::new()
+        .route("/v1/cloud/model-catalog", get(model_catalog::catalog))
+        .route(
+            "/v1/cloud/agent-provider-auth/catalog",
+            get(model_catalog::catalog),
+        );
 
     user_routes
         .merge(provider_auth_routes::routes(state))
@@ -434,6 +436,7 @@ async fn lookup_cloud_agent_run_for_request(
 
 mod auth_snapshots;
 mod desktop_routes;
+mod model_catalog;
 mod provider_auth_routes;
 mod runner_memory;
 mod test_route;

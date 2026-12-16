@@ -16,7 +16,7 @@ The run-route bridge lives in `bridges/cloud-server/src/cloud_agent_runtime/prov
 
 ### Pinned catalog
 
-`shared/omp-catalog/omp-provider-catalog.json` is a checked-in snapshot of `@oh-my-pi/pi-catalog@18.22.2`. It contains 86 provider rows, including 79 with text models. The four newer ChatGPT subscription models and GPT-6.3 Astra on the OpenAI API use the 19.6.1 catalog as described in the [catalog source notes](../shared/omp-catalog/README.md). The login-only `openai-codex-device` row stores its credential under `openai-codex`.
+`shared/model-catalog/catalog.json` is the model catalog, generated from `@oh-my-pi/pi-catalog@18.22.2` and Kordi's curated overlay. It contains 86 provider rows, including 79 with text models. OpenAI, ChatGPT and Anthropic models the pinned catalog lacks come from the newer pi-catalog, as described in the [model catalog notes](../shared/model-catalog/README.md). The login-only `openai-codex-device` row stores its credential under `openai-codex`.
 
 Each provider row carries top-level `baseUrl` and `api` (`string | null`): the base URL and OMP transport `api` kind of its default bundled text model, which is where a claimed credential for that row is sent. `baseUrl` is `null` when OMP only has a template (`{region}`, `<account>`) or a non-https scheme, so nothing guesses a host.
 

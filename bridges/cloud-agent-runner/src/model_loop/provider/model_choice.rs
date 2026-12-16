@@ -82,7 +82,17 @@ pub(super) fn default_thinking_for_model(provider: &str, model: &str) -> Option<
     (provider == "anthropic" && model == ANTHROPIC_DEFAULT_MODEL).then_some("medium")
 }
 
+/// Kordi's curated default from the model catalog for OpenAI, ChatGPT and
+/// Claude; the table below for every other provider.
 pub(super) fn default_model_for_provider(provider: &str) -> &'static str {
+    let catalog = kordi_model_catalog::Catalog::bundled();
+    if let Some(model) = catalog
+        .provider(provider)
+        .filter(|entry| entry.order.is_some())
+        .and_then(|entry| entry.default_model.as_deref())
+    {
+        return model;
+    }
     match provider {
         "anthropic" => ANTHROPIC_DEFAULT_MODEL,
         "openai-codex" => OPENAI_CODEX_DEFAULT_MODEL,

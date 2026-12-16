@@ -3,8 +3,8 @@
 //! Every credential below is synthetic.
 
 use super::omp_worker::{
-    mock_worker, synthetic_catalog, MockWorker, WorkerCall, EXPIRED_MODEL, OUTAGE_KEY,
-    REJECTED_KEY, REJECTED_MODEL, UNSUPPORTED_MODEL,
+    mock_worker, MockWorker, WorkerCall, EXPIRED_MODEL, OUTAGE_KEY, REJECTED_KEY, REJECTED_MODEL,
+    UNSUPPORTED_MODEL,
 };
 use super::*;
 
@@ -349,7 +349,10 @@ async fn omp_route_endpoints_keep_the_catalog_public_and_runs_authenticated() {
         .await
         .unwrap();
     assert_eq!(catalog.status(), StatusCode::OK);
-    assert_eq!(read_json(catalog).await, synthetic_catalog());
+    assert_eq!(
+        read_json(catalog).await,
+        serde_json::from_str::<Value>(kordi_model_catalog::Catalog::bundled_json()).unwrap()
+    );
 
     let (status, text) = request_test_route(&router, None, "profile:work", CODEX_MODEL).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{text}");

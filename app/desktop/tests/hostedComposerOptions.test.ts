@@ -15,7 +15,7 @@ import {
 } from '../src/features/chat/hostedComposerOptions';
 import { composerRouteDecision } from '../src/features/chat/useHostedComposerRouting';
 import { preferredModelValueForProviderFromOptions } from '../src/features/chat/useComposerViewModel';
-import { CHATGPT_DEFAULT_MODEL, CHATGPT_MODEL_ORDER } from '../src/features/cloud/chatgptModelCatalog';
+import { catalogChoice } from '../src/features/cloud/modelCatalogChoices';
 import { hostedAccountsFromSnapshots } from '../src/features/cloud/hostedAccounts';
 import { setHostedAccountChoices, setLocalAccountChoices } from '../src/features/cloud/hostedAccountRegistry';
 import { isHostedOnlyAccountChoice } from '../src/features/cloud/routeAccountChoice';
@@ -25,6 +25,8 @@ import { resolveComposerModelSelection } from '../src/kordi-app/components/compo
 import { chatHasConnectedProvider, collaborationAuthDisplayName } from '../src/pages/chatsPage.model';
 import type { CloudProviderAuthSnapshot } from '../src/features/cloud/cloudAgentRuntimeTypes';
 import type { DesktopAuthState } from '../src/kordi-app/types';
+
+const chatGpt = catalogChoice('openai-codex')!;
 
 function snapshot(authChoice: string, label: string, provider: string, modelHint: string | null, overrides: Partial<CloudProviderAuthSnapshot> = {}): CloudProviderAuthSnapshot {
   return { snapshotId: `snap_${label}`, provider, authChoice, label, modelHint, createdAt: '2026-01-01T00:00:00Z', revokedAt: null, ...overrides };
@@ -102,7 +104,7 @@ test('a hosted account offers its stored model plus its catalog models; Custom A
   assert.deepEqual(account('Research').models, entry('cerebras').models);
   // Team stores GPT-5.5, which Kordi no longer offers for ChatGPT: it lists only the offered models and opens with the default.
   assert.equal(account('Team').model, null);
-  assert.deepEqual(account('Team').models, [...CHATGPT_MODEL_ORDER]);
+  assert.deepEqual(account('Team').models, [...chatGpt.models]);
   const models = hostedModelOptions(accounts);
   assert.ok(models.some((option) => option.value === 'custom/deepseek-chat'));
   assert.ok(models.some((option) => option.value === `cerebras/${cerebrasDefault}`));
@@ -130,7 +132,7 @@ test('hosted model options carry the OMP catalog thinking levels for each model'
 test('choosing a hosted account applies its Kordi Cloud route; its stored model or the catalog default', () => {
   assert.deepEqual(hostedRouteForChoice(account('bai')), { model: 'custom/deepseek-chat', authProvider: 'custom', authChoice: 'cloud-api-key:bai', thinking: null });
   assert.deepEqual(hostedRouteForChoice(account('Research'), { catalog }), { model: `cerebras/${cerebrasDefault}`, authProvider: 'cerebras', authChoice: 'cloud-api-key:research', thinking: null });
-  assert.equal(hostedRouteForChoice(account('Team'), { model: 'openai-codex/not-a-model' })?.model, `openai-codex/${CHATGPT_DEFAULT_MODEL}`,
+  assert.equal(hostedRouteForChoice(account('Team'), { model: 'openai-codex/not-a-model' })?.model, `openai-codex/${chatGpt.defaultModel}`,
     'a stored model Kordi no longer offers gives way to the default');
   assert.equal(hostedRouteForChoice(account('Old laptop')), null, 'an account that needs reconnecting cannot run');
   for (const label of ['bai', 'Research', 'Team']) assert.equal(routeRunsOnKordiCloud(hostedRouteForChoice(account(label), { catalog })), true, label);
@@ -211,7 +213,7 @@ test('a new chat with a legacy OpenAI model resolves the saved ChatGPT account a
     selectedThinking: 'medium',
   });
   // A model Kordi no longer offers for ChatGPT resolves to the account's default model.
-  for (const [selectedModel, model] of [['openai/gpt-5.6-sol', 'gpt-5.6-sol'], ['openai/gpt-5.5', CHATGPT_DEFAULT_MODEL], ['openai-codex/gpt-5.5', CHATGPT_DEFAULT_MODEL]]) {
+  for (const [selectedModel, model] of [['openai/gpt-5.6-sol', 'gpt-5.6-sol'], ['openai/gpt-5.5', chatGpt.defaultModel], ['openai-codex/gpt-5.5', chatGpt.defaultModel]]) {
     const route = resolve(selectedModel);
     assert.deepEqual(route, { model: `openai-codex/${model}`, authProvider: 'openai-codex', authChoice: team.authChoice, thinking: 'medium' });
     assert.equal(routeRunsOnKordiCloud(route), true);
@@ -222,7 +224,7 @@ test('a new chat with a legacy OpenAI model resolves the saved ChatGPT account a
       hasAnyDesktopAuth: routeRunsOnKordiCloud(route),
     }), false, 'a new hosted chat must reach dispatch instead of emitting No provider configured');
   }
-  assert.equal(resolve('openai/unavailable-model')?.model, `openai-codex/${CHATGPT_DEFAULT_MODEL}`, 'a stale model uses this hosted provider’s available default');
+  assert.equal(resolve('openai/unavailable-model')?.model, `openai-codex/${chatGpt.defaultModel}`, 'a stale model uses this hosted provider’s available default');
   assert.equal(resolve('openai/gpt-5.5', []), null, 'no route without a saved account');
   assert.equal(resolve('openai-codex/gpt-5.5', [openAiAuth, ...authOptions], openAiState)?.authChoice, team.authChoice, 'an active hosted choice wins over local auth');
 });

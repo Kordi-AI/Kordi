@@ -10,13 +10,15 @@ import {
   withKnownLoginMethods,
   type OmpCatalog,
 } from '../src/kordi-app/auth/ompCatalog';
-import { CHATGPT_DEFAULT_MODEL, CHATGPT_MODEL_ORDER } from '../src/features/cloud/chatgptModelCatalog';
+import { catalogChoice } from '../src/features/cloud/modelCatalogChoices';
 import { BUNDLED_CATALOG_FALLBACK_NOTICE, CATALOG_UNAVAILABLE_NOTICE, loadAuthOmpCatalog } from '../src/kordi-app/auth/useAuthOmpCatalog';
 import type { CloudProviderAuthSnapshot } from '../src/features/cloud/cloudAgentRuntimeTypes';
 import type { DesktopAuthOption, DesktopAuthProvider, DesktopAuthState } from '../src/kordi-app/types';
 
+const chatGpt = catalogChoice('openai-codex')!;
+
 const pinnedPayload = JSON.parse(readFileSync(
-  new URL('../../../shared/omp-catalog/omp-provider-catalog.json', import.meta.url),
+  new URL('../../../shared/model-catalog/catalog.json', import.meta.url),
   'utf8',
 )) as { version: string; providers: Array<{ id: string; models: string[]; auth: { name: string } }> };
 
@@ -86,11 +88,10 @@ test('one OpenAI row spans ChatGPT sign-in and API keys, each offering the ChatG
   assert.equal(openAi?.label, 'OpenAI');
   assert.deepEqual(openAi?.methods.map((method) => [method.mode, method.providerId]), [['oauth', 'openai-codex'], ['api-key', 'openai']]);
   assert.deepEqual(openAi?.methods.map((method) => method.options.map((option) => option.label)), [['Work'], ['Billing key']]);
-  // The pinned catalog lists other OpenAI models; only Kordi's ChatGPT set is offered, in its order.
-  assert.ok(pinnedPayload.providers.find((entry) => entry.id === 'openai')?.models.includes('gpt-5.5'));
-  assert.deepEqual(openAi?.methods[0].modelIds, [...CHATGPT_MODEL_ORDER]);
-  assert.deepEqual(openAi?.methods[1].modelIds, [...CHATGPT_MODEL_ORDER]);
-  assert.deepEqual(openAi?.methods.map((method) => method.defaultModelId), [CHATGPT_DEFAULT_MODEL, CHATGPT_DEFAULT_MODEL]);
+  // The catalog lists only the ChatGPT set Kordi offers, in its order, for both sign-ins.
+  assert.deepEqual(openAi?.methods[0].modelIds, [...chatGpt.models]);
+  assert.deepEqual(openAi?.methods[1].modelIds, [...chatGpt.models]);
+  assert.deepEqual(openAi?.methods.map((method) => method.defaultModelId), [chatGpt.defaultModel, chatGpt.defaultModel]);
 });
 
 test('an overlapping provider takes its name, models, and auth policy from OMP', () => {

@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import { bundledProviderCatalog, catalogResponseBody, createWorkerFetch, hasWorkerBearer, runLiveHostedTurn } from './live-server';
-import { LoginSessionManager, ompLoginRegistry } from './login-sessions';
+import { accountRouteModel, bundledProviderCatalog, hasWorkerBearer, runLiveHostedTurn } from './live-server';
 import { providerModel } from './provider-models';
 import { documentationAsPublic } from './network-test-fixtures';
 
@@ -125,15 +124,25 @@ test('custom hosted route reports a DNS rebind as an endpoint failure without se
   expect(sent).toBe(0);
 });
 
-test('catalog route serves one cached body for the process lifetime', async () => {
-  const fetchWorker = createWorkerFetch('synthetic-token', new LoginSessionManager({
-    registry: ompLoginRegistry(async () => { throw new Error('unused'); }),
-  }));
-  const first = await fetchWorker(new Request('http://worker/catalog'));
-  const second = await fetchWorker(new Request('http://worker/catalog'));
-  expect(first.headers.get('content-type')).toContain('application/json');
-  const body = await first.text();
-  expect(await second.text()).toBe(body);
-  expect(body).toBe(catalogResponseBody());
-  expect((JSON.parse(body) as { providers: unknown[] }).providers).toHaveLength(bundledProviderCatalog().length);
+test('a route test for a live-only model uses the requested id and its bundled transport', async () => {
+  for (const [provider, id, api] of [
+    ['openai', 'gpt-9.9-sol', 'openai-responses'],
+    ['anthropic', 'claude-opus-9-9', 'anthropic-messages'],
+    ['google', 'gemini-99-pro', 'google-generative-ai'],
+  ]) {
+    const material = { provider, authChoice: 'cloud-api-key:a', payload: { apiKey: 'synthetic' } };
+    const reply = provider === 'google'
+      ? { models: [{ name: 'models/' + id, supportedGenerationMethods: ['generateContent'] }] }
+      : { data: [{ id, type: 'model' }] };
+    const fetch = (async () => Response.json(reply)) as unknown as typeof globalThis.fetch;
+    expect(await accountRouteModel(material, id, { fetch })).toMatchObject({ provider, id, api });
+    expect(await accountRouteModel(material, id.replace('9', '8'), { fetch })).toBeUndefined();
+  }
+});
+
+test('a ChatGPT sign-in saved under OpenAI retains the ChatGPT transport for live models', async () => {
+  const material = { provider: 'openai', authChoice: 'profile:codex', payload: { apiMode: 'openai-codex-oauth', accessToken: 'synthetic' } };
+  const id = 'gpt-9.9-astra';
+  const fetch = (async () => Response.json({ models: [{ slug: id, display_name: id, visibility: 'list', priority: 1 }] })) as unknown as typeof globalThis.fetch;
+  expect(await accountRouteModel(material, id, { fetch })).toMatchObject({ provider: 'openai-codex', id, api: 'openai-codex-responses' });
 });

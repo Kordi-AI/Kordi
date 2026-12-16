@@ -3,6 +3,7 @@ import { catalogModelThinkingLevels } from '@/features/cloud/modelThinkingLevels
 import {
   catalogDefaultModel, isOfferedProviderModel, offeredModelOrder, orderOfferedModels, providerDefaultModel, withProviderDefaultModels,
 } from '@/features/cloud/providerModels';
+import { accountUsageText } from '@/features/cloud/accountUsageText';
 import { routeRunsOnKordiCloud } from '@/features/cloud/cloudAgentRuntimeRoute';
 import type { HostedAccount } from '@/features/cloud/hostedAccounts';
 import { DEVICE_ACTIVE_CHOICES, hasHostedOnlyPrefix } from '@/features/cloud/routeAccountChoice';
@@ -13,8 +14,9 @@ import { normalizeComposerProviderId } from '@/kordi-app/components/composerMode
 import type { DesktopChatMessageRoute } from '@/lib/desktop';
 
 // The composer lists every saved account the provider page lists, with its
-// stored model and, outside Custom API, the models in the pinned OMP catalog.
-// A Custom API endpoint serves only the model its account stores.
+// stored model and, outside Custom API, the models the server read for the
+// account, or the model catalog's models until it has. A Custom API endpoint
+// serves only the model its account stores.
 
 export const CUSTOM_ROUTE_PROVIDER = 'custom';
 export const SAVED_ACCOUNT_METHOD_LABEL = 'Saved account';
@@ -28,7 +30,15 @@ export function isCustomRouteModel(model: string) {
 }
 
 /** A hosted account with the provider id and models its routes use. */
-export type HostedRouteAccount = HostedAccount & { providerId: string; providerLabel: string; models: string[] };
+export type HostedRouteAccount = HostedAccount & {
+  providerId: string;
+  providerLabel: string;
+  models: string[];
+  /** Offered models Kordi has not curated yet. */
+  newModels?: string[];
+  /** Efforts by model, as the server merged them for this account. */
+  modelEfforts?: Record<string, string[]>;
+};
 
 function catalogProviderId(account: HostedAccount, ids: ReadonlySet<string>) {
   if (account.provider === CUSTOM_ROUTE_PROVIDER) return CUSTOM_ROUTE_PROVIDER;
@@ -57,18 +67,25 @@ export function hostedRouteAccounts(
     const providerId = catalogProviderId(account, ids);
     const entry = catalog.find((item) => item.id === providerId);
     const custom = providerId === CUSTOM_ROUTE_PROVIDER;
-    const models = custom ? [] : entry?.models ?? [];
+    // The server's rows for this account: the models it can use now, in picker order.
+    const rows = custom ? null : account.listing?.models ?? null;
+    const models = custom ? [] : rows?.map((row) => row.id) ?? entry?.models ?? [];
     // A ChatGPT or Claude account whose stored model Kordi no longer offers opens with the default.
     const limited = Boolean(offeredModelOrder(providerId));
-    const model = !limited ? account.model
-      : account.model && isOfferedProviderModel(providerId, account.model) ? account.model.trim().toLowerCase() : null;
-    const offeredModels = [...new Set([model, ...models].filter((item): item is string => Boolean(item)))];
+    const stored = account.model?.trim().toLowerCase() ?? null;
+    const preferred = limited ? stored : account.model;
+    const model = rows ? models.find((id) => id === preferred) ?? null
+      : limited && preferred && !isOfferedProviderModel(providerId, preferred) ? null : preferred;
+    const offeredModels = rows ? models : [...new Set([model, ...models].filter((item): item is string => Boolean(item)))];
+    const order = entry?.order ?? null;
     return {
       ...account,
       model,
       providerId,
       providerLabel: custom ? 'Custom API' : providerShortName(ompProviderName(providerId, entry)),
-      models: orderOfferedModels(providerId, offeredModels),
+      models: rows ? offeredModels : orderOfferedModels(providerId, offeredModels),
+      newModels: rows ? rows.filter((row) => row.new).map((row) => row.id) : order ? models.filter((id) => !order.includes(id)) : [],
+      ...(rows ? { modelEfforts: Object.fromEntries(rows.filter((row) => row.efforts.length > 0).map((row) => [row.id, row.efforts])) } : {}),
     };
   });
 }
@@ -76,7 +93,11 @@ export function hostedRouteAccounts(
 /** The model a hosted account opens with: its stored model while it still lists it, else its provider's default. */
 function accountDefaultModel(account: HostedRouteAccount, catalog?: OmpCatalogEntry[]) {
   const stored = account.model && account.models.includes(account.model) ? account.model : null;
-  return stored ?? providerDefaultModel(account.providerId, account.models, catalogDefaultModel(catalog, account.providerId));
+  if (stored) return stored;
+  if (account.listing && account.providerId !== CUSTOM_ROUTE_PROVIDER) {
+    return account.models.find((id) => id === account.listing?.defaultModel && !account.newModels?.includes(id)) ?? null;
+  }
+  return providerDefaultModel(account.providerId, account.models, catalogDefaultModel(catalog, account.providerId));
 }
 
 /**
@@ -102,7 +123,8 @@ export function hostedModelOptions(accounts: HostedRouteAccount[], catalog?: Omp
       options.push({
         value, label: model, detail: account.providerLabel,
         provider: normalizeComposerProviderId(account.providerId), providerLabel: account.providerLabel,
-        thinkingLevels: hostedThinkingLevels(account.providerId, model, catalog),
+        thinkingLevels: account.modelEfforts?.[model] ?? hostedThinkingLevels(account.providerId, model, catalog),
+        ...(account.newModels?.includes(model) ? { isNew: true } : {}),
       });
     }
   }
@@ -119,6 +141,9 @@ export function hostedProviderOptions(accounts: HostedRouteAccount[], activeChoi
     selectionLabel: `${account.providerLabel} • ${account.label}`,
     active: account.authChoice === activeChoice,
     hosted: true,
+    usage: account.needsReconnect ? null : accountUsageText(account.listing?.usage),
+    ...(account.listing && account.providerId !== CUSTOM_ROUTE_PROVIDER ? { listedModels: account.models } : {}),
+    ...(account.listing?.unavailable.length ? { unavailableModels: account.listing.unavailable } : {}),
     ...(account.needsReconnect ? { disabled: true, disabledReason: RECONNECT_ACCOUNT_REASON } : {}),
   }));
 }

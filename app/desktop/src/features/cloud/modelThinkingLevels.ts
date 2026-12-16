@@ -1,4 +1,3 @@
-import { CHATGPT_MODEL_ORDER } from '@/features/cloud/chatgptModelCatalog';
 import type { OmpCatalogEntry } from '@/kordi-app/auth/ompCatalog';
 import { normalizeComposerProviderId } from '@/kordi-app/components/composerModelSelection';
 
@@ -16,12 +15,6 @@ function familyModelId(modelId: string) {
   return modelId.replace(/^(.*?\d+)\.\d+(?=-|$)/, '$1');
 }
 
-/** Offered ChatGPT models of the same tier, newest first: gpt-6.1-terra can use gpt-5.6-terra. */
-function chatGptTierModelIds(family: string, modelId: string) {
-  const tier = family === 'openai' ? /-(sol|astra|terra|luna)$/.exec(modelId)?.[1] : null;
-  return tier ? CHATGPT_MODEL_ORDER.filter((id) => id.endsWith(`-${tier}`)) : [];
-}
-
 /** The catalog's efforts for a provider's model, or null when the catalog does not know it. */
 export function catalogModelThinkingLevels(
   catalog: readonly OmpCatalogEntry[] | null | undefined,
@@ -36,7 +29,7 @@ export function catalogModelThinkingLevels(
     ...catalog.filter((entry) => entry.id !== id && providerFamily(entry.id) === family),
   ];
   const model = modelId.trim().toLowerCase();
-  for (const candidate of [...new Set([model, familyModelId(model), ...chatGptTierModelIds(family, model)])]) {
+  for (const candidate of [...new Set([model, familyModelId(model)])]) {
     for (const entry of entries) {
       const efforts = entry.modelThinking?.[candidate]?.efforts;
       if (efforts?.length) return [...efforts];

@@ -35,9 +35,9 @@ async function main() {
 
   assertNoSecrets(output, '$');
 
-  const outDir = path.join(import.meta.dir, '../../shared/omp-catalog');
+  const outDir = path.join(import.meta.dir, '../../shared/model-catalog');
   await mkdir(outDir, { recursive: true });
-  const outPath = path.join(outDir, 'omp-provider-catalog.json');
+  const outPath = path.join(outDir, 'catalog.json');
   await Bun.write(outPath, `${JSON.stringify(output, null, 2)}\n`);
 
   const withModels = output.providers.filter((provider) => provider.models.length > 0).length;

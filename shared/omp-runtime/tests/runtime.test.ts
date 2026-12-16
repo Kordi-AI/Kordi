@@ -31,6 +31,20 @@ const textChunks = (text: string) => [
   { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 } },
 ];
 
+test('an account-only model uses the runner transport without substituting a bundled id', async () => {
+  const { request, requests } = await fixture(() => textChunks('Live model.'));
+  const id = 'gpt-9.9-astra';
+  request.model = { ...request.model, id, contextWindow: 272000, maxTokens: 128000 };
+  const host = { event() {}, tool: async () => { throw Error('unexpected tool'); } };
+  const result = await runTurn(request, host, new AbortController().signal);
+  expect(result.text).toBe('Live model.');
+  expect(requests.map((body) => body.model)).toEqual([id]);
+
+  delete request.model.baseUrl;
+  await expect(runTurn(request, host, new AbortController().signal)).rejects.toThrow('explicit provider transport');
+  expect(requests).toHaveLength(1);
+});
+
 test('real OMP loop uses the exact route and emits progress before final text', async () => {
   const { request, requests } = await fixture((_, req) => {
     expect(req.headers.get('authorization')).toBe('Bearer synthetic-test-key');
