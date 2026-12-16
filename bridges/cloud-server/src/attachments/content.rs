@@ -145,8 +145,7 @@ async fn stream_object(
             headers.insert(header::CONTENT_TYPE, header_value);
         }
     }
-    let length =
-        object_content_length.or_else(|| size_bytes.and_then(|value| u64::try_from(value).ok()));
+    let length = response_length(object_status, object_content_length, size_bytes);
     if let Some(length) = length {
         if let Ok(header_value) = HeaderValue::from_str(&length.to_string()) {
             headers.insert(header::CONTENT_LENGTH, header_value);
@@ -164,6 +163,19 @@ async fn stream_object(
         StatusCode::from_u16(object_status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     *response.headers_mut() = headers;
     never_render(response)
+}
+
+// Only a full response can inherit the stored object's length. A chunked
+// range or error body can be much shorter, so let the transport frame it.
+fn response_length(
+    status: reqwest::StatusCode,
+    body_length: Option<u64>,
+    object_size: Option<i64>,
+) -> Option<u64> {
+    match (status, body_length) {
+        (reqwest::StatusCode::OK, None) => object_size.and_then(|size| u64::try_from(size).ok()),
+        _ => body_length,
+    }
 }
 
 /// Adds the headers that stop a browser from running stored bytes as a page
@@ -190,7 +202,18 @@ mod tests {
     use axum::http::StatusCode;
     use axum::response::IntoResponse;
 
-    use super::never_render;
+    use super::{never_render, response_length};
+
+    #[test]
+    fn only_full_object_responses_fall_back_to_the_stored_length() {
+        use reqwest::StatusCode as Upstream;
+        assert_eq!(response_length(Upstream::OK, None, Some(900)), Some(900));
+        assert_eq!(response_length(Upstream::OK, None, Some(-1)), None);
+        for status in [Upstream::PARTIAL_CONTENT, Upstream::RANGE_NOT_SATISFIABLE] {
+            assert_eq!(response_length(status, None, Some(900)), None);
+            assert_eq!(response_length(status, Some(2), Some(900)), Some(2));
+        }
+    }
 
     #[test]
     fn content_answers_are_never_rendered_as_a_page() {
