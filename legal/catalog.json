@@ -14,7 +14,7 @@
     "legal/public-contact-hashes.json": "43ac003e44fc933f66b8c2b55301ed8dbf737e65aeb10930127a1c6d3f3e6e71",
     "app/desktop/package.json": "919f616431702d494e91afeb06039a1f2838791103b6031aeef8e3542d591b98",
     "app/web/package.json": "4dc036bf9c8d5ca0b15fc6e136d386bd9bd75e401f62ba3321f38eedd583cf02",
-    "legal/runtime-relink-verification.json": "6939e1c898e464fb694d164021bd17f1acdd4e7bd41ee7fdd2259dd8be389ae3",
+    "legal/runtime-relink-verification.json": "033067ffb17264d60ec1e11ec5c3d0b8a9ea9dc56daa32e1da405c0a2c71b8e9",
     "legal/runtime-bundle-review.json": "b3d0e6ec74309e5c4edace6b0f20becaca37d43e25c91b6808f956fc9bf412a9",
     "deploy/minio/Dockerfile.server": "fe4e8d79b1bcd1663bddc367d48870f924c4a26f9784068ed99deb28153a5b00",
     "deploy/minio/Dockerfile.client": "3624200200b5270fa8a6fd86f0b29b811d6bcf1f9fb37d49766c060bee07333d",
