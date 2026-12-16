@@ -56,6 +56,7 @@ export function chatDiscussionPane({
   return (
     <MessageSeenByProvider isGroup={conversationIsGroupChat(activeConv)} participants={activeConv.canonicalParticipants}>
     <ChatThreadPanel
+      key={activeConv.id}
       conversation={activeConv}
       thread={activeThread}
       navigationMessageId={loadedThreadPage?.target}
@@ -86,9 +87,6 @@ export function chatDiscussionPane({
           { action: 'thread', source },
         );
       }}
-      saveAttachments={composer.saveDesktopAttachments}
-      saveAttachmentPaths={composer.saveDesktopAttachmentPaths}
-      removeStagedAttachment={composer.removeChatComposerAttachment}
       isNativeShell={isNativeShell}
       accountId={accountId}
       readCursors={threadReadStatus.reads}

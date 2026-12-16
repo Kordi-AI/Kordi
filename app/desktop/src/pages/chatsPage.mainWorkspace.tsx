@@ -242,7 +242,7 @@ export function ChatMainWorkspace({
         {models.destinations.value === 'messages' ? (
           <div
             id="chat-main-messages-panel"
-            className="app-chat-theme-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            className="app-chat-theme-surface relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
             role="tabpanel"
             aria-labelledby="chat-main-messages-tab"
             data-chat-destination-page="messages"
@@ -393,7 +393,7 @@ export function ChatMainWorkspace({
                   >
                     <ToolApprovalPrompts />
                     <ProactiveOfferPrompt conversation={activeConv} accountId={session.cloudAccount?.accountId} />
-                    <MainComposer
+                    <MainComposer key={activeConv.id}
                       conversation={activeConv}
                       cloudAccountId={session.cloudAccount?.accountId}
                       composer={composer}

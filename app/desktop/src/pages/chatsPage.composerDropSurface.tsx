@@ -1,62 +1,66 @@
-import { useState, type ReactNode } from 'react';
-
-import { cn } from '@/lib/utils';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Upload } from 'lucide-react';
+import { ErrorLine } from '@/components/ui/ErrorLine';
+import { isEmptyChatSelectionId } from '@/features/chat/draftSessions';
+import { chatDropPane, registerChatDropTarget } from '@/features/chat/chatFileDrop';
 
 export function ComposerDropSurface({
   children,
+  sessionId,
   saveDesktopAttachments,
+  saveDesktopAttachmentPaths,
   disabled = false,
+  'data-companion-composer-footer': companion,
 }: {
   children: ReactNode;
-  saveDesktopAttachments: (files: File[]) => Promise<unknown>;
+  sessionId?: string;
+  saveDesktopAttachments: (files: File[], signal: AbortSignal) => Promise<unknown>;
+  saveDesktopAttachmentPaths?: (paths: string[], signal: AbortSignal) => Promise<unknown>;
   disabled?: boolean;
+  'data-companion-composer-footer'?: 'true';
 }) {
-  const [isFileDropActive, setIsFileDropActive] = useState(false);
+  const shell = useRef<HTMLDivElement>(null);
+  const [activePane, setActivePane] = useState<HTMLElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const handlers = useRef({ saveDesktopAttachments, saveDesktopAttachmentPaths });
+  useLayoutEffect(() => {
+    handlers.current = { saveDesktopAttachments, saveDesktopAttachmentPaths };
+  });
+  useLayoutEffect(() => {
+    const pane = shell.current && chatDropPane(shell.current);
+    if (!pane || disabled || !sessionId || isEmptyChatSelectionId(sessionId)) return;
+    const controller = new AbortController();
+    registerChatDropTarget(pane, {
+      signal: controller.signal,
+      highlight: active => setActivePane(active ? pane : null),
+      files: files => {
+        setError(null);
+        void handlers.current.saveDesktopAttachments(files, controller.signal);
+      },
+      paths: paths => {
+        setError(null);
+        void handlers.current.saveDesktopAttachmentPaths?.(paths, controller.signal);
+      },
+      error: setError,
+    });
+    return () => controller.abort();
+  }, [disabled, sessionId]);
 
   return (
-    <div
-      className={cn(
-        'app-composer-shell relative rounded-[26px] p-3',
-        isFileDropActive && 'ring-2 ring-sky-400/55 ring-offset-2 ring-offset-transparent',
+    <div ref={shell} className="app-composer-shell relative rounded-[26px] p-3" data-companion-composer-footer={companion}>
+      {activePane && createPortal(
+        <div role="status" className="pointer-events-none absolute inset-2.5 z-30 grid place-items-center rounded-[18px] border-[1.5px] border-dashed border-[color:color-mix(in_srgb,var(--utility-muted-text)_70%,transparent)] bg-[color:color-mix(in_srgb,var(--app-main-bg)_60%,transparent)]">
+          <div className="flex items-center gap-4 rounded-[17px] border border-[color:var(--app-control-border)] bg-[color:var(--app-main-bg)] px-6 py-[18px] text-[color:var(--utility-foreground)] shadow-sm">
+            <Upload size={29} strokeWidth={1.55} aria-hidden="true" />
+            <div>
+              <div className="text-base font-semibold tracking-tight">Drop files to attach</div>
+              <div className="text-[13px] leading-5 text-[color:var(--utility-muted-text)]">Review before sending</div>
+            </div>
+          </div>
+        </div>, activePane,
       )}
-      onDragEnter={(event) => {
-        if (disabled) return;
-        if (!event.dataTransfer.types.includes('Files')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setIsFileDropActive(true);
-      }}
-      onDragOver={(event) => {
-        if (disabled) return;
-        if (!event.dataTransfer.types.includes('Files')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        event.dataTransfer.dropEffect = 'copy';
-        setIsFileDropActive(true);
-      }}
-      onDragLeave={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsFileDropActive(false);
-      }}
-      onDrop={(event) => {
-        if (disabled) return;
-        if (!event.dataTransfer.types.includes('Files')) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setIsFileDropActive(false);
-        const files = Array.from(event.dataTransfer.files);
-        if (files.length > 0) void saveDesktopAttachments(files);
-      }}
-    >
-      {isFileDropActive ? (
-        <div
-          className="pointer-events-none absolute inset-1 z-20 grid place-items-center rounded-[22px] border border-sky-400/45 bg-[color:var(--app-modal-bg)] text-[12px] font-medium text-[color:var(--utility-foreground)]"
-          role="status"
-        >
-          Drop files to attach
-        </div>
-      ) : null}
+      {error && <ErrorLine action={{ label: 'Dismiss', onClick: () => setError(null) }}>{error}</ErrorLine>}
       {children}
     </div>
   );

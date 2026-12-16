@@ -1,7 +1,6 @@
-import { isBrowserAppRuntime } from '@web/auth/browserAppRuntime';
+import { useComposerAttachmentStaging } from '@/features/chat/useComposerAttachmentStaging';
 import { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from './composerConfigTarget';
 export { desktopChatStateAfterConfigUpdate, composerConfigTargetSessionId } from './composerConfigTarget';
-import { importLivePhotos } from '@/features/chat/importLivePhotos';
 import { useCallback, useRef } from 'react';
 
 import { isOfferedChatGptModel } from '@/features/cloud/chatgptModelCatalog';
@@ -10,17 +9,9 @@ import { registeredAccountChoices } from '@/features/cloud/hostedAccountRegistry
 import { useHostedComposerRouting } from './useHostedComposerRouting';
 import { isLocalProvider, normalizeSelectedProviderId } from '@/kordi-app/auth/model';
 import { fallbackComposerThinkingValue } from '@/kordi-app/components';
-import { pickDesktopChatAttachmentPaths } from '@/lib/cloudAttachmentUpload';
-import { storeDesktopChatAttachmentPath, updateDesktopChatSessionConfig } from '@/lib/desktop';
+import { updateDesktopChatSessionConfig } from '@/lib/desktop';
 
-import {
-  composerAttachmentItemFromFile,
-  composerAttachmentItemFromStoredPath,
-  composerAttachmentKindFromName,
-  composerAttachmentNameFromPath,
-  friendlyAttachmentName,
-  updatedComposerAttachment,
-} from './composerAttachments';
+import { updatedComposerAttachment } from './composerAttachments';
 export { composerAttachmentItemFromStoredPath } from './composerAttachments';
 import { updateScopeDraft } from './composerDrafts';
 import { appendOptimisticSessionConfigMessage } from './composerSessionConfigState';
@@ -390,56 +381,10 @@ export function useComposerInputActions({
     attachmentSummaryTextValue(text, attachments)
   ), [chatComposerAttachments]);
 
-  const saveDesktopAttachments = useCallback(async (files: File[]) => {
-    if ((!isNativeShell && !isBrowserAppRuntime()) || files.length === 0) {
-      return [] as AttachmentItem[];
-    }
-
-    try {
-      setDesktopChatError(null);
-      const saved = await Promise.all(
-        files.map((file) => composerAttachmentItemFromFile(file)),
-      );
-
-      setChatComposerAttachments((current) => {
-        const seen = new Set(current.map((item) => item.path));
-        return [...current, ...saved.filter((item) => !seen.has(item.path))];
-      });
-      return saved;
-    } catch (error) {
-      setDesktopChatError(error instanceof Error ? error.message : 'Unable to attach file');
-      return [] as AttachmentItem[];
-    }
-  }, [isNativeShell, setChatComposerAttachments, setDesktopChatError]);
-
-  const saveDesktopAttachmentPaths = useCallback(async (paths?: string[]) => {
-    if (!isNativeShell) {
-      return [] as AttachmentItem[];
-    }
-
-    try {
-      setDesktopChatError(null);
-      const selectedPaths = paths ?? await pickDesktopChatAttachmentPaths();
-      if (selectedPaths.length === 0) return [] as AttachmentItem[];
-      const liveImport = await importLivePhotos(selectedPaths);
-      const saved = [...liveImport.photos, ...await Promise.all(liveImport.remaining.map(async (sourcePath) => {
-        const rawName = composerAttachmentNameFromPath(sourcePath);
-        const kind = composerAttachmentKindFromName(rawName);
-        const displayName = friendlyAttachmentName(rawName, kind);
-        const stored = await storeDesktopChatAttachmentPath(sourcePath, displayName);
-        return composerAttachmentItemFromStoredPath({ sourcePath, stored, displayName });
-      }))];
-
-      setChatComposerAttachments((current) => {
-        const seen = new Set(current.map((item) => item.path));
-        return [...current, ...saved.filter((item) => !seen.has(item.path))];
-      });
-      return saved;
-    } catch (error) {
-      setDesktopChatError(error instanceof Error ? error.message : 'Unable to attach file');
-      return [] as AttachmentItem[];
-    }
-  }, [isNativeShell, setChatComposerAttachments, setDesktopChatError]);
+  const { saveDesktopAttachments, saveDesktopAttachmentPaths } = useComposerAttachmentStaging({
+    sessionId: activeConvId, isNativeShell, attachments: chatComposerAttachments,
+    append: setChatComposerAttachments, setError: setDesktopChatError,
+  });
 
   const removeChatComposerAttachment = useCallback((id: string) => {
     setChatComposerAttachments((current) => {

@@ -184,9 +184,12 @@ export function MainComposer({
         <ChatWorkspaceRow key={conversation.id} conversation={conversation} disabled={display.activeLiveTurnIsRunning} />
       )}
       {display.notice}
-      <ComposerDropSurface disabled={editingMessage} saveDesktopAttachments={(files) => (
-        videoReviews.stage(saveDesktopAttachments(files))
-      )}>
+      <ComposerDropSurface
+        sessionId={conversation.id}
+        disabled={editingMessage || voiceSurfaceActive || videoSurfaceActive || Boolean(conversation.agentSubsessionId)}
+        saveDesktopAttachments={(files, signal) => videoReviews.stage(saveDesktopAttachments(files, signal))}
+        saveDesktopAttachmentPaths={(paths, signal) => videoReviews.stage(saveDesktopAttachmentPaths(paths, signal))}
+      >
         <div className="relative">
           {!editingMessage && filteredChatSlashCommands.length > 0 ? (
             <ComposerSlashMenu
