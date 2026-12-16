@@ -9130,7 +9130,8 @@
         "o3-mini",
         "o3-pro",
         "o4-mini",
-        "o4-mini-deep-research"
+        "o4-mini-deep-research",
+        "gpt-6.3-astra"
       ],
       "modelThinking": {
         "codex-mini-latest": "p1",
@@ -9183,7 +9184,8 @@
         "o3-mini": "p1",
         "o3-pro": "p1",
         "o4-mini": "p1",
-        "o4-mini-deep-research": "p1"
+        "o4-mini-deep-research": "p1",
+        "gpt-6.3-astra": "p15"
       }
     },
     {
@@ -9233,6 +9235,7 @@
         "gpt-6.1-sol",
         "gpt-daybreak-blue-latest",
         "gpt-6.2-sol",
+        "gpt-6.3-astra",
         "gpt-6.2-astra",
         "gpt-6.1-terra"
       ],
@@ -9246,6 +9249,7 @@
         "gpt-6.1-sol": "p15",
         "gpt-daybreak-blue-latest": "p15",
         "gpt-6.2-sol": "p15",
+        "gpt-6.3-astra": "p15",
         "gpt-6.2-astra": "p15",
         "gpt-6.1-terra": "p15"
       }

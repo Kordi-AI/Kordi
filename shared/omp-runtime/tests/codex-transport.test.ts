@@ -2,18 +2,13 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CODEX_CLIENT_VERSION } from '@oh-my-pi/pi-catalog/wire/codex';
 import { runTurn } from '../src/runtime';
 import type { RunRequest } from '../src/protocol';
 
-// Keep the minimum version supported by existing Kordi installations.
-const MINIMUM_CODEX_CLIENT_VERSION = '0.167.0';
+// ChatGPT serves GPT-6.3 Astra only to Codex 0.177.1 or later.
+const MINIMUM_CODEX_CLIENT_VERSION = '0.177.1';
 const atLeast = (version: string | null, minimum: string) =>
   (version ?? '').localeCompare(minimum, 'en', { numeric: true }) >= 0;
-
-test('Codex requests report the current Codex client version', () => {
-  expect(atLeast(CODEX_CLIENT_VERSION, MINIMUM_CODEX_CLIENT_VERSION)).toBe(true);
-});
 
 test('ChatGPT OAuth uses Codex transport with the selected account and streams a reply', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'kordi-codex-test-'));

@@ -250,7 +250,7 @@ struct ModelReleaseTests {
 
     @Test func releasedModelsSortFirstAndNormalizeThinking() {
         #expect(AgentModelPicker.modelNamesByProvider["openai"] == [
-            "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
+            "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
             "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna",
         ])
         #expect(ProviderAuthenticationDefinition.all.first(where: { $0.id == "openai" })?.defaultModel == "gpt-6.2-sol")
@@ -258,7 +258,7 @@ struct ModelReleaseTests {
             "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5",
         ])
         for route in ["gpt-6-astra", "openai/gpt-6-astra", "openai-codex/gpt-6-astra", "openai/gpt-6-sol", "openai-codex/gpt-6-luna",
-                      "openai-codex/gpt-6.1-sol"] {
+                      "openai-codex/gpt-6.1-sol", "openai/gpt-6.3-astra", "openai-codex/gpt-6.3-astra"] {
             #expect(AgentModelPicker.thinkingLevels(for: route) == ["default", "low", "medium", "high", "xhigh", "max"])
             #expect(AgentModelPicker.normalizedThinking("off", for: route) == "low")
             #expect(AgentModelPicker.normalizedThinking("minimal", for: route) == "low")

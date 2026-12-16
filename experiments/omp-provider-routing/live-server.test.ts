@@ -8,6 +8,7 @@ test('catalog exposes OMP provider IDs and model IDs', () => {
   const catalog = bundledProviderCatalog();
   for (const id of ['openai', 'openai-codex']) {
     expect(catalog.find((provider) => provider.id === id)?.models).toContain('gpt-6.2-astra');
+    expect(catalog.find((provider) => provider.id === id)?.models).toContain('gpt-6.3-astra');
   }
   expect(catalog.find((provider) => provider.id === 'anthropic')?.models).toContain('claude-fable-5-2');
   expect(catalog.length).toBeGreaterThan(60);
@@ -18,6 +19,8 @@ test('Astra and Fable resolve to their account transports', () => {
   for (const [provider, id, api] of [
     ['openai', 'gpt-6.2-astra', 'openai-responses'],
     ['openai-codex', 'gpt-6.2-astra', 'openai-codex-responses'],
+    ['openai', 'gpt-6.3-astra', 'openai-responses'],
+    ['openai-codex', 'gpt-6.3-astra', 'openai-codex-responses'],
     ['anthropic', 'claude-fable-5-2', 'anthropic-messages'],
   ]) {
     const model = providerModel(provider, id);
@@ -25,6 +28,7 @@ test('Astra and Fable resolve to their account transports', () => {
     expect(model?.thinking?.efforts).toContain('high');
   }
   expect(providerModel('openai-codex', 'gpt-6.2-astra')?.baseUrl).toBe('https://chatgpt.com/backend-api');
+  expect(providerModel('openai-codex', 'gpt-6.3-astra')?.baseUrl).toBe('https://chatgpt.com/backend-api');
 });
 
 test('live worker rejects material from a different saved account before provider access', async () => {

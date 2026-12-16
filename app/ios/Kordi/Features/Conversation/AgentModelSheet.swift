@@ -40,7 +40,7 @@ struct AgentModelPicker: View {
             return ["default"] + efforts.filter { $0 != "default" }
         }
         switch model.split(separator: "/").last.map(String.init) {
-        case "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
+        case "gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna":
             return ["default", "low", "medium", "high", "xhigh", "max"]
         case "claude-fable-5-2", "claude-fable-5-1":
             return ["default", "minimal", "low", "medium", "high", "xhigh", "max"]

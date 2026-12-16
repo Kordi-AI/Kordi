@@ -11,11 +11,11 @@ import { loadPinnedOmpCatalog, refreshOmpCatalog } from '../src/kordi-app/auth/o
 import { modelDisplayName, modelShortName } from '../src/lib/modelDisplayName';
 
 const offered = [
-  'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra',
+  'gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra',
   'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna',
 ];
 
-test('Kordi offers exactly ten ChatGPT models, newest first, with GPT-6.2 Sol as the default', () => {
+test('Kordi offers exactly eleven ChatGPT models, newest first, with GPT-6.2 Sol as the default', () => {
   assert.deepEqual([...CHATGPT_MODEL_ORDER], offered);
   assert.equal(CHATGPT_DEFAULT_MODEL, 'gpt-6.2-sol');
   for (const model of offered) assert.equal(isOfferedChatGptModel(model), true, model);
@@ -31,7 +31,7 @@ test('ordering ChatGPT models keeps only the offered ones, in picker order', () 
   );
 });
 
-test('the pinned ChatGPT and OpenAI catalogs offer exactly the ten models with GPT-6.2 Sol as the default', async () => {
+test('the pinned ChatGPT and OpenAI catalogs offer exactly the eleven models with GPT-6.2 Sol as the default', async () => {
   const catalog = await loadPinnedOmpCatalog();
   for (const id of ['openai-codex', 'openai']) {
     const entry = catalog.providers.find((item) => item.id === id);
@@ -41,7 +41,7 @@ test('the pinned ChatGPT and OpenAI catalogs offer exactly the ten models with G
   }
 });
 
-test('a hosted catalog refresh offers the same ten models whatever the server lists', async () => {
+test('a hosted catalog refresh offers the same eleven models whatever the server lists', async () => {
   const pinned = await loadPinnedOmpCatalog();
   const refreshed = await refreshOmpCatalog(pinned, async () => ({
     providers: [{ id: 'openai-codex', models: ['gpt-5.5', 'gpt-6-sol', 'gpt-daybreak-red-latest'], defaultModel: 'gpt-5.5' }],
@@ -56,7 +56,7 @@ test('other providers keep their catalog order', () => {
   assert.equal(withChatGptModelCatalog(entry), entry);
 });
 
-test('a hosted ChatGPT account lists only the ten models and opens with the default when its stored model is not offered', async () => {
+test('a hosted ChatGPT account lists only the eleven models and opens with the default when its stored model is not offered', async () => {
   const { providers: catalog } = await loadPinnedOmpCatalog();
   const base = { authChoice: 'cloud-login:chatgpt', label: 'Work', provider: 'openai-codex', needsReconnect: false };
   for (const stored of ['gpt-5.5', 'gpt-5.4', 'gpt-daybreak-blue-latest']) {
@@ -72,7 +72,7 @@ test('a hosted ChatGPT account lists only the ten models and opens with the defa
   assert.deepEqual(hostedModelOptions([apiKey], catalog).map((option) => option.value), offered.map((model) => `openai/${model}`));
 });
 
-test('this Mac\'s ChatGPT and OpenAI models are limited to the ten, in picker order, while other providers keep their place', () => {
+test('this Mac\'s ChatGPT and OpenAI models are limited to the eleven, in picker order, while other providers keep their place', () => {
   const options = [
     { value: 'google/gemini-3.1-pro-preview', provider: 'google' },
     { value: 'openai/gpt-5.5', provider: 'openai' },
@@ -93,9 +93,10 @@ test('this Mac\'s ChatGPT and OpenAI models are limited to the ten, in picker or
   ]);
 });
 
-test('the three newest ChatGPT models read like their siblings', () => {
+test('the newest ChatGPT models read like their siblings', () => {
   const names = {
     'gpt-6.2-sol': ['GPT-6.2 Sol', '6.2 Sol'],
+    'gpt-6.3-astra': ['GPT-6.3 Astra', '6.3 Astra'],
     'gpt-6.2-astra': ['GPT-6.2 Astra', '6.2 Astra'],
     'gpt-6.1-terra': ['GPT-6.1 Terra', '6.1 Terra'],
     'gpt-6.1-sol': ['GPT-6.1 Sol', '6.1 Sol'],
