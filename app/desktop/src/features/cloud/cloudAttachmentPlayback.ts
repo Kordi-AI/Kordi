@@ -2,7 +2,7 @@ import type { CloudAuthClient } from './authClient';
 import { cloudApiBaseUrl } from './cloudApiEnvironment';
 import type { CloudAttachmentPlaybackResult } from './cloudAttachmentTypes';
 
-export async function cloudAttachmentPlaybackUrl(
+export async function cloudAttachmentPlaybackGrant(
   client: Pick<CloudAuthClient, 'request'>,
   token: string,
   attachmentId: string,
@@ -16,5 +16,12 @@ export async function cloudAttachmentPlaybackUrl(
     },
     'Could not prepare video playback.',
   );
-  return new URL(result.playbackPath, baseUrl).toString();
+  return {
+    url: new URL(result.playbackPath, baseUrl).toString(),
+    expiresAt: Date.parse(result.expiresAt),
+  };
+}
+
+export async function cloudAttachmentPlaybackUrl(...args: Parameters<typeof cloudAttachmentPlaybackGrant>) {
+  return (await cloudAttachmentPlaybackGrant(...args)).url;
 }

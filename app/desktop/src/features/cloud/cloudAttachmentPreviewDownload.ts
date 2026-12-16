@@ -66,6 +66,8 @@ export async function loadCloudAttachmentPreview({
   const previewBlob = !isAnimatedGif && client.downloadAttachmentPreviewContent
     ? await client.downloadAttachmentPreviewContent(token, contentAttachmentId, signal).catch(() => null)
     : null;
+  // A missing poster must not fetch and cache an entire movie as a JPEG.
+  if (isVideo && !previewBlob) return null;
   const blob = previewBlob
     ?? await client.downloadAttachmentContent(token, contentAttachmentId, signal);
   if (signal?.aborted) {
