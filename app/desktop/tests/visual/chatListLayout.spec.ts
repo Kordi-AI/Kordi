@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test';
 
 test('expanded Chats align channel labels with the group and use both lines independently', async ({ page }) => {
-  await page.goto('/tests/visual/compactShell.html');
+  await page.goto('/tests/visual/compactShell.html?channels=2');
   const panel = page.locator('[data-chat-channel="contact"]');
-  const channel = panel.getByTestId('participant-space-session-row').first();
+  const channel = panel.locator('[data-testid="participant-space-session-row"][aria-current="true"]');
   await expect(channel).toBeVisible();
+  await expect(panel.getByTestId('participant-space-session-row')).toHaveCount(2);
+  await expect(page.locator('.app-chat-header-title')).toHaveText('Synthetic design team / # Channel 1');
 
   const bounds = async (selector: string) => {
     const rect = await panel.locator(selector).first().boundingBox();
@@ -37,4 +39,19 @@ test('expanded Chats align channel labels with the group and use both lines inde
   await button.hover();
   await expect(button).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(group).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+});
+
+test('a single group row opens directly and still offers channel creation', async ({ page }) => {
+  await page.goto('/tests/visual/compactShell.html');
+  const row = page.getByTestId('participant-space-row');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-current', 'true');
+  await expect(row).not.toHaveAttribute('aria-expanded');
+  await expect(page.getByTestId('participant-space-session-row')).toHaveCount(0);
+  await expect(page.locator('[data-participant-space-toggle-button]')).toHaveCount(0);
+  await expect(page.locator('.app-chat-header-title')).toHaveText('Synthetic design team');
+  await expect(page.locator('[data-chat-session-title-rename]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Open group management' }).click();
+  await page.getByRole('button', { name: 'Create channel' }).click();
+  await expect(page.getByRole('textbox', { name: 'Channel name' })).toBeVisible();
 });

@@ -117,9 +117,11 @@ export function VirtualParticipantSpaceList({
   }, []);
   const viewportHeight = virtualizer.scrollRect?.height || 600;
   const totalSize = virtualizer.getTotalSize();
-  const activeBlockIndex = useMemo(() => blocks.findIndex(block => block.channels.some(
-    row => row.kind === 'session' && row.sessionId === activeSessionId,
-  )), [activeSessionId, blocks]);
+  const activeBlockIndex = useMemo(() => {
+    if (!activeSessionId) return -1;
+    return blocks.findIndex(block => block.header?.directSessionId === activeSessionId
+      || block.channels.some(row => row.kind === 'session' && row.sessionId === activeSessionId));
+  }, [activeSessionId, blocks]);
   const activeBlockSize = virtualizer.measurementsCache[activeBlockIndex]?.size;
   const activeBlockStart = virtualizer.measurementsCache[activeBlockIndex]?.start;
   useLayoutEffect(() => {
@@ -134,6 +136,11 @@ export function VirtualParticipantSpaceList({
     const groupElement = viewport.querySelector<HTMLElement>(`[data-participant-space-block][data-index="${blockIndex}"]`);
     if (!groupElement) {
       virtualizer.scrollToIndex(blockIndex, { align: 'auto' });
+      return;
+    }
+    if (block.header?.directSessionId === activeSessionId) {
+      virtualizer.scrollToIndex(blockIndex, { align: 'auto' });
+      scrolledSession.current = activeSessionId;
       return;
     }
     const clip = groupElement.querySelector<HTMLElement>('.app-participant-channel-reveal');

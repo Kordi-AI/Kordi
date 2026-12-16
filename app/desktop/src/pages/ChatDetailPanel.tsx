@@ -1,5 +1,6 @@
 import { lazy, memo, Suspense, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
+import { chatDisplayTitle } from '@/features/chat/groupChatPresentation';
 import { Button } from '@/components/ui/button';
 import { formatSessionIdSubtitle } from '@/app/viewModels/helpers';
 import { IdentityAvatar } from '@/kordi-app/components/IdentityAvatar';
@@ -243,7 +244,7 @@ function ChatDetailPanelView({
           <div className="app-detail-kicker">Overview</div>
           <div className="space-y-3">
             <div className="min-w-0">
-              <div className="app-inspector-heading">{activeConv.name}</div>
+              <div className="app-inspector-heading">{chatDisplayTitle(activeConv)}</div>
             </div>
             <p className="app-inspector-meta-label m-0 mt-1" data-chat-info-summary="">
               {[

@@ -117,6 +117,7 @@ test('clicking the group header again folds even when its channel is active', as
       { id: 'human:leo', name: 'Leo', kind: 'human', role: 'person', source: 'cloud', avatarKey: 'leo' },
     ],
   })];
+  chats.push({ ...chats[0], id: 'session:second', canonicalSessionId: 'session:second', name: 'Design' });
   const spaces = buildParticipantSpaces(chats);
   const selections: string[] = [];
   function Harness() {
@@ -188,6 +189,19 @@ test('selecting a channel in a distant group scrolls again after that group moun
   assert.ok(host.querySelector('[data-chat-sidebar-row="session:channel-490"]'));
 });
 
+
+test('selecting a distant single-channel group reveals its header without a child', async () => {
+  sidebarTestDom.clampScrollToContent = true;
+  const { host, render } = await groupListHarness();
+  const rows: ChatSidebarRow[] = Array.from({ length: 150 }, (_, index) => ({
+    kind: 'space', key: `space:${index}`, spaceId: String(index), depth: 0, directSessionId: `chat-${index}`,
+  }));
+  await render(rows, 'chat-120');
+  await flush();
+  const viewport = host.querySelector<HTMLElement>('[data-virtual-chat-list]')!;
+  assert.ok(viewport.scrollTop >= 120 * HEADER_HEIGHT - viewport.clientHeight);
+  assert.ok(host.querySelector('[data-chat-sidebar-row="space:120"]'));
+});
 
 test('returning to a channel after selecting a direct chat restores channel navigation', async () => {
   const { host, render } = await groupListHarness();

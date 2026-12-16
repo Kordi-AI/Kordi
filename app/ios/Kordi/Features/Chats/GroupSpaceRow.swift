@@ -75,14 +75,16 @@ struct GroupSpaceRow: View {
                             isMuted: showsOnlyMutedAttention
                         )
                     }
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(isExpanded ? 0 : -90))
-                        .animation(
-                            accessibilityReduceMotion ? nil : GroupChannelDisclosureMotion.animation,
-                            value: isExpanded
-                        )
+                    if space.soleChannel == nil {
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .rotationEffect(.degrees(isExpanded ? 0 : -90))
+                            .animation(
+                                accessibilityReduceMotion ? nil : GroupChannelDisclosureMotion.animation,
+                                value: isExpanded
+                            )
+                    }
                 }
             }
         }
@@ -93,7 +95,7 @@ struct GroupSpaceRow: View {
             (isClosed ? "\(space.displayName), closed" : space.accessibilitySummary)
                 + ChatListStateIndicators.accessibilitySuffix(isPinned: isPinned, isMuted: isMuted)
         )
-        .accessibilityHint(isExpanded ? "Collapse sessions" : "Expand sessions")
+        .accessibilityHint(space.soleChannel != nil ? "Open chat" : (isExpanded ? "Collapse sessions" : "Expand sessions"))
     }
 
     private var detailText: String {
@@ -203,11 +205,7 @@ struct GroupSessionRow: View {
         )
     }
 
-    private var sessionTitle: String {
-        let title = session.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if title.isEmpty { return "# Untitled session" }
-        return title.hasPrefix("#") ? title : "# \(title)"
-    }
+    private var sessionTitle: String { session.channelLabel }
 }
 
 enum ClosedChatRowStyle {

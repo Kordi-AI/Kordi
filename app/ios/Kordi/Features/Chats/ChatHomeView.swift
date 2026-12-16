@@ -394,7 +394,11 @@ struct ChatHomeView: View {
             let isExpanded = groupIsExpanded(space)
             Button {
                 guard !dismissActiveSwipeActions() else { return }
-                toggleGroupSpace(space)
+                if let channel = space.soleChannel {
+                    openConversation(channel)
+                } else {
+                    toggleGroupSpace(space)
+                }
             } label: {
                 GroupSpaceRow(
                     space: space,
@@ -431,7 +435,9 @@ struct ChatHomeView: View {
             .accessibilityAction(named: "Archive group") {
                 Task { _ = await model.archiveGroupSpace(space) }
             }
-            .accessibilityHint("Double-tap to show channels. Touch and hold to create a channel or manage the group.")
+            .accessibilityHint(space.soleChannel == nil
+                ? "Double-tap to show channels. Touch and hold to create a channel or manage the group."
+                : "Double-tap to open this chat. Touch and hold for group actions.")
             .chatHomeRow(separatorLeading: 71)
             .closedChatDeleteConfirmation(closedDeleteTarget(forRow: "group:\(space.id)"))
         case let .groupSession(session):
@@ -1015,7 +1021,8 @@ struct ChatHomeView: View {
     }
 
     private func groupIsExpanded(_ space: GroupSpaceSummary) -> Bool {
-        ProcessInfo.processInfo.arguments.contains("--preview-expanded-groups")
+        guard space.soleChannel == nil else { return false }
+        return ProcessInfo.processInfo.arguments.contains("--preview-expanded-groups")
             || !searchQuery.isEmpty
             || expandedGroupSpaceIds.contains(space.id)
     }
@@ -1220,7 +1227,12 @@ struct ArchivedChatsView: View {
     private func archivedGroupActionRow(_ space: GroupSpaceSummary) -> some View {
         Button {
             guard !dismissActiveSwipeActions() else { return }
-            toggleGroupSpace(space)
+            if let channel = space.soleChannel {
+                if let onOpenConversation { onOpenConversation(channel) }
+                else { selectedConversation = channel }
+            } else {
+                toggleGroupSpace(space)
+            }
         } label: {
             GroupSpaceRow(
                 space: space,
@@ -1259,7 +1271,8 @@ struct ArchivedChatsView: View {
         .accessibilityAction(named: "Restore group") {
             Task { _ = await model.restoreGroupSpace(space) }
         }
-        .accessibilityHint("Double-tap to show archived sessions.")
+        .accessibilityHint(space.soleChannel == nil
+            ? "Double-tap to show archived sessions." : "Double-tap to open this archived chat.")
         .chatHomeRow(separatorLeading: 71)
     }
 
@@ -1282,7 +1295,7 @@ struct ArchivedChatsView: View {
     }
 
     private func groupIsExpanded(_ space: GroupSpaceSummary) -> Bool {
-        expandedGroupSpaceIds.contains(space.id)
+        space.soleChannel == nil && expandedGroupSpaceIds.contains(space.id)
     }
 
     private func toggleGroupSpace(_ space: GroupSpaceSummary) {

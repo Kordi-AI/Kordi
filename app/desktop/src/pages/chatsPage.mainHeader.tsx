@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { NativeChatTitlebarContext } from '@/app/nativeChatTitlebarContext';
 import { PanelLeftClose, PanelLeftOpen, Phone, Split, Video } from 'lucide-react';
 
+import { chatDisplayTitle } from '@/features/chat/groupChatPresentation';
 import { CompanionToolbar, type CompanionToolbarProps } from './chatsPage.companionToolbar';
 import type { Conversation } from '@/kordi-app/types';
 import { SessionDestinationTabs } from '@/pages/chatsPage.destinations';
@@ -77,6 +78,7 @@ export function MainChatHeader({
     void calls.start(conversation, kind);
   };
   const personalAgent = usePersonalAgentForConversation(conversation);
+  const displayTitle = chatDisplayTitle(conversation);
   const title = personalAgent ? <PersonalAgentHeaderTitle entry={personalAgent} /> : (
     <div className="app-chat-header-title app-page-header-title-row app-chat-pane-title-row flex min-w-0 items-center text-white">
       {rename.enabled ? (
@@ -115,10 +117,10 @@ export function MainChatHeader({
               data-session-title-rename-trigger="double-click"
               data-session-id={rename.sessionId}
               data-kordi-window-drag="false"
-              aria-label={`Rename session ${conversation.name}`}
+              aria-label={`Rename session ${displayTitle}`}
               title="Double-click to rename session"
             >
-              {conversation.name}
+              {displayTitle}
             </button>
           </h2>
         )
@@ -126,9 +128,9 @@ export function MainChatHeader({
         <h2
           className="min-w-0 w-full truncate text-[17px] font-semibold leading-6"
           data-kordi-window-drag="false"
-          title={conversation.name}
+          title={displayTitle}
         >
-          {conversation.name}
+          {displayTitle}
         </h2>
       )}
     </div>

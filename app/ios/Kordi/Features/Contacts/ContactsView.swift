@@ -92,7 +92,10 @@ struct ContactsView<PinnedRows: View>: View {
                 }
 
                 if !groupSpaces.isEmpty {
-                    ContactsGroupsSection(spaces: groupSpaces, isSearching: !searchText.isEmpty, onOpenGroup: onOpenGroup)
+                    ContactsGroupsSection(
+                        spaces: groupSpaces, isSearching: !searchText.isEmpty,
+                        onOpenConversation: onOpenConversation, onOpenGroup: onOpenGroup
+                    )
                 }
 
                 // With groups listed, the empty-contacts state is noise; it shows only on an empty page.

@@ -1,5 +1,5 @@
 export type ChatSidebarRow =
-  | { kind: 'space'; key: string; spaceId: string; depth: number; estimatedHeight?: number }
+  | { kind: 'space'; key: string; spaceId: string; directSessionId?: string; depth: number; estimatedHeight?: number }
   | {
       kind: 'session';
       key: string;
@@ -13,6 +13,7 @@ export type ChatSidebarRow =
 export type ChatSidebarSpaceInput = {
   spaceId: string;
   expanded: boolean;
+  directSessionId?: string;
   rootSessionIds: readonly string[];
 };
 
@@ -92,6 +93,7 @@ export function buildChatSidebarRows({
         key: `space:${space.spaceId}`,
         spaceId: space.spaceId,
         depth: 0,
+        ...(space.directSessionId ? { directSessionId: space.directSessionId } : {}),
       });
     }
     if (!space.expanded) continue;

@@ -54,6 +54,7 @@ export function useChatHeaderModel({
   const personalAgent = usePersonalAgentForConversation(activeConv);
   const canRename = (isNativeShell || (isBrowserAppRuntime() && Boolean(selfAgentSessionId)))
     && !personalAgent
+    && (!activeConv.groupChatTitle || Boolean(activeConv.groupChatTitle.channel))
     && activeConv.type === 'owned-agent'
     && (Boolean(selfAgentSessionId) || isDraft)
     && !isStarting;

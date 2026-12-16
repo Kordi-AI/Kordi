@@ -18,14 +18,11 @@ import {
 } from '@/features/canonical/sessionResolver';
 import { createCanonicalSessionReadModel, presentLocalAgentMessages } from '@/features/canonical/sessionReadModel';
 import { canonicalLocalAgentAvatarSeed } from '@/features/canonical/avatarIdentity';
-import {
-  isProjectDraftSessionId,
-} from '@/features/chat/draftSessions';
+import { isProjectDraftSessionId } from '@/features/chat/draftSessions';
 import { buildTaskActivityDashboard } from '@/features/chat/taskActivityDashboard';
+import { groupChatTitle } from '@/features/chat/groupChatPresentation';
 import { collapseBlankConversationShells } from '@/features/chat/participantSpaces';
-import {
-  createTranscriptReferenceStabilizer,
-} from '@/features/chat/transcriptReferenceStability';
+import { createTranscriptReferenceStabilizer } from '@/features/chat/transcriptReferenceStability';
 import { buildWorkspaceChatListViewModels } from '@/app/workspaceChatListViewModels';
 import { getLocalAgentAvatarSeed, getLocalProfileAvatarSeed } from '@/kordi-app/components/IdentityAvatar';
 import { contactGroups, contacts, conversations } from '@/kordi-app/data';
@@ -373,8 +370,10 @@ export function useWorkspaceViewModels({
         visibleMaterializedChatConversations[0]
         ?? (!hasLiveWorkspace ? conversations[0] : undefined),
     });
-    return applyCanonicalHydrationPlaceholder(selected, transcriptHydration?.[selected.canonicalSessionId ?? selected.id]);
-  }, [activeConvId, chatConversations, hasLiveWorkspace, nativeChatPlaceholder, transcriptHydration, visibleMaterializedChatConversations]);
+    const hydrated = applyCanonicalHydrationPlaceholder(selected, transcriptHydration?.[selected.canonicalSessionId ?? selected.id]);
+    const title = groupChatTitle(selected, participantSpaces) ?? groupChatTitle(selected, archivedParticipantSpaces);
+    return title ? { ...hydrated, groupChatTitle: title } : hydrated;
+  }, [activeConvId, participantSpaces, archivedParticipantSpaces, chatConversations, hasLiveWorkspace, nativeChatPlaceholder, transcriptHydration, visibleMaterializedChatConversations]);
   const activeConversationUsesCollaboration = hasLiveWorkspace && (
     activeConv.id.startsWith('bridge:')
     || isLegacyCanonicalCollaborationSessionId(activeConv.canonicalSessionId ?? activeConv.id)

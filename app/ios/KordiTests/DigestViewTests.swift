@@ -557,7 +557,8 @@ func groupDetailsReturnRestoresTheSameConversationHeaderGeometry() async throws 
     window.overrideUserInterfaceStyle = .light
     defer { window.isHidden = true; window.rootViewController = nil; previous?.makeKeyAndVisible() }
     let state = SessionTabProbe(), model = AppModel(previewMode: true)
-    let group = try #require(model.conversations.first { $0.kind == .group })
+    let group = try #require(model.conversations.first { $0.sessionId == "session:group:mobile" })
+    let expectedTitle = "Mobile builders / # main"
     let host = UIHostingController(rootView: GroupDetailNavigationProbe(state: state, model: model))
     window.rootViewController = host; window.makeKeyAndVisible()
     host.view.frame = window.bounds; host.view.layoutIfNeeded()
@@ -596,7 +597,7 @@ func groupDetailsReturnRestoresTheSameConversationHeaderGeometry() async throws 
     let beforeChrome = chromeState()
     try snapshot("group-before-details")
     #expect(outer.isNavigationBarHidden && !inner.isNavigationBarHidden)
-    #expect(conversationController.navigationItem.title == group.displayName)
+    #expect(conversationController.navigationItem.title == expectedTitle)
     let items = conversationController.navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
         + (conversationController.navigationItem.rightBarButtonItems ?? [])
     Attachment.record(items.map {
@@ -610,7 +611,7 @@ func groupDetailsReturnRestoresTheSameConversationHeaderGeometry() async throws 
         .deletingLastPathComponent().appendingPathComponent("Kordi/Features/Conversation/ConversationView.swift"), encoding: .utf8)
     let infoButton = try #require(conversationSource.range(of: "private var sessionActionsButton: some View {"))
     #expect(conversationSource[infoButton.upperBound...].hasPrefix("\n        Button(action: openSessionDetails) {"))
-    #expect(conversationSource.contains(".accessibilityLabel(\"Open info for \\(conversation.displayName)\")"))
+    #expect(conversationSource.contains(".accessibilityLabel(\"Open info for \\(navigationName)\")"))
     state.path.append(.sessionDetails(group))
     for _ in 0..<30 where outer.viewControllers.count != 3 { try await Task.sleep(for: .milliseconds(50)) }
     #expect(outer.viewControllers.count == 3, "The details route must push a separate details page")
@@ -649,7 +650,7 @@ func groupDetailsReturnRestoresTheSameConversationHeaderGeometry() async throws 
     #expect(outer.topViewController === outerDestination && outer.viewControllers.count == 2 && state.path.count == 1)
     #expect(inner.topViewController === conversationController && inner.viewControllers.count == 1)
     #expect(outer.isNavigationBarHidden && !inner.isNavigationBarHidden)
-    #expect(inner.topViewController?.navigationItem.title == group.displayName)
+    #expect(inner.topViewController?.navigationItem.title == expectedTitle)
     #expect(abs(afterBar.minY - beforeBar.minY) <= 1 && abs(afterBar.height - beforeBar.height) <= 1)
     let initialTitle = try #require(beforeTitle)
     let returnedTitle = try #require(afterTitle)

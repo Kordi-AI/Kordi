@@ -140,6 +140,8 @@ function ParticipantSpaceRow({
 }) {
   const latestSession = space.sessions[0];
   const isDirectHuman = space.kind === 'direct-human';
+  const directGroup = model.directGroupSession(space);
+  const opensDirectly = isDirectHuman || Boolean(directGroup);
   const hasBlankSession = space.kind !== 'group' && space.sessions.some(isBlankParticipantSpaceSession);
   const isActiveSpace = model.activeParticipantSpaceId === space.id;
   const isPrimarySessionActive = Boolean(
@@ -157,8 +159,7 @@ function ParticipantSpaceRow({
   const closed = isClosedParticipantSpace(space);
   const spaceUnreadCount = closed
     ? 0
-    : model.unreadByParticipantSpaceIdWithForkDescendants.get(space.id)
-      ?? space.unread;
+    : Math.max(directGroup?.unread ?? 0, model.unreadByParticipantSpaceIdWithForkDescendants.get(space.id) ?? space.unread);
   const spaceUnreadMentionCount = closed ? 0 : space.sessions.reduce(
     (sum, session) => sum + (session.unread > 0 ? session.conversation.unreadMentions ?? 0 : 0),
     0,
@@ -174,17 +175,17 @@ function ParticipantSpaceRow({
     ? attachmentPreviewUrl(previewAttachment.attachment)
     : null;
   const selectPrimarySession = () => {
-    if (!isDirectHuman && isExpanded) {
+    if (!opensDirectly && isExpanded) {
       model.setParticipantSpaceExpanded(space.id, false);
       return;
     }
     const primarySession = space.sessions[0];
     if (!primarySession) return;
-    if (!isDirectHuman) model.setParticipantSpaceExpanded(space.id, true);
+    if (!opensDirectly) model.setParticipantSpaceExpanded(space.id, true);
     actions.onSelectChatSession(primarySession.id);
   };
   const toggleSpace = () => {
-    if (isDirectHuman) return;
+    if (opensDirectly) return;
     model.setParticipantSpaceExpanded(space.id, !isExpanded);
   };
 
@@ -200,7 +201,7 @@ function ParticipantSpaceRow({
         className={cn(
           'app-participant-space-row-shell',
           isExpanded && 'app-participant-space-row-shell-expanded',
-          isDirectHuman
+          opensDirectly
             && isPrimarySessionActive
             && 'app-session-row-active app-participant-space-row-shell-selected',
         )}
@@ -209,10 +210,11 @@ function ParticipantSpaceRow({
         <button
           type="button"
           data-testid="participant-space-row"
-          aria-current={isDirectHuman && isPrimarySessionActive ? true : undefined}
-          data-help-target={isDirectHuman ? 'chat-export' : undefined}
-          data-participant-space-toggle={isDirectHuman ? undefined : 'true'}
-          aria-expanded={isDirectHuman ? undefined : isExpanded}
+          data-direct-group={directGroup ? 'true' : undefined}
+          aria-current={opensDirectly && isPrimarySessionActive ? true : undefined}
+          data-help-target={opensDirectly ? 'chat-export' : undefined}
+          data-participant-space-toggle={opensDirectly ? undefined : 'true'}
+          aria-expanded={opensDirectly ? undefined : isExpanded}
           onClick={selectPrimarySession}
           onContextMenu={(event) => {
             if (!latestSession) return;
@@ -223,6 +225,7 @@ function ParticipantSpaceRow({
               actions.onOpenGroupContextMenu({
                 groupSpaceId,
                 groupName: space.title,
+                exportSessionId: directGroup ? participantSpaceSessionPreferenceId(directGroup) : undefined,
                 sessionIds: space.sessions.map(participantSpaceSessionPreferenceId),
                 x: event.clientX,
                 y: event.clientY,
@@ -281,7 +284,7 @@ function ParticipantSpaceRow({
             <div
               className={cn(
                 'app-participant-space-row-preview mt-px flex min-w-0 items-center gap-1 text-[10.5px] leading-[0.98rem]',
-                (isExpanded || (isDirectHuman && isPrimarySessionActive))
+                (isExpanded || (opensDirectly && isPrimarySessionActive))
                   && 'app-participant-space-row-preview-active',
               )}
               data-participant-space-preview-kind={previewAttachment?.kind}
@@ -365,25 +368,27 @@ function ParticipantSpaceRow({
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>}
-              <button
-                type="button"
-                data-participant-space-toggle-button="true"
-                className="app-participant-space-action app-participant-space-enter-action grid h-6 w-6 place-items-center rounded-[8px]"
-                title={isExpanded ? 'Collapse sessions' : 'Expand sessions'}
-                aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${space.title}`}
-                aria-expanded={isExpanded}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  toggleSpace();
-                }}
-              >
-                <ChevronDown
-                  className={cn(
-                    'app-participant-space-disclosure-icon h-3.5 w-3.5',
-                    isExpanded ? 'rotate-180' : '',
-                  )}
-                />
-              </button>
+              {!directGroup ? (
+                <button
+                  type="button"
+                  data-participant-space-toggle-button="true"
+                  className="app-participant-space-action app-participant-space-enter-action grid h-6 w-6 place-items-center rounded-[8px]"
+                  title={isExpanded ? 'Collapse sessions' : 'Expand sessions'}
+                  aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${space.title}`}
+                  aria-expanded={isExpanded}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    toggleSpace();
+                  }}
+                >
+                  <ChevronDown
+                    className={cn(
+                      'app-participant-space-disclosure-icon h-3.5 w-3.5',
+                      isExpanded ? 'rotate-180' : '',
+                    )}
+                  />
+                </button>
+              ) : null}
             </div>
           ) : null}
           <div className="app-participant-space-row-meta">
@@ -394,7 +399,7 @@ function ParticipantSpaceRow({
               unreadMentionCount={isExpanded ? 0 : spaceUnreadMentionCount}
               unreadScope="participant-space"
               indicator={isExpanded || closed ? undefined : latestSession?.statusIndicator}
-              active={isDirectHuman && isPrimarySessionActive}
+              active={opensDirectly && isPrimarySessionActive}
               reserveStatusSpace={false}
               muted={groupIsMuted || Boolean(isDirectHuman && latestSession && model.mutedSessionIds.has(participantSpaceSessionPreferenceId(latestSession)))}
             />

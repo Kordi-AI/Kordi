@@ -40,7 +40,8 @@ test('Agent ancestry never adds an Agent session or its unread count to group or
       activeConvId, initialSelectedParticipantSpaceId: group.id, initialChatChannel: 'contact',
     });
     const contactMarkup = renderToStaticMarkup(createElement(WorkspaceSidebar, props as never));
-    assert.match(contactMarkup, /data-agent-session-row="session:group:source"/);
+    assert.match(contactMarkup, /data-chat-sidebar-row="space:group:session:group:source"/);
+    assert.match(contactMarkup, /data-direct-group="true"/);
     assert.doesNotMatch(contactMarkup, /data-agent-session-row="legacy-agent-task"/);
     assert.doesNotMatch(contactMarkup, /data-agent-session-row="contact-agent-task"/);
     renderToStaticMarkup(createElement(() => {
