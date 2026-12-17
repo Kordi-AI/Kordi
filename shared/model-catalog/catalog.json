@@ -1,10 +1,10 @@
 {
   "schema": 2,
-  "version": "d497a5bb287d5a77",
+  "version": "841a4b8a55940df9",
   "generatedBy": "experiments/omp-provider-routing/export-catalog.ts",
   "sources": {
     "@oh-my-pi/pi-catalog": "18.22.2",
-    "newerDescriptors": "19.6.1"
+    "newerDescriptors": "19.7.1"
   },
   "exposeEfforts": [
     "minimal",
@@ -9181,10 +9181,13 @@
         "o4-mini": "p1",
         "o4-mini-deep-research": "p1",
         "gpt-6-astra-healthcare": "p15",
+        "gpt-6-luna-healthcare": "p15",
         "gpt-6.1-sol-healthcare": "p15",
+        "gpt-6.1-terra-healthcare": "p15",
         "gpt-6.2-astra-healthcare": "p15",
         "gpt-6.2-sol-healthcare": "p15",
-        "gpt-6.3-astra": "p15"
+        "gpt-6.3-astra": "p15",
+        "gpt-6.3-astra-healthcare": "p15"
       },
       "order": [
         "gpt-6.2-sol",
