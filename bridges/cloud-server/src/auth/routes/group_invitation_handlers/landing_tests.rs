@@ -12,6 +12,7 @@ fn signed_out_page_names_inviter_group_and_count_and_returns_after_sign_in() {
         member_count: 3,
         token: TOKEN.to_string(),
         device: Device::Mac,
+        web: false,
     });
     assert!(page.contains("Maya &lt;Chen&gt; invited you to Reading group"));
     assert!(!page.contains("<Chen>"));
@@ -26,6 +27,8 @@ fn signed_out_page_names_inviter_group_and_count_and_returns_after_sign_in() {
         "Have Kordi? <a href=\"{}\">Open the app</a>",
         group_invite_deep_link(TOKEN)
     )));
+    assert!(!page.contains("No download needed."));
+    assert!(!page.contains("groupInvite"));
     assert!(!page.contains("<form"));
     assert!(!page.contains("<script"));
     // The kordi.ai home page's type, header and footer.
@@ -53,6 +56,7 @@ fn every_view() -> Vec<LandingView> {
             member_count: 1,
             token: TOKEN.to_string(),
             device: Device::Other,
+            web: true,
         },
         LandingView::SignedIn {
             group: "Reading group".to_string(),
@@ -125,8 +129,10 @@ fn signed_in_page_claims_only_through_a_form_with_the_csrf_token() {
     assert!(page.contains(r#"name="csrf" value="csrf-value""#));
     assert!(page.contains(r#"name="continue" value="app">Open Kordi</button>"#));
     assert!(!page.contains("Continue on the web"));
-    assert!(page
-        .contains(r#"Need the app? <a href="https://kordi.ai/download/mac">Download for Mac</a>"#));
+    assert!(page.contains(&format!(
+        r#"Need the app? <a href="{}/download/mac">Download for Mac</a>"#,
+        crate::distribution::public_origin()
+    )));
     assert!(page.contains(">AS</span><span>Ana Silva</span>"));
     assert!(!page.contains("Sign up"));
     assert!(!page.contains("<script"));
@@ -143,17 +149,17 @@ fn signed_in_page_offers_the_app_and_the_web_from_one_claim_form() {
         web: true,
     });
     assert!(page.contains("<h1>Join Reading &lt;group&gt;</h1>"));
-    assert!(page.contains("Open it in the app or on the web."));
+    assert!(page.contains("No download needed."));
     assert_eq!(page.matches("<form").count(), 1);
     assert!(page.contains(&format!(r#"method="post" action="/g/{TOKEN}""#)));
     assert!(page.contains(r#"name="csrf" value="csrf-value""#));
     let open = page
-        .find(r#"<button class="button button-primary" type="submit" name="continue" value="app">Open Kordi</button>"#)
-        .expect("primary Open Kordi");
+        .find(r#"<button class="button button-secondary" type="submit" name="continue" value="app">Open the app</button>"#)
+        .expect("secondary Open the app");
     let web = page
-        .find(r#"<button class="button button-secondary" type="submit" name="continue" value="web">Continue on the web</button>"#)
-        .expect("secondary Continue on the web");
-    assert!(open < web);
+        .find(r#"<button class="button button-primary" type="submit" name="continue" value="web">Continue on the web</button>"#)
+        .expect("primary Continue on the web");
+    assert!(web < open);
     assert!(page.contains(&format!(
         r#"Need the app? <a href="{IPHONE_BETA_URL}">Get the iPhone beta</a>"#
     )));
@@ -188,7 +194,7 @@ fn member_page_opens_the_app() {
             group_invite_deep_link(TOKEN)
         )));
         assert_eq!(
-            page.contains(r#"href="/app/">Continue on the web</a>"#),
+            page.contains(r#"class="button button-primary" href="/app/">Continue on the web</a>"#),
             web
         );
         assert!(!page.contains("<form"));
@@ -204,14 +210,16 @@ fn signed_out_page_offers_kordi_for_the_visitors_device() {
             member_count: 2,
             token: TOKEN.to_string(),
             device,
+            web: true,
         })
     };
-    let register = format!("/register?{SIGN_IN_RETURN_PARAM}=%2Fg%2F{TOKEN}");
+    let query = format!("{SIGN_IN_RETURN_PARAM}=%2Fapp%2F%3FgroupInvite%3D{TOKEN}");
 
     let mac = page(Device::Mac);
-    assert!(mac.contains(
-        r#"<p class="quiet on-mouse">New to Kordi? <a href="https://kordi.ai/download/mac">Download for Mac</a></p>"#
-    ));
+    assert!(mac.contains(&format!(
+        r#"<p class="quiet on-mouse">New to Kordi? <a href="{}/download/mac">Download for Mac</a></p>"#,
+        crate::distribution::public_origin()
+    )));
     // iPadOS Safari reports a Mac; on a touch screen it gets the iPhone beta.
     assert!(mac.contains(&format!(
         r#"<p class="quiet on-touch">New to Kordi? <a href="{IPHONE_BETA_URL}">Get the iPhone beta</a></p>"#
@@ -223,17 +231,18 @@ fn signed_out_page_offers_kordi_for_the_visitors_device() {
     )));
     assert!(!iphone.contains("Download for Mac"));
 
-    // The web needs an account first; signing up returns to this invitation.
     let other = page(Device::Other);
-    assert!(other.contains(&format!(
-        r#"<p class="quiet">New to Kordi? <a href="{register}">Use it on the web</a></p>"#
-    )));
     assert!(!other.contains("Download for Mac"));
     assert!(!other.contains(IPHONE_BETA_URL));
 
     for page in [mac, iphone, other] {
-        assert!(page.contains(&format!(r#"href="{register}">Sign up</a>"#)));
-        assert!(page.contains(">Log in</a>"));
+        assert!(page.contains("Use Kordi in your browser. No download needed."));
+        for path in ["register", "login"] {
+            assert_eq!(
+                page.matches(&format!(r#"href="/{path}?{query}""#)).count(),
+                2
+            );
+        }
         assert!(page.contains(&format!(
             "Have Kordi? <a href=\"{}\">Open the app</a>",
             group_invite_deep_link(TOKEN)
@@ -254,18 +263,18 @@ fn signed_in_page_offers_the_app_only_where_there_is_one() {
             web,
         })
     };
-    let open_app = r#"value="app">Open Kordi</button>"#;
+    let open_app = r#"value="app">"#;
     let primary_web = r#"<button class="button button-primary" type="submit" name="continue" value="web">Continue on the web</button>"#;
 
     let mac = page(Device::Mac, true);
     assert!(mac.contains(open_app));
     assert!(mac.contains("Download for Mac"));
-    assert!(!mac.contains(primary_web));
+    assert!(mac.contains(primary_web));
 
     // Windows, Linux and Android have no app: the web is the one way in.
     let other = page(Device::Other, true);
     assert!(other.contains("<h1>Join Reading group</h1>"));
-    assert!(other.contains("Open it on the web."));
+    assert!(other.contains("No download needed."));
     assert!(other.contains(primary_web));
     assert!(!other.contains(open_app));
     assert!(!other.contains("Need the app?"));
@@ -304,7 +313,10 @@ fn invalid_and_full_pages_say_why_without_naming_the_group() {
         let page = landing_document(&view);
         assert!(page.contains(&format!("<h1>{title}</h1>")), "{title}");
         assert!(page.contains(&format!("<p>{line}</p>")), "{title}");
-        assert!(page.contains(r#"<a href="https://kordi.ai/">Go to Kordi</a>"#));
+        assert!(page.contains(&format!(
+            r#"<a href="{}/">Go to Kordi</a>"#,
+            crate::distribution::public_origin()
+        )));
         assert!(!page.contains("invited you"));
         assert!(!page.contains("Reading group"));
         assert!(!page.contains("group-invite/"));

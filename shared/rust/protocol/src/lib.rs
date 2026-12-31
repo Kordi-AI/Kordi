@@ -114,17 +114,6 @@ pub enum ThinkingLevel {
     Max,
 }
 
-#[cfg(test)]
-mod thinking_level_tests {
-    use super::ThinkingLevel;
-
-    #[test]
-    fn max_round_trips_as_lowercase() {
-        let level: ThinkingLevel = serde_json::from_str("\"max\"").unwrap();
-        assert_eq!(serde_json::to_string(&level).unwrap(), "\"max\"");
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalDecision {
@@ -460,4 +449,15 @@ pub enum SessionEvent {
     ServicesUpdated {
         services: ServiceSnapshot,
     },
+}
+
+#[cfg(test)]
+mod thinking_level_tests {
+    use super::ThinkingLevel;
+
+    #[test]
+    fn max_round_trips_as_lowercase() {
+        let level: ThinkingLevel = serde_json::from_str("\"max\"").unwrap();
+        assert_eq!(serde_json::to_string(&level).unwrap(), "\"max\"");
+    }
 }

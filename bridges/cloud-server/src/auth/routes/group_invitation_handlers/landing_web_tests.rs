@@ -113,17 +113,32 @@ async fn the_page_offers_the_devices_kordi_and_says_why_a_link_does_not_work() {
     };
 
     let page = format!("/g/{}", live.token);
+    let mac_download = format!(
+        r#"href="{}/download/mac">Download for Mac</a>"#,
+        crate::distribution::public_origin()
+    );
+    let web = configured_browser_app_url().await.is_some();
     for (agent, offer) in [
-        (
-            MAC_SAFARI,
-            r#"href="https://kordi.ai/download/mac">Download for Mac</a>"#,
-        ),
+        (MAC_SAFARI, mac_download.as_str()),
         (IPHONE_SAFARI, "Get the iPhone beta</a>"),
-        (WINDOWS_CHROME, "Use it on the web</a>"),
+        (WINDOWS_CHROME, "Sign up</a>"),
     ] {
         let (status, _, body) = h.request(get(page.clone(), agent)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains(offer), "{agent}");
+        assert_eq!(body.contains("No download needed."), web);
+        let next = if web {
+            format!("%2Fapp%2F%3FgroupInvite%3D{}", live.token)
+        } else {
+            format!("%2Fg%2F{}", live.token)
+        };
+        for path in ["register", "login"] {
+            assert_eq!(
+                body.matches(&format!(r#"href="/{path}?next={next}""#))
+                    .count(),
+                2
+            );
+        }
         assert!(body.contains("Maya Chen invited you to Reading group"));
     }
     let (_, _, iphone) = h.request(get(page, IPHONE_SAFARI)).await;

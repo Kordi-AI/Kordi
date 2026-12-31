@@ -22,6 +22,14 @@ impl TryFrom<&str> for ScheduledTaskTargetRuntime {
     type Error = ();
 
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for ScheduledTaskTargetRuntime {
+    type Err = ();
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "cloud" => Ok(Self::Cloud),
             "local_required" => Ok(Self::LocalRequired),
