@@ -174,9 +174,11 @@ test('a hosted Claude account alone opens on Claude Sonnet 5.5 and offers both 5
   await expect(effort).toHaveAccessibleName('Adjust effort, current Default');
   await model.click();
   await expect(menu.getByRole('button', { name: /^Default/ })).toContainText('Claude Sonnet 5.5');
-  await expect(menu.getByRole('button', { name: /^More models/ })).toHaveCount(0);
-  await expect(menu.locator('.app-model-picker-list .app-model-picker-row'))
-    .toHaveText(['Claude Sonnet 5.5', 'Claude Sonnet 5.6', 'Claude Opus 5.6', 'Claude Opus 5.5', 'Claude Fable 5.2', 'Claude Haiku 5.5'].map(rowNamed));
+  const rows = menu.locator('.app-model-picker-list .app-model-picker-row');
+  const primary = ['Claude Sonnet 5.5', 'Claude Sonnet 5.6', 'Claude Opus 5.6', 'Claude Opus 5.5', 'Claude Fable 5.2'];
+  await expect(rows).toHaveText(primary.map(rowNamed));
+  await menu.getByRole('button', { name: /^More models/ }).click();
+  await expect(rows).toHaveText([...primary, 'Claude Haiku 5.5'].map(rowNamed));
 });
 
 test('a hosted Google account alone opens on the Google catalog default, and the Default row agrees', async ({ page, baseURL }) => {
