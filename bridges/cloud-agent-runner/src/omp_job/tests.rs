@@ -99,10 +99,12 @@ async fn packaged_worker_runs_scoped_system_agent_and_digest_tools() {
     let worker = worker_command().unwrap();
     for tools in [crate::system_agent::tools(), crate::digest::tools()] {
         let tool_name = tools[0]["function"]["name"].as_str().unwrap().to_string();
-        let catalog = tools
+        let mut catalog = tools
             .iter()
             .map(|tool| tool["function"]["name"].as_str().unwrap().to_string())
             .collect::<Vec<_>>();
+        // OMP 19.9 sorts custom tools by name for a stable prompt prefix.
+        catalog.sort_unstable();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let requests = Arc::new(Mutex::new(vec![]));
@@ -137,7 +139,20 @@ async fn packaged_worker_runs_scoped_system_agent_and_digest_tools() {
                     }
                 }
                 let delta = if step == 0 {
-                    json!({"role":"assistant","tool_calls":[{"index":0,"id":"job-call","type":"function","function":{"name":requested_tool,"arguments":if requested_tool == "plan_card" {r#"{"action":"rsvp","eventId":"synthetic-plan"}"#} else {"{}"}}}]})
+                    let arguments = if requested_tool == "plan_card" {
+                        json!({
+                            "action": "propose",
+                            "conversationId": "synthetic-conversation",
+                            "title": "Team lunch",
+                            "startAt": "2030-01-03T12:00:00Z"
+                        })
+                    } else {
+                        json!({})
+                    };
+                    json!({"role":"assistant","tool_calls":[{
+                        "index":0, "id":"job-call", "type":"function",
+                        "function":{"name":requested_tool,"arguments":arguments.to_string()}
+                    }]})
                 } else {
                     json!({"role":"assistant","content":"Job complete"})
                 };

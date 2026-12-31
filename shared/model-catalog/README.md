@@ -4,7 +4,7 @@
 (`@oh-my-pi/pi-catalog@18.22.2`) with its id, display name, default model, endpoint, auth
 method, login policy, text-model ids and per-model thinking efforts, plus Kordi's curated
 choices from `curated.json`. For OpenAI, ChatGPT and Anthropic, every text model the newer
-pi-catalog (`@kordi/codex-catalog` in the worker, currently 19.6.1) has and 18.22.2 lacks is
+pi-catalog (`@kordi/codex-catalog` in the worker, currently 19.9.1) has and 18.22.2 lacks is
 taken from the newer catalog, so bumping it alone surfaces a new model. The worker keeps the
 18.x transports for saved Gemini CLI and Google Antigravity accounts.
 

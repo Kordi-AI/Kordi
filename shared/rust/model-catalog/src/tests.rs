@@ -87,6 +87,56 @@ fn a_model_the_provider_newly_lists_appears_after_the_curated_ones_without_code_
 }
 
 #[test]
+fn claude_catalog_keeps_saved_models_and_orders_newer_discoveries_last() {
+    let catalog = Catalog::bundled();
+    let fallback = catalog.merge("anthropic", None);
+    let order = [
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+        "claude-haiku-5-5",
+    ];
+    assert_eq!(ids(&fallback), order);
+    assert_eq!(fallback.default_model.as_deref(), Some(order[0]));
+    for id in ["claude-sonnet-5-6", "claude-opus-5-6"] {
+        let row = fallback.models.iter().find(|row| row.id == id).unwrap();
+        assert!(!row.new);
+        assert_eq!(row.efforts, ["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(row.default_effort.as_deref(), Some("medium"));
+        assert_eq!(
+            catalog.route_limits("anthropic", id),
+            Some(Limits {
+                context: 1_000_000,
+                max_output: 128_000,
+            })
+        );
+    }
+    let live = catalog.merge(
+        "anthropic",
+        Some(&complete(&[
+            "claude-opus-5-7",
+            "claude-opus-5-5",
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+            "claude-sonnet-5-6-preview",
+        ])),
+    );
+    assert_eq!(
+        ids(&live),
+        [
+            "claude-sonnet-5-6",
+            "claude-opus-5-6",
+            "claude-opus-5-5",
+            "claude-opus-5-7"
+        ]
+    );
+    assert!(live.models.last().unwrap().new);
+    assert_eq!(live.default_model.as_deref(), Some("claude-sonnet-5-6"));
+}
+
+#[test]
 fn a_new_model_is_never_the_default() {
     let merged = Catalog::bundled().merge(
         "openai-codex",
@@ -201,7 +251,7 @@ fn limits_follow_the_route_and_a_new_family_model_borrows_its_newest_curated_sib
     );
     assert_eq!(catalog.route_limits("anthropic", "claude-opus-5"), None);
     assert!(matches!(
-        catalog.route_limits("anthropic", "claude-opus-5-6"),
+        catalog.route_limits("anthropic", "claude-opus-5-7"),
         Some(Limits { context, .. }) if context > 0
     ));
 }

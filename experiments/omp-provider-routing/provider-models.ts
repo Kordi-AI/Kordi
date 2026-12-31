@@ -14,13 +14,23 @@ type CurrentModel = ReturnType<typeof getCurrentModels>[number];
 
 // Rebuild the newer descriptors with the installed transport's policy schema.
 function rebuilt(source: CurrentModel) {
-  return buildModel({
+  const model = buildModel({
     id: source.id, name: source.name, api: source.api, provider: source.provider, baseUrl: source.baseUrl,
     input: source.input, reasoning: source.reasoning,
     contextWindow: source.contextWindow, maxContextWindow: source.maxContextWindow,
     maxTokens: source.maxTokens, cost: source.cost, omitMaxOutputTokens: source.omitMaxOutputTokens,
     preferWebsockets: source.preferWebsockets, useResponsesLite: source.useResponsesLite,
   });
+  // The 18.x rules infer optional thinking for newer Claude IDs. Keep the
+  // newer catalog's mandatory effort and default on the legacy transport.
+  if (source.provider === 'anthropic' && source.thinking?.requiresEffort) {
+    return {
+      ...model,
+      thinking: source.thinking,
+      compat: { ...model.compat, supportsBetweenToolsThinking: false },
+    };
+  }
+  return model;
 }
 
 const additions = new Map(NEWER_DESCRIPTOR_PROVIDERS.map((provider) => {

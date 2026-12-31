@@ -102,9 +102,9 @@ kordi login    # Shows ✓/✗ for each provider
 
 ## Selecting a Model
 
-### November 2026 models
+### December 2026 models
 
-Claude pickers on the Mac and iPhone list Claude Sonnet 5.5 (the default), Claude Opus 5.5, Claude Fable 5.2, and Claude Haiku 5.5 first; older Claude models follow. [Claude Fable 5.2](https://platform.claude.com/docs/en/models/fable-5-2/overview) (`anthropic/claude-fable-5-2`) uses always-on adaptive thinking like Claude Fable 5.1, so the same effort and `off` handling applies.
+The curated Claude picker offers Sonnet 5.5 (the default), Sonnet 5.6, Opus 5.6, Opus 5.5, Fable 5.2 and Haiku 5.5. Existing 5.5 sessions keep their selected model. Both 5.6 models use always-on adaptive thinking with medium effort by default. A saved `off` preference maps to low effort.
 
 ### September 2026 models
 

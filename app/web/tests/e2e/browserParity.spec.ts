@@ -167,7 +167,7 @@ test('a hosted Agent Chat with no stored route shows the ChatGPT default and off
   await expect(model).toHaveAccessibleName('Select model, current GPT-6.2 Sol');
 });
 
-test('a hosted Claude account alone opens on Claude Sonnet 5.5 and offers only the four current Claude models', async ({ page, baseURL }) => {
+test('a hosted Claude account alone opens on Claude Sonnet 5.5 and offers both 5.6 models alongside the saved 5.5 choices', async ({ page, baseURL }) => {
   // The account stores an older Claude model, which Kordi no longer offers: it opens with the default.
   const { model, effort, menu } = await openRoutelessAgentChat(page, baseURL!, { provider: 'anthropic', authChoice: 'cloud-api-key:synthetic-claude', modelHint: 'claude-opus-4-8' });
   await expect(model).toHaveAccessibleName('Select model, current Claude Sonnet 5.5');
@@ -176,7 +176,7 @@ test('a hosted Claude account alone opens on Claude Sonnet 5.5 and offers only t
   await expect(menu.getByRole('button', { name: /^Default/ })).toContainText('Claude Sonnet 5.5');
   await expect(menu.getByRole('button', { name: /^More models/ })).toHaveCount(0);
   await expect(menu.locator('.app-model-picker-list .app-model-picker-row'))
-    .toHaveText(['Claude Sonnet 5.5', 'Claude Opus 5.5', 'Claude Fable 5.2', 'Claude Haiku 5.5'].map(rowNamed));
+    .toHaveText(['Claude Sonnet 5.5', 'Claude Sonnet 5.6', 'Claude Opus 5.6', 'Claude Opus 5.5', 'Claude Fable 5.2', 'Claude Haiku 5.5'].map(rowNamed));
 });
 
 test('a hosted Google account alone opens on the Google catalog default, and the Default row agrees', async ({ page, baseURL }) => {
