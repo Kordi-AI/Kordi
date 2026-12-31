@@ -116,11 +116,15 @@ final class ProviderAuthenticationTests: XCTestCase {
         XCTAssertTrue(anthropic.acceptsAPIKeyOnPhone)
         XCTAssertTrue(anthropic.subtitle.hasPrefix("Subscription sign-in or API key ·"), anthropic.subtitle)
         XCTAssertEqual(anthropic.name, OMPProviderCatalog.pinned.first { $0.id == "anthropic" }?.auth?.name)
-        // OMP names Opus 5.5 as Anthropic's default; Claude accounts open on Sonnet 5.5.
+        // OMP names Opus 5.6 as Anthropic's default; Claude accounts open on Sonnet 5.5.
         XCTAssertEqual(anthropic.defaultModel, "claude-sonnet-5-5")
         XCTAssertEqual(OMPProviderCatalog.pinned.first { $0.id == "anthropic" }?.kordiDefaultModel, "claude-sonnet-5-5")
         let older = OMPProviderCatalogEntry(id: "anthropic", defaultModel: "claude-opus-4-8", models: ["claude-opus-4-8"])
         let pinned = try XCTUnwrap(OMPProviderCatalog.pinned.first { $0.id == "anthropic" })
+        XCTAssertEqual(pinned.models, [
+            "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-6",
+            "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"
+        ])
         let restored = older.keepingCuratedModels(from: pinned)
         XCTAssertEqual(restored.kordiDefaultModel, "claude-sonnet-5-5", "the curated default also applies with an older worker catalog")
         XCTAssertEqual(restored.models, pinned.models)
@@ -269,6 +273,9 @@ struct ModelReleaseTests {
             #expect(AgentModelPicker.normalizedThinking("off", for: route) == "low")
             #expect(AgentModelPicker.normalizedThinking("minimal", for: route) == "low")
             #expect(AgentModelPicker.normalizedThinking("max", for: route) == "max")
+        }
+        for route in ["anthropic/claude-sonnet-5-6", "anthropic/claude-opus-5-6"] {
+            #expect(AgentModelPicker.thinkingLevels(for: route) == ["default", "low", "medium", "high", "xhigh", "max"])
         }
         let sonnet = "anthropic/claude-sonnet-5-5"
         #expect(AgentModelPicker.thinkingLevels(for: sonnet) == ["default", "low", "medium", "high", "xhigh", "max"])

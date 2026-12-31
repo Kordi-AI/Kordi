@@ -81,6 +81,8 @@ fn rows() -> Vec<Row> {
         ),
         (
             &[
+                "claude-sonnet-5-6",
+                "claude-opus-5-6",
                 "claude-opus-5-5",
                 "claude-fable-5",
                 "claude-fable-5-1",

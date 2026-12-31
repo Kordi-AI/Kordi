@@ -172,15 +172,23 @@ fn a_named_claude_effort_or_another_claude_model_keeps_its_own_default() {
 
 #[test]
 fn claude_snapshot_keeps_its_stored_model_and_thinking() {
-    let mut config = OpenAiProviderConfig::from_material(&claude_material(
-        json!({ "apiKey": "key", "model": "claude-opus-4-8", "thinking": "high" }),
-    ))
-    .unwrap();
-    config
-        .apply_runtime_route(&route(None, None), "anthropic")
+    for model in [
+        "claude-opus-4-8",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
+    ] {
+        let mut config = OpenAiProviderConfig::from_material(&claude_material(
+            json!({ "apiKey": "key", "model": model, "thinking": "high" }),
+        ))
         .unwrap();
-    assert_eq!(config.model, "claude-opus-4-8");
-    assert_eq!(config.thinking, "high");
+        config
+            .apply_runtime_route(&route(None, None), "anthropic")
+            .unwrap();
+        assert_eq!(config.model, model);
+        assert_eq!(config.thinking, "high");
+    }
 }
 
 #[test]
@@ -189,7 +197,7 @@ fn a_new_account_model_survives_snapshot_selection_with_its_own_route_limits() {
     for (provider, model, sibling) in [
         ("openai", "gpt-9.9-astra", "gpt-6.3-astra"),
         ("openai-codex", "gpt-9.9-astra", "gpt-6.3-astra"),
-        ("anthropic", "claude-opus-9-9", "claude-opus-5-5"),
+        ("anthropic", "claude-opus-9-9", "claude-opus-5-6"),
     ] {
         let payload = json!({ "model": model });
         let selected = super::model_choice::snapshot_model(&payload, provider).unwrap();

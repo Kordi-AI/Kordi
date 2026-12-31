@@ -89,8 +89,7 @@ pub enum ThinkingOffBehavior {
     /// Send `{type: "between_tools"}` with no other thinking field and no effort:
     /// Claude Sonnet 5.5 rejects disabled thinking.
     BetweenTools,
-    /// Leave thinking out and send effort low: Claude Fable 5, 5.1 and 5.2 and
-    /// Claude Opus 5.5 cannot turn thinking off.
+    /// Always-on Claude models omit the thinking field and use low effort.
     LowEffort,
 }
 
@@ -340,6 +339,8 @@ macro_rules! define_claude_model_profiles {
 define_claude_model_profiles! {
     default: SONNET_5_5;
     SONNET_5_5: "claude-sonnet-5-5" => BETWEEN_TOOLS,
+    SONNET_5_6: "claude-sonnet-5-6" => ALWAYS_ON,
+    OPUS_5_6: "claude-opus-5-6" => ALWAYS_ON,
     OPUS_5_5: "claude-opus-5-5" => ALWAYS_ON,
     FABLE_5_2: "claude-fable-5-2" => ALWAYS_ON,
     HAIKU_5_5: "claude-haiku-5-5" => ADAPTIVE,

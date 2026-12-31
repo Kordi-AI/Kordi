@@ -132,6 +132,20 @@ export async function accountRouteModel(material: ProviderMaterial, id: string, 
 /** Test seams for the Custom API route; production uses the system resolver, `isBlockedAddress`, and global fetch. */
 export type LiveTurnDependencies = { resolveHost?: HostResolver; fetch?: EndpointFetch; isBlockedAddress?: AddressPolicy };
 
+// Mandatory Claude routes keep the full effort ladder, including max.
+// Map a saved off preference to the lowest effort supported by the model.
+export function routeTestEffort(model: Model, requested?: string) {
+  const thinking = model.thinking;
+  if (model.provider === 'anthropic' && thinking?.requiresEffort) {
+    if (requested === 'off' || requested === 'minimal') return thinking.efforts[0];
+    return thinking.efforts.find(level => level === requested) ?? thinking.defaultLevel;
+  }
+  const effort = requested === 'max' ? 'xhigh' : requested;
+  return effort && ['minimal', 'low', 'medium', 'high', 'xhigh'].includes(effort)
+    ? effort as 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
+    : undefined;
+}
+
 export async function runLiveHostedTurn({ route, material }: RunRequest, dependencies: LiveTurnDependencies = {}) {
   if (canonicalProvider(route.defaultAuthProvider) !== canonicalProvider(material.provider)
     || route.defaultAuthChoice !== material.authChoice) {
@@ -159,10 +173,7 @@ export async function runLiveHostedTurn({ route, material }: RunRequest, depende
   const guardedFetch = endpoint
     ? createPublicEndpointFetch(endpoint, resolveHost, dependencies.fetch ?? globalThis.fetch, isBlocked)
     : undefined;
-  const effort = route.thinking === 'max' ? 'xhigh' : route.thinking;
-  const reasoning = effort && ['minimal', 'low', 'medium', 'high', 'xhigh'].includes(effort)
-    ? effort as 'minimal' | 'low' | 'medium' | 'high' | 'xhigh'
-    : undefined;
+  const reasoning = routeTestEffort(model, route.thinking);
   const response = await streamSimple(model, {
     systemPrompt: ['Reply in one short sentence. Do not mention credentials or account details.'],
     messages: [{ role: 'user', content: 'Confirm that this model can answer a Kordi route test.' }],

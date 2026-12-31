@@ -2,16 +2,16 @@
   "schemaVersion": 1,
   "targetTriple": "aarch64-apple-darwin",
   "bunVersion": "1.4.4",
-  "ompVersion": "19.6.1",
-  "workerSourceSha256": "b8a1c0c3f6ac1704b5424f83b9b32043076b99707cfd7022eb87832b0709f6ba",
-  "inputCount": 5250,
+  "ompVersion": "19.9.1",
+  "workerSourceSha256": "16ae95e2d27671a2ba0a5add518bb54202df0b8c13b43c3e8180b6ec861f85e5",
+  "inputCount": 5389,
   "optionalLibvips": {
     "present": false,
     "matchingBundledInputCount": 0
   },
   "nativeAddon": {
-    "sha256": "9341453ad580e6e91fb99067dad7aad1d80df31682684426b110e8c2ecd6748f",
-    "sectionSha256": "8e71a044c2a2b96d6c10300ecdf2bef338cff5ae0ebcde81c68711c8a00fa0ee",
+    "sha256": "98db528e43c952c8eb02ce2699bc20db70a10f73e7676d4cddc79117b2d565ce",
+    "sectionSha256": "8a2531d26af2f4169417b575260ede955156953389c0ed342004688be18cd730",
     "linkedSystemLibraries": [
       "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
       "/usr/lib/libobjc.A.dylib",
@@ -22,6 +22,7 @@
       "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
       "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
       "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+      "/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO",
       "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
       "/System/Library/Frameworks/DeviceCheck.framework/Versions/A/DeviceCheck",
       "/System/Library/Frameworks/Security.framework/Versions/A/Security",
@@ -34,6 +35,7 @@
       "/System/Library/Frameworks/CloudKit.framework/Versions/A/CloudKit",
       "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore",
       "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+      "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
       "/usr/lib/libc++.1.dylib"
     ],
     "notices": "Original OMP THIRD-PARTY-NOTICES and license texts are retained in the frozen catalog."

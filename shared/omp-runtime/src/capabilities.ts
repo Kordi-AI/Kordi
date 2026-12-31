@@ -19,6 +19,7 @@ export function createOmpRuntimeSettings(capabilities: RuntimeCapabilities): Set
     'browser.enabled': capabilities.ownerLocal && capabilities.browser,
     // Kordi admits only its explicit host tools and owner-local computer/browser preludes.
     'archive.enabled': false,
+    'media.enabled': false,
     'commit.enabled': false,
     'disassembler.backend': 'none',
     'goal.enabled': false,

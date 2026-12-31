@@ -43,6 +43,19 @@ test('the curated Claude set and default are the model catalog\'s own', () => {
   for (const model of claude.models) assert.ok(catalogModelThinkingLevels(catalog, 'anthropic', model)?.length, model);
 });
 
+test('Claude 5.6 offers adaptive efforts and keeps saved 5.5 routes selectable', () => {
+  assert.deepEqual(claudeSet, [
+    'claude-sonnet-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-opus-5-5', 'claude-fable-5-2', 'claude-haiku-5-5',
+  ]);
+  for (const line of ['sonnet', 'opus']) {
+    const id = `claude-${line}-5-6`;
+    assert.deepEqual(catalogModelThinkingLevels(catalog, 'anthropic', id), ['low', 'medium', 'high', 'xhigh', 'max']);
+    for (const stored of [id, `claude-${line}-5-5`]) {
+      assert.equal(hostedRouteForChoice(claudeAccount(stored), { catalog })?.model, `anthropic/${stored}`);
+    }
+  }
+});
+
 test('a served catalog replaces the curated order and default; a newer schema is ignored', async () => {
   try {
     const served = await refreshOmpCatalog({ version: null, providers: catalog }, () => Promise.resolve({

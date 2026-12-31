@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { accountRouteModel, bundledProviderCatalog, hasWorkerBearer, runLiveHostedTurn } from './live-server';
+import { accountRouteModel, bundledProviderCatalog, hasWorkerBearer, routeTestEffort, runLiveHostedTurn } from './live-server';
 import { providerModel } from './provider-models';
 import { documentationAsPublic } from './network-test-fixtures';
 
@@ -145,4 +145,21 @@ test('a ChatGPT sign-in saved under OpenAI retains the ChatGPT transport for liv
   const id = 'gpt-9.9-astra';
   const fetch = (async () => Response.json({ models: [{ slug: id, display_name: id, visibility: 'list', priority: 1 }] })) as unknown as typeof globalThis.fetch;
   expect(await accountRouteModel(material, id, { fetch })).toMatchObject({ provider: 'openai-codex', id, api: 'openai-codex-responses' });
+});
+
+test('Claude 5.6 keeps mandatory adaptive thinking on the route worker transport', () => {
+  for (const id of ['claude-sonnet-5-6', 'claude-opus-5-6']) {
+    const model = providerModel('anthropic', id)!;
+    expect(routeTestEffort(model, 'off')).toBe('low');
+    expect(routeTestEffort(model)).toBe('medium');
+    expect(routeTestEffort(model, 'max')).toBe('max');
+    expect(model).toMatchObject({
+      id, api: 'anthropic-messages', input: ['text', 'image'], contextWindow: 1_000_000, maxTokens: 128_000,
+      thinking: {
+        mode: 'anthropic-adaptive', requiresEffort: true, defaultLevel: 'medium',
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      },
+      compat: { supportsBetweenToolsThinking: false },
+    });
+  }
 });

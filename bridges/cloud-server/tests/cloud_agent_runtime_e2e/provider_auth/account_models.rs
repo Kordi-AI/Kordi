@@ -165,6 +165,19 @@ async fn the_catalog_revalidates_with_its_etag() {
         etag,
         format!("\"{}\"", kordi_model_catalog::Catalog::bundled().version)
     );
+    let body = read_json(first).await;
+    let claude = body["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|provider| provider["id"] == "anthropic")
+        .unwrap();
+    assert_eq!(claude["defaultModel"], "claude-sonnet-5-5");
+    for id in ["claude-sonnet-5-6", "claude-opus-5-6"] {
+        assert!(claude["order"].as_array().unwrap().contains(&json!(id)));
+        let profile = claude["modelThinking"][id].as_str().unwrap();
+        assert_eq!(body["thinkingProfiles"][profile]["defaultLevel"], "medium");
+    }
     let again = router.clone().oneshot(request(Some(&etag))).await.unwrap();
     assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
     for header in ["*".to_string(), format!("\"other\", W/{etag}")] {

@@ -77,12 +77,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/omp-stats",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/omp-stats/-/omp-stats-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/omp-stats/-/omp-stats-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-KLy5mxyKS1ttW2esLHFe1I7s5c001oFcoEwXHRV6pkKu+leClH8n8OizupabJ6gUhez57AxKeLFEWGqZQ6IlJg==",
+      "integrity": "sha512-tJinOSEYbFdxVY0mAn1wleIZQEJM55d3MPmBGWVXi5UH32WUiOq4B9hhBSW9U1hBPzL+OdyAk0Ho9nlrCI5s7A==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -109,12 +109,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/omptype",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/omptype/-/omptype-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/omptype/-/omptype-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-t+LXqy9gTdkmvaKKKsmJNLWD6KWeJ2E8y5mqSsmE4HxDQuXcPz+/MmejeC3c+JVKCA4VAq1Ba9xVgWh8t6Xfyw==",
+      "integrity": "sha512-NydbuDV4ZT3F59riWXJib3OVKF5rgB0GZugu4p/CBSSwi9sUWeSbIOVRHpKba+xjoNi0EsJXXx6hipv7DNqlxQ==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -125,12 +125,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-agent-core",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-agent-core/-/pi-agent-core-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-agent-core/-/pi-agent-core-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-OWji+Cl+licHX+WWIqWKTZTXHhavgirsWyoaFXbBmek1jFnAfXrs1pAu2Bd5QISKqmR7UorqRQ2Fp/CGaGkRQw==",
+      "integrity": "sha512-jtJw+xzJy2aqYSeEuh2jilvFIJFfY+5vnjCJ63u2ENf7DbllRYHk4IIWqi+Zuct6DBKI4em77W63mOdRDV4MCg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -157,12 +157,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-ai",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-ai/-/pi-ai-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-ai/-/pi-ai-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-sfl5GDSZhfq2Y/MUSJjDmvnqQzwpZ4FvhUyrtTkgl3WuOIwuGh+Oz49t0X/V7buYru9WOIrjVBz3QbqB4pMFFw==",
+      "integrity": "sha512-bWuxj0Ru5JMupxHR6cMsNSoS1x/aqgbbMWD5cA8fZ31wIEFqr6xdqjJkrahI41/RyrgEcyempry4Gh8GcbTRDg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -189,12 +189,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-catalog",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-catalog/-/pi-catalog-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-catalog/-/pi-catalog-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-xDmz7S4lS+wuD1VzpbZJ4SIjJeOS+AMGE2fNk2rWIBKHuw7uDNxqbbwkqiAnfdfO6QxaDi1n8lEyRxyf7kjBjg==",
+      "integrity": "sha512-TIvLYbFJWifPPTcE/sDIT8RrQK38GvHsHlm2wua3GFjPnOjkuCpUwEbL0hD6u0Uw9hmrxajhhbEiIkZhv8FjWg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -205,12 +205,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-coding-agent",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-coding-agent/-/pi-coding-agent-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-coding-agent/-/pi-coding-agent-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-V1Rt54wIFQGTuUFptZcKeOS/8uHLVDoUSEpl4MFX2ULFAgiB5xJn/B2i47a2FeIB9/YJd3LVRTc9cyBfqr3hTw==",
+      "integrity": "sha512-FKF9Ql0mmkWulEfEqdee9MKoo1jL/WE8ZvWs9TG9KwoUoG7jhS/bl2zc1hT3Zhz7NQNrifSJI38m1Fq7cBkJ5g==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -245,12 +245,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-mnemopi",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-mnemopi/-/pi-mnemopi-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-mnemopi/-/pi-mnemopi-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-taVD7GsRQ3Vz0E2tA0qPF7Yx/G0cxlX/Jx1OPOI1JPumDQJLu+TgUs1XkUfEdUmF63RLPCQFeK1fyalpOFD/aQ==",
+      "integrity": "sha512-lLgUIPWgDviZoBusqrFZ3IzluaCFxyHdyT1XC7LoUXPI6IwBbB8QqShKZv9x60A9D+8fyXgwXaYt4QL3k4Sayg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -261,12 +261,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives/-/pi-natives-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives/-/pi-natives-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-CEQPAlJqlYoDGezxCBTCRHGU9EYRcDsKwG8nA4Cog87N64EfHexuS0IBSjxT1c5oqAF71iMRgT2Ueq6Mi9tfmw==",
+      "integrity": "sha512-Z+lB9kogJ+JjdVS+jBRPqipsMcljtchA1SZYMdj+WGKJJU2xAWjD834q5MrZ8dmKTrmwniPtY7Wlcp1wkzNCYA==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -274,19 +274,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-darwin-arm64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-darwin-arm64/-/pi-natives-darwin-arm64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-darwin-arm64/-/pi-natives-darwin-arm64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-Ag3MDuoLCKuBYRlEO79K+rkIfecNgm/sF1NCMISP47GamNeSTdQ8RHOFixUzosjN4tByDpt1VV5xq4cAV4xuMA==",
+      "integrity": "sha512-Wu/6L9eJndA+BbvInpypxXdWVcd9Z+PpLAUZQgdwKdE/1vQ3xCZMrBDrgvwE3EuqY3TNpcOIDe21u7QYHAf9WQ==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -294,19 +294,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-darwin-x64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-darwin-x64/-/pi-natives-darwin-x64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-darwin-x64/-/pi-natives-darwin-x64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-SaiPNRXfirVgBzOnfjTCPCGTj+Yteq/7vKxhdP3y2YRuEimaiiNctMv+b2hAvQKfs1d70YOSUdQRmk305navzA==",
+      "integrity": "sha512-Km9uo8zI5VxErAQIZk3xuN+QVJzcyewjkBd84AJRHxGcvKZD5ivUt6ug4kzLmzEAwU1KjWvB6nbQv7tB6++srg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -314,19 +314,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-linux-arm64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-linux-arm64/-/pi-natives-linux-arm64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-linux-arm64/-/pi-natives-linux-arm64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-qP1ueC8Syd1N03GvpLBCShZVSSEdNYGDbfR1C+38FXvxbpD52p/gaN7JvH2a3ie6KC9azyD7UApLsnUBSMiniQ==",
+      "integrity": "sha512-51mDblnmMIdRqn0Xi1AJv3+Ex8YRvyiwjI+obmqbjcrtQYAh78eMN0QxnD2Yy1p68SO45zuv0ZKp0ABbEH9/Yg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -334,19 +334,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-linux-x64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-linux-x64/-/pi-natives-linux-x64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-linux-x64/-/pi-natives-linux-x64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-ZKn9/IyBUxizKflGJbhOmHaVuellUp+vqs7rmgkdxEoN48pYKOJl7xyFOugURev4bgDoeQV/Qti101s+RKFZOw==",
+      "integrity": "sha512-IaSyBQuErsEGUNjD3yzfqvKYdWrmeQXW5ymyGVvEX386r3MW+ZWFN1rXE3UdCCjZHLZQ+mNCeAQX2TB3t0mGbA==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -354,19 +354,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-win32-arm64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-win32-arm64/-/pi-natives-win32-arm64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-win32-arm64/-/pi-natives-win32-arm64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-1d2LKDRRM7QXzV6N4ONPW+IXdq/cwW098sCL7nu/qF+JfIW9dljvyo/AA/ryILrliOQ81YwOinCYJPyBv5cWdQ==",
+      "integrity": "sha512-1Jr7xYn4PoZ2IOdIFZxhiUkr7uleqnv2sdfpCTUyPo5TnctuV4WU6HB2vwEHXWYuhzzOJeWmOwXOheGLttznmw==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -374,19 +374,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-natives-win32-x64",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-win32-x64/-/pi-natives-win32-x64-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-natives-win32-x64/-/pi-natives-win32-x64-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-uSrBiu3457ASvttzbXDqm17pE1zv769htKrwzRyJPN9lf15cvripa+1XjFfSEvnJOHSxQtn+pPUbDp3Ic6KOYg==",
+      "integrity": "sha512-LWLkcm1DIGLWip6EXFkmoViD0rYjgndtLlSJFe5RlrZhW8j7hCl2P4KhmEJNEDDp97zL+Mzh7VlenPofCxa+ZA==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -394,19 +394,19 @@
         },
         {
           "file": "package/THIRD-PARTY-NOTICES.txt",
-          "sha256": "fb94696b4552b452cddb84a8e558c251e48ea1c15b2ae0581f3a9ad1ed868f97"
+          "sha256": "1e74760fa93b350af411c17bb76d42309140de765a594a6b6f6cab0f8dd27f5d"
         }
       ]
     },
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-tui",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-tui/-/pi-tui-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-tui/-/pi-tui-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-sgrkRpGlt8PdbO6+CxALnspg9dC45KCurarJkLRfZMBNv22GlxiBxNuBsLxIQZEMB2oPwtwMG/iUJs5XWpGU0A==",
+      "integrity": "sha512-emBg+j9CeiYymlXcB6nwhIgWfwsmBop7XyyoFQ4oXI5ADXkditOh2XYCHPVHoNRX80fYu1nEyZlwqg5WVHwgvg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -433,12 +433,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-utils",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-utils/-/pi-utils-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-utils/-/pi-utils-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-MnpowRYz5MJuvXSDCXl8VoLjljC+vs/KrsjOg77Fgvg6cFl/6u9FrSy8CGDhQEDKlFaWcz6QhaiQaNCEEesQtQ==",
+      "integrity": "sha512-MlEpZ/ZgSuuif8Oxv7jlswyoS0fWMcQmnPUQkaM3LWdT5U6hDQN9RL2ORB14MJqqxYv98hjpGhqqKB3iqni5yg==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -465,12 +465,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/pi-wire",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/pi-wire/-/pi-wire-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/pi-wire/-/pi-wire-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-sMug50mni8/nLs6RVX2yZQNVbtswqPHME7V3n9r3VTi3Sz5JnmWj1jL22Umi8uaA1GFHeW8RSW6xcQE4C6/RfA==",
+      "integrity": "sha512-zrctvGEHNvEKScZiYWCWNAAvjRyME01/3bfHzDboLP8A5M0kLYKYz9iP6/TUGyYSK4RInDxX5LtLteqjkrnl6A==",
       "notices": [
         {
           "file": "package/LICENSE",
@@ -481,12 +481,12 @@
     {
       "ecosystem": "bun",
       "name": "@oh-my-pi/snapcompact",
-      "version": "19.6.1",
+      "version": "19.9.1",
       "license": "MIT",
-      "source": "https://registry.npmjs.org/@oh-my-pi/snapcompact/-/snapcompact-19.6.1.tgz",
+      "source": "https://registry.npmjs.org/@oh-my-pi/snapcompact/-/snapcompact-19.9.1.tgz",
       "authors": [],
       "evidence": "upstream-notices",
-      "integrity": "sha512-vzXbU8QAC9gd25rm2vesHfWmsmkEZh8fyM6UK/WRf79P1c97U7WoT4qLf6I7GVpDo4zW05B/gzGYmGdGwxEVjw==",
+      "integrity": "sha512-7vaVjdJSdgO8fKEplPCj/CLX/V0aCbY4OFKZt0ZRDCSa9isDRUdoNMhR/Da83Pb4IejxS0mdt5AAt+COnNCykA==",
       "notices": [
         {
           "file": "package/LICENSE",

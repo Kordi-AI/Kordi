@@ -8,13 +8,14 @@ import { toKordiMessage, toOmpMessage } from '../src/messages';
 const cleanup: (() => Promise<unknown> | void)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0).reverse()) await fn(); });
 
-async function fixture(respond: (body: any, request: Request) => any[]) {
+async function fixture(respond: (body: any, request: Request) => any[] | Response) {
   const cwd = await mkdtemp(join(tmpdir(), 'kordi-omp-test-'));
   cleanup.push(() => rm(cwd, { recursive: true, force: true }));
   const requests: any[] = [];
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
     const body = await request.json(); requests.push(body);
     const chunks = respond(body, request);
+    if (chunks instanceof Response) return chunks;
     return new Response(chunks.map(chunk => `data: ${JSON.stringify({ id: 'test', object: 'chat.completion.chunk', created: 1, model: 'fixture-model', ...chunk })}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   }});
   cleanup.push(() => server.stop(true));
@@ -287,3 +288,30 @@ test('an account usage limit fails at once with the provider message and its res
   expect(error.limitResetsAt).toBeLessThanOrEqual(Date.now() + 10_920_000);
   expect(calls).toBe(1);
 }, 20000);
+
+test('Claude 5.6 streams with adaptive effort even for a saved off preference', async () => {
+  const { request, requests } = await fixture(body => {
+    const events = [
+      { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', model: body.model,
+        content: [], usage: { input_tokens: 3, output_tokens: 0 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+      { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hello.' } },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 2 } },
+      { type: 'message_stop' },
+    ];
+    return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const baseUrl = new URL(request.model.baseUrl!).origin;
+  for (const id of ['claude-sonnet-5-6', 'claude-opus-5-6']) {
+    request.model = { provider: 'anthropic', id, api: 'anthropic-messages', baseUrl };
+    for (const [thinking, effort] of [['off', 'low'], ['default', 'medium'], ['max', 'max']]) {
+      request.thinking = thinking;
+      const result = await runTurn(request, { event: () => {}, tool: async () => { throw Error('unexpected tool'); } },
+        new AbortController().signal);
+      expect(result.text).toBe('Hello.');
+      expect(requests.shift()).toMatchObject({ model: id, thinking: { type: 'adaptive' }, output_config: { effort } });
+    }
+  }
+}, 30000);
