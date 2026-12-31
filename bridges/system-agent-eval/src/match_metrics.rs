@@ -103,7 +103,11 @@ pub fn jaccard<T: Ord>(a: &BTreeSet<T>, b: &BTreeSet<T>) -> Option<f64> {
 }
 
 fn rate(part: usize, whole: usize) -> Option<f64> {
-    (whole > 0).then(|| part as f64 / whole as f64)
+    if whole == 0 {
+        None
+    } else {
+        Some(part as f64 / whole as f64)
+    }
 }
 
 fn mean(values: &[f64]) -> Option<f64> {

@@ -83,7 +83,11 @@ pub struct Tally {
 
 impl Tally {
     fn rate(&self) -> Option<f64> {
-        (self.total > 0).then(|| self.passed as f64 / self.total as f64)
+        if self.total == 0 {
+            None
+        } else {
+            Some(self.passed as f64 / self.total as f64)
+        }
     }
 }
 
