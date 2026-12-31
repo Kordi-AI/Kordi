@@ -22,6 +22,7 @@ pub(super) enum LandingView {
         member_count: usize,
         token: String,
         device: Device,
+        web: bool,
     },
     SignedIn {
         group: String,
@@ -74,27 +75,23 @@ fn link(class: &str, href: &str, label: &str) -> String {
     )
 }
 
-/// "Open the app" for a claimed invitation, with "Continue on the web" when
-/// the browser application is served. Both are plain links: nothing is left
-/// to claim.
+/// Members and people at the pending limit have nothing left to claim.
 fn open_app_actions(token: &str, web: bool) -> String {
-    let web = if web {
-        link(
-            "button button-secondary",
-            BROWSER_APP_PATH,
-            "Continue on the web",
+    let native = group_invite_deep_link(token);
+    let buttons = if web {
+        format!(
+            "{}{}",
+            link(
+                "button button-primary",
+                BROWSER_APP_PATH,
+                "Continue on the web"
+            ),
+            link("button button-secondary", &native, "Open the app"),
         )
     } else {
-        String::new()
+        link("button button-primary", &native, "Open the app")
     };
-    format!(
-        r#"<div class="actions">{}{web}</div>"#,
-        link(
-            "button button-primary",
-            &group_invite_deep_link(token),
-            "Open the app"
-        )
-    )
+    format!(r#"<div class="actions">{buttons}</div>"#)
 }
 
 fn quiet(class: &str, lead: &str, href: &str, label: &str) -> String {
@@ -140,6 +137,19 @@ fn get_app_quiet(lead: &str, device: Device) -> String {
     }
 }
 
+/// Take the invitation to the browser app's Join prompt after authentication.
+/// On a native-only installation, return here for the app hand-off.
+fn sign_in_query(token: &str, web: bool) -> String {
+    let next = if web {
+        format!("{BROWSER_APP_PATH}?groupInvite={token}")
+    } else {
+        format!("/g/{token}")
+    };
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair(SIGN_IN_RETURN_PARAM, &next)
+        .finish()
+}
+
 /// The page's body: icon, heading, line and actions for one state.
 pub(super) fn landing_content(view: &LandingView) -> (String, String) {
     let card = |icon: &str, title: &str, line: Option<&str>, rest: &str| {
@@ -169,23 +179,27 @@ pub(super) fn landing_content(view: &LandingView) -> (String, String) {
             member_count,
             token,
             device,
+            web,
         } => {
-            let back = format!("%2Fg%2F{token}");
-            let register = format!("/register?{SIGN_IN_RETURN_PARAM}={back}");
             let title = format!("{inviter} invited you to {group}");
-            // The browser application alone would lose the invitation, so on
-            // the web Kordi starts with signing up and returning here.
-            let get_kordi = match device {
-                Device::Other => quiet("", "New to Kordi?", &register, "Use it on the web"),
-                _ => get_app_quiet("New to Kordi?", *device),
+            let query = sign_in_query(token, *web);
+            let hint = if *web {
+                r#"<p class="web-hint">Use Kordi in your browser. No download needed.</p>"#
+            } else {
+                ""
             };
+            let get_kordi = get_app_quiet("New to Kordi?", *device);
             let actions = format!(
-                r#"<div class="actions">{}{}</div>
+                r#"<div class="actions">{hint}{}{}</div>
         {}"#,
-                link("button button-primary", &register, "Sign up"),
+                link(
+                    "button button-primary",
+                    &format!("/register?{query}"),
+                    "Sign up"
+                ),
                 link(
                     "button button-secondary",
-                    &format!("/login?{SIGN_IN_RETURN_PARAM}={back}"),
+                    &format!("/login?{query}"),
                     "Log in"
                 ),
                 quiet_lines(&format!("{get_kordi}{}", open_app_quiet(token))),
@@ -221,21 +235,17 @@ pub(super) fn landing_content(view: &LandingView) -> (String, String) {
                     r#"<button class="button {class}" type="submit" name="{CONTINUE_FIELD}" value="{value}">{label}</button>"#
                 )
             };
-            let open_app = button("button-primary", "app", "Open Kordi");
-            // Only a Mac or an iPhone has an app to open.
-            let (buttons, line) = match (*web, *device) {
-                (true, Device::Other) => (
-                    button("button-primary", CONTINUE_ON_WEB, "Continue on the web"),
-                    "Open it on the web.".to_string(),
-                ),
-                (true, _) => (
-                    format!(
-                        "{open_app}{}",
-                        button("button-secondary", CONTINUE_ON_WEB, "Continue on the web")
-                    ),
-                    "Open it in the app or on the web.".to_string(),
-                ),
-                (false, _) => (open_app, format!("{group} is waiting in the app.")),
+            let (buttons, line) = if *web {
+                let mut buttons = button("button-primary", CONTINUE_ON_WEB, "Continue on the web");
+                if *device != Device::Other {
+                    buttons.push_str(&button("button-secondary", "app", "Open the app"));
+                }
+                (buttons, "No download needed.".to_string())
+            } else {
+                (
+                    button("button-primary", "app", "Open Kordi"),
+                    format!("{group} is waiting in the app."),
+                )
             };
             let rest = format!(
                 r#"{who}
@@ -311,11 +321,9 @@ pub(super) fn landing_content(view: &LandingView) -> (String, String) {
 
 pub(super) fn landing_document(view: &LandingView) -> String {
     let (title, content) = landing_content(view);
-    // Only a signed-out visitor is offered the header's Log in and Sign up,
-    // and they return to this invitation.
-    let return_to = match view {
-        LandingView::SignedOut { token, .. } => Some(format!("/g/{token}")),
+    let query = match view {
+        LandingView::SignedOut { token, web, .. } => Some(sign_in_query(token, *web)),
         _ => None,
     };
-    super::landing_page::page_shell(&title, &content, return_to.as_deref())
+    super::landing_page::page_shell(&title, &content, query.as_deref())
 }

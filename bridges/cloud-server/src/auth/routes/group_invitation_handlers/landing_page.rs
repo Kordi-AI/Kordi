@@ -3,7 +3,6 @@
 //! form, and the home page's footer. Styles are inline and the page has no
 //! scripts.
 
-use super::landing_view::SIGN_IN_RETURN_PARAM;
 use super::*;
 use crate::site_story::{story_header, story_main, NavAccounts, STORY_CSS};
 
@@ -16,6 +15,7 @@ const CARD_CSS: &str = r#"
     .x-auth-card h1 { margin-top: 24px; font-size: clamp(1.75rem, 1.4rem + .9vw, 2.25rem); line-height: 1.15; letter-spacing: -.035em; }
     .x-auth-card > p { margin-top: 12px; color: var(--muted); font-size: 1.0625rem; line-height: 1.6; text-wrap: balance; }
     .actions { width: 100%; display: grid; gap: 10px; margin: 28px 0 0; }
+    .web-hint { font-size: 1rem; line-height: 1.5; font-weight: 500; text-wrap: balance; margin-bottom: 6px; }
     .actions .button { width: 100%; }
     .x-auth-card > .quiet { margin-top: 28px; font-size: .9375rem; }
     .x-auth-card > .quiet-lines { display: grid; gap: 4px; margin-top: 28px; color: var(--muted); font-size: .9375rem; line-height: 1.6; }
@@ -25,16 +25,12 @@ const CARD_CSS: &str = r#"
     @media (max-width: 760px) { .x-auth-card h1 { margin-top: 20px; font-size: 1.375rem; } .x-auth-card > p { margin-top: 8px; font-size: 1rem; } }
 "#;
 
-/// `return_to` is this invitation's path for the header's Log in and Sign
-/// up; without it the header has no account links.
-pub(super) fn page_shell(title: &str, content: &str, return_to: Option<&str>) -> String {
+/// The header and invitation card share the same sign-in destinations.
+pub(super) fn page_shell(title: &str, content: &str, query: Option<&str>) -> String {
     let home = escape_html(&homepage_url());
-    let accounts = return_to.map(|path| {
-        let back = escape_html(&format!(
-            "{SIGN_IN_RETURN_PARAM}={}",
-            path.replace('/', "%2F")
-        ));
-        (format!("/login?{back}"), format!("/register?{back}"))
+    let accounts = query.map(|query| {
+        let query = escape_html(query);
+        (format!("/login?{query}"), format!("/register?{query}"))
     });
     let header = story_header(
         &home,

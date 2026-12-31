@@ -1,7 +1,7 @@
 //! The `/g/<token>` page a group invitation link opens in a browser.
 //!
 //! Signed out, it names the inviter and the group and offers sign-up and
-//! log-in pages that return here, and Kordi for the visitor's device. Signed
+//! log-in pages that lead to the browser invitation or return here. Signed
 //! in on the web, a form POST claims the invitation for the account and then
 //! opens the app or, when it is served on this origin, the browser
 //! application, which offers the same join prompt; nothing is claimed when
@@ -93,7 +93,7 @@ pub(crate) async fn group_invitation_landing(
     let group = record.snapshot.group_title.clone();
     let device = Device::from_headers(&headers);
     let session = signed_in_web_session(&state, &headers).await;
-    let web = session.is_some() && configured_browser_app_url().await.is_some();
+    let web = configured_browser_app_url().await.is_some();
     let view = match session {
         Some((session, _)) if is_group_member(&record, &session.account_id) => {
             LandingView::Member { group, token, web }
@@ -115,6 +115,7 @@ pub(crate) async fn group_invitation_landing(
             member_count: record.snapshot.participants.len(),
             token,
             device,
+            web,
         },
     };
     landing_response(StatusCode::OK, &view)
