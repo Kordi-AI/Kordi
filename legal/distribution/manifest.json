@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "catalogSha256": "bd3e603ba65ab3fe7befd3a830bc79b357944aa9f7a5cd502f8ea5e0dc56cdc8",
+  "catalogSha256": "bd3af5ad6d1893eb8240acada55bf758ac89b06a2cc1410f5fbfaaf841c41f8c",
   "inputs": {
-    "Cargo.lock": "ccb6875c2570870338bbe0e25e1017b13ea5c7c9bd110d26e9865ac1dcdc95ed",
+    "Cargo.lock": "31e08a20f53562003acaaa788d79ba69f90e56298ce2a5bc8ef03ef4208c2996",
     "pnpm-lock.yaml": "d08955de4da55ae39816528da37e980de8b4ed3c2d137a25c5eb2ee8bedee347",
     "shared/omp-runtime/bun.lock": "80a6084abf5e6c6c6323543fdd08af162e6bba6e1f1ec252d0e79432e47c5d41",
     "bridges/cloud-temporal-bridge/go.mod": "c09969e162406833ad4a1c85524a1fbe4196fd84aea2ded9ef4c8b251da72c51",
@@ -12,9 +12,9 @@
     "legal/runtime-sources.json": "6f9994f7f4f18f26a419f625ec561af8e992db7d61de397569e625e5c5b28d9a",
     "legal/native/archive-evidence.json": "90f8c673a36c1557adda2b118c3b2b5c29200c252c35d01a7b3ce4610ce99598",
     "legal/public-contact-hashes.json": "43ac003e44fc933f66b8c2b55301ed8dbf737e65aeb10930127a1c6d3f3e6e71",
-    "app/desktop/package.json": "bf96a3f13a614f7ed015a15f228bc423eb8ccf5bd6c0b81c0c6625e03b2e3922",
-    "app/web/package.json": "13e65cfe5dc6108910fe2bfd40a58ceee5ffdad4532af348b5fd4f381627306d",
-    "legal/runtime-relink-verification.json": "033067ffb17264d60ec1e11ec5c3d0b8a9ea9dc56daa32e1da405c0a2c71b8e9",
+    "app/desktop/package.json": "e2663aa0e2558959739ecf92fb9c30eb4963e73c95f970cbdc505879a8422889",
+    "app/web/package.json": "b4995897f0e3c4c9d1141c97ffd2f1b87c94165caee6f2e1912be8ae7d996907",
+    "legal/runtime-relink-verification.json": "d05115374229cec064f81b21b798da855a2669e1465f873b789f1a678f096cb4",
     "legal/runtime-bundle-review.json": "bb47fcb3942b9244cfec8b4114b6821ed8ad21d699e24c717c94939b708d1110",
     "deploy/minio/Dockerfile.server": "fe4e8d79b1bcd1663bddc367d48870f924c4a26f9784068ed99deb28153a5b00",
     "deploy/minio/Dockerfile.client": "3624200200b5270fa8a6fd86f0b29b811d6bcf1f9fb37d49766c060bee07333d",
@@ -33,9 +33,9 @@
   "files": {
     "LICENSE": "0d699f2763ad95c6b648b27536bf176e2b517e06bf204643629ada1623ac1196",
     "NOTICE": "8fc419687eab6772d2f483c7008369bc87feb896c215b8e4b0cfa6da6eca60eb",
-    "SOURCES.md": "ff4bd9098647fb466f13793a56fc56c345afb208255b76a0c7cfbd9b5c0753e6",
-    "THIRD-PARTY-NOTICES.txt": "5af9606a3027a7fd54d762d7e5c242c3e60439c271f26a0f188ca60d3a078e23",
-    "index.html": "b4ed12a8e2733853f9297baf3cfd48e6a6675f661adcab391c685fadea10b090",
+    "SOURCES.md": "1fd55b0e4b5a639dd1f0c4d38cd15c1575123f8e8191d7a6a304cd65f95412a2",
+    "THIRD-PARTY-NOTICES.txt": "168bfda5b433690d68fc0a9a6b6b84b36179509e4995000281922c7ffe85bc56",
+    "index.html": "bcaa1551c3486d5e8b3f0984f0cf5eb0211cb7b35e2d0bc36ad9ba4d1a4e7d65",
     "inventory.json": "69a3f1c87745ad09c6cd404bac4be455b52ff958f02bd220bcbda87b89367c46"
   }
 }
