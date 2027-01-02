@@ -4,6 +4,19 @@ This file records notable user-facing changes to Kordi for macOS and iOS.
 
 ## [Unreleased]
 
+## [0.0.2-beta.16] - 2027-01-01
+
+### Added
+
+- Choose Claude Sonnet 5.6 or Opus 5.6 with Anthropic on Mac, web and
+  iPhone. Sonnet 5.5 remains the default ([#2722]).
+
+### Changed
+
+- Group invites now highlight the option to join in your browser. Sign in
+  or sign up to go straight to the join prompt. You can still open the
+  invite in the Mac or iPhone app ([#2720]).
+
 ## [0.0.2-beta.15] - 2026-12-15
 
 ### Added
@@ -1198,7 +1211,8 @@ which were built but never released.
 This release is the comparison baseline for beta.8. See the
 [beta.7 release notes] for its packaged artifacts and release details.
 
-[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta15...HEAD
+[Unreleased]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta16...HEAD
+[0.0.2-beta.16]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta15...V0.0.2.beta16
 [0.0.2-beta.15]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta14...V0.0.2.beta15
 [0.0.2-beta.14]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta13...V0.0.2.beta14
 [0.0.2-beta.13]: https://github.com/Kordi-AI/Kordi/compare/V0.0.2.beta12...V0.0.2.beta13
@@ -1735,3 +1749,5 @@ This release is the comparison baseline for beta.8. See the
 [#2713]: https://github.com/Kordi-AI/Kordi/pull/2713
 [#2714]: https://github.com/Kordi-AI/Kordi/pull/2714
 [#2715]: https://github.com/Kordi-AI/Kordi/pull/2715
+[#2720]: https://github.com/Kordi-AI/Kordi/pull/2720
+[#2722]: https://github.com/Kordi-AI/Kordi/pull/2722

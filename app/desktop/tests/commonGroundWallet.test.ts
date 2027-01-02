@@ -155,7 +155,8 @@ test('wallet: the deck opens the selected tile in place and an empty wallet sugg
   assert.deepEqual(deckCards(empty).map((entry) => [entry.id, entry.face.status]), [['suggested', 'suggested']]);
 });
 
-test('wallet: the card page shows the header, references and sources', () => {
+test('wallet: the card page shows the header, references and sources', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 11, 31) });
   const store = new CommonGroundStore(mockServer({}).client, { profiles: true });
   const withRefs = {
     ...card,
@@ -166,7 +167,8 @@ test('wallet: the card page shows the header, references and sources', () => {
     },
   };
   store.set({ profiles: [{ ...work, focus: 'Agent memory research' }], profileId: 'cgp_work', owner: owner({ card: withRefs }) });
-  const html = renderToStaticMarkup(createElement(CardScreen, { state: store.getSnapshot(), store }));
+  const renderCard = () => renderToStaticMarkup(createElement(CardScreen, { state: store.getSnapshot(), store }));
+  const html = renderCard();
   assert.match(html, /<\/svg>Rebuild<\/button>/);
   assert.doesNotMatch(html, /Rebuild from memory/);
   // An owner view without `autoRebuild` (an older server) shows no switch.
@@ -178,9 +180,12 @@ test('wallet: the card page shows the header, references and sources', () => {
   assert.match(html, /aria-label="Background and icon"/);
   assert.match(html, /Memory draft/);
   assert.match(html, /class="cg-ref-chip" title="Memory draft" aria-expanded="false">/);
-  assert.match(html, /First seen 3 Oct · Last seen 12 Oct/);
+  assert.match(html, />First seen 3 Oct · Last seen 12 Oct</);
   assert.match(html, /aria-label="Hide Agent memory"/);
   assert.match(html, /Share my card/);
+
+  t.mock.timers.setTime(new Date(2027, 0, 1).getTime());
+  assert.match(renderCard(), />First seen 3 Oct 2026 · Last seen 12 Oct 2026</);
 });
 
 test('wallet: profiles read design and icon from the server and send them on create', async () => {

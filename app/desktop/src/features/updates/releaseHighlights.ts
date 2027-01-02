@@ -6,6 +6,20 @@ export type WhatsNewHighlight = {
 };
 
 export const CURATED_RELEASE_HIGHLIGHTS: Readonly<Record<string, readonly WhatsNewHighlight[]>> = {
+  '0.0.2-beta.16': [
+    {
+      category: 'Models',
+      title: 'Try Claude Sonnet 5.6 and Opus 5.6',
+      detail: 'Choose either model with Anthropic. Sonnet 5.5 stays the default.',
+      kind: 'general',
+    },
+    {
+      category: 'Invites',
+      title: 'Join a group in your browser',
+      detail: 'Sign in or sign up from the invite to see the join prompt. No download needed.',
+      kind: 'collaboration',
+    },
+  ],
   '0.0.2-beta.15': [
     {
       category: 'Chats',
